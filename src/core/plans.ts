@@ -1,7 +1,8 @@
 import {
   analysisInput,
   beginAnalysis,
-  analysisOrderCurrent,
+  analysisTaskCurrent,
+  knowledgeContext,
   sourceBlocksIndex,
 } from "./analysis";
 import { BudgetError, requestCount, reservedRequests } from "./budget";
@@ -17,37 +18,7 @@ import {
 } from "./visuals";
 import type { AnalysisTask } from "./knowledge-schema";
 
-export function analysisTaskCurrent(
-  p: Project,
-  t: AnalysisTask,
-  blocks = sourceBlocksIndex(p),
-) {
-  const end = resolvePosition(p, t.boundary)?.ordinal;
-  if (end === undefined) return false;
-  if (
-    !analysisOrderCurrent(p, t, blocks) ||
-    t.inputBlocks.some((b) => blocks.get(b.id)?.text !== b.text)
-  )
-    return false;
-  const facts = new Map(p.knowledge.facts.map((f) => [f.id, f]));
-  return t.dependencies.every((dep) => {
-    const f = facts.get(dep.factId);
-    return (
-      f?.review === "confirmed" &&
-      f.version === dep.version &&
-      (resolvePosition(p, f.revealedAt)?.ordinal ?? Infinity) <= end &&
-      f.evidence.every((e) => {
-        const b = blocks.get(e.blockId);
-        return (
-          !!b &&
-          b.at <= end &&
-          b.text === e.anchorText &&
-          b.text.slice(e.start, e.end) === e.quote
-        );
-      })
-    );
-  });
-}
+export { analysisTaskCurrent } from "./analysis";
 function planById(p: Project, id: string) {
   const plan = p.production.plans.find((plan) => plan.id === id);
   if (!plan) throw new Error("制作计划已不存在。");
@@ -91,7 +62,12 @@ function base(label: string, model: string, inputHash: string) {
     repeatApproved: false,
   };
 }
-function cacheAnalysis(p: Project, hash: string, model: string) {
+function cacheAnalysis(
+  p: Project,
+  hash: string,
+  model: string,
+  context = knowledgeContext(p),
+) {
   return [...p.production.tasks]
     .reverse()
     .find(
@@ -99,7 +75,7 @@ function cacheAnalysis(p: Project, hash: string, model: string) {
         t.inputHash === hash &&
         t.model === model &&
         t.status === "completed" &&
-        analysisTaskCurrent(p, t),
+        analysisTaskCurrent(p, t, context),
     );
 }
 function cachedAnalysisStatus(
@@ -119,6 +95,7 @@ export async function addAnalysisToPlan(
   model: string,
 ) {
   const plan = ensureDraft(p, id);
+  const context = knowledgeContext(p);
   if (
     !model ||
     model.length > 150 ||
@@ -161,7 +138,13 @@ export async function addAnalysisToPlan(
     for (const chunk of chunks) {
       const fromBlockId = c.blocks[chunk.start].id,
         toBlockId = c.blocks[chunk.end].id;
-      const input = await analysisInput(p, c.id, toBlockId, fromBlockId);
+      const input = await analysisInput(
+        p,
+        c.id,
+        toBlockId,
+        fromBlockId,
+        context,
+      );
       if (
         plan.items.some(
           (item) =>
@@ -187,7 +170,7 @@ export async function addAnalysisToPlan(
         sourceHash: input.sourceHash,
         characters: input.blocks.reduce((n, b) => n + b.text.length, 0),
       };
-      const cached = cacheAnalysis(p, input.inputHash, model);
+      const cached = cacheAnalysis(p, input.inputHash, model, context);
       if (cached) {
         item.status = cachedAnalysisStatus(p, cached);
         item.taskId = cached.id;
@@ -618,7 +601,7 @@ export function refreshPlans(p: Project) {
     ...p,
     production: { ...p.production, plans: structuredClone(p.production.plans) },
   };
-  const blocks = sourceBlocksIndex(p);
+  const context = knowledgeContext(p);
   const tasks = new Map(
     [...p.production.tasks, ...p.production.imageTasks].map((t) => [t.id, t]),
   );
@@ -643,8 +626,8 @@ export function refreshPlans(p: Project) {
       }
       const current =
         t.kind === "analysis"
-          ? analysisTaskCurrent(d, t, blocks)
-          : imageTaskCurrent(d, t);
+          ? analysisTaskCurrent(d, t, context)
+          : imageTaskCurrent(d, t, new Set(), context);
       if (!current) {
         item.status = "stale";
         item.message = "制作依据已变化，旧成果保留。";

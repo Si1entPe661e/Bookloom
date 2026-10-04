@@ -1,9 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Check, LoaderCircle, Pencil, X } from "lucide-react";
 import Dialog from "./Dialog";
 import {
   addArtChoice,
   factCurrent,
+  knowledgeContext,
   factsAt,
   reviewFact,
 } from "../core/analysis";
@@ -137,6 +138,7 @@ export default function AnalysisPanel({
           "",
       );
   }, [connection, model]);
+  const context = useMemo(() => knowledgeContext(project), [project]);
   const boundary = {
     chapterId: chapter.id,
     blockId: blockId || undefined,
@@ -150,7 +152,7 @@ export default function AnalysisPanel({
         ? f.taskId === reviewTaskId
         : f.evidence.some((e) => chapterBlocks.has(e.blockId))),
   );
-  const facts = factsAt(project, boundary, false, true, scopedFacts);
+  const facts = factsAt(project, boundary, false, true, scopedFacts, context);
   const tasks = project.production.tasks.slice(-20).reverse();
   const choices = project.knowledge.artChoices.filter(
     (c) =>
@@ -159,7 +161,7 @@ export default function AnalysisPanel({
         (resolvePosition(project, boundary)?.ordinal ?? -1),
   );
   const confirmed = facts.filter(
-    (f) => f.review === "confirmed" && factCurrent(project, f),
+    (f) => f.review === "confirmed" && factCurrent(project, f, context),
   ).length;
   function change(fn: (p: Project) => Project) {
     try {
@@ -437,8 +439,8 @@ export default function AnalysisPanel({
                   <strong>{f.subject}</strong>
                   <span>{kindLabel[f.kind]}</span>
                   <span className="fact-status">
-                    {!factCurrent(project, f)
-                      ? "引用已改变"
+                    {!factCurrent(project, f, context)
+                      ? "依据已变化"
                       : f.review === "confirmed"
                         ? "已确认"
                         : f.certainty === "uncertain"
@@ -464,7 +466,8 @@ export default function AnalysisPanel({
                   <button
                     className="quiet-button"
                     disabled={
-                      !factCurrent(project, f) || f.review === "confirmed"
+                      !factCurrent(project, f, context) ||
+                      f.review === "confirmed"
                     }
                     onClick={() =>
                       change((p) => reviewFact(p, f.id, "confirmed"))
@@ -572,7 +575,9 @@ export default function AnalysisPanel({
             </button>
             <button
               className="primary-button"
-              disabled={!value.trim() || !factCurrent(project, editing)}
+              disabled={
+                !value.trim() || !factCurrent(project, editing, context)
+              }
               onClick={() => {
                 try {
                   onChange((p) =>

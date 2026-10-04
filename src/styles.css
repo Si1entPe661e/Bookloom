@@ -2561,3 +2561,105 @@ svg {
   border-radius: 5px;
   color: var(--muted);
 }
+
+.dialog:has(.source-update-body) {
+  width: 1040px;
+}
+.source-update-body {
+  padding-top: 18px;
+}
+.source-update-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.source-update-controls,
+.source-update-chapter {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 20px;
+  border: 0;
+  padding: 0;
+  margin: 16px 0;
+}
+.source-update-controls .field-label,
+.source-update-chapter .field-label {
+  min-width: 0;
+  margin: 0;
+}
+.source-update-controls select,
+.source-update-chapter select {
+  width: 100%;
+}
+.source-update-columns,
+.source-update-texts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.source-update-columns {
+  color: #718198;
+  background: #edf1f6;
+  margin-top: 22px;
+  padding: 8px 0;
+}
+.source-update-columns span {
+  padding: 0 12px;
+}
+.source-update-row {
+  padding: 14px 0;
+  border-bottom: 1px solid var(--line);
+}
+.source-update-row .check-label {
+  margin: 0 0 10px;
+  flex-wrap: wrap;
+}
+.source-conflict {
+  color: #916738;
+  margin-left: auto;
+  font-size: 11px;
+}
+.source-update-texts pre {
+  font-family: var(--ui-font, system-ui);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  min-width: 0;
+  max-height: 240px;
+  overflow: auto;
+  margin: 0;
+  padding: 4px 12px;
+  font-size: 12px;
+  line-height: 1.9;
+  border-right: 1px solid var(--line);
+}
+.source-update-texts pre:last-child {
+  border-right: 0;
+  background: #edf5f222;
+}
+.source-update-summary {
+  padding: 16px 0;
+  font-size: 12px;
+  color: #556981;
+}
+.source-plan-choice {
+  padding: 12px 0 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+.source-plan-choice .field-label {
+  margin-top: 12px;
+  max-width: 360px;
+}
+@media (max-width: 760px) {
+  .source-update-controls,
+  .source-update-chapter {
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+  .source-conflict {
+    margin-left: 0;
+    width: 100%;
+  }
+  .source-update-texts pre {
+    font-size: 11px;
+    padding: 4px 7px;
+  }
+}

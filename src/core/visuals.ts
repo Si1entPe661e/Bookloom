@@ -1,7 +1,7 @@
 import { newId, sha256, type Project, type Workspace } from "./model";
 import { revise } from "./edit";
 import { assertCanRequest } from "./budget";
-import { factsAt, factCurrent } from "./analysis";
+import { factsAt, factCurrent, knowledgeContext } from "./analysis";
 import {
   addImageAsset,
   assetAllowedAt,
@@ -141,6 +141,7 @@ export function imageTaskCurrent(
   project: Project,
   task: ImageTask,
   visited = new Set<string>(),
+  context = knowledgeContext(project),
 ): boolean {
   if (visited.has(task.id) || !resolvePosition(project, task.boundary))
     return false;
@@ -151,25 +152,29 @@ export function imageTaskCurrent(
   const state =
     task.stateId &&
     statesAt(project, task.boundary).find((s) => s.id === task.stateId);
-  const facts = factsAt(project, task.boundary);
-  const choices = choicesAt(project, task.boundary);
-  const blocks = new Map(
-    project.chapters.flatMap((c) =>
-      c.blocks.map((b) => [b.id, b.text] as const),
-    ),
+  const facts = factsAt(
+    project,
+    task.boundary,
+    true,
+    false,
+    project.knowledge.facts,
+    context,
   );
+  const choices = choicesAt(project, task.boundary);
   if (
     (task.entityId &&
       (!entity || entity.version !== task.dependencies.entityVersion)) ||
     (task.stateId &&
       (!state || state.version !== task.dependencies.stateVersion)) ||
     task.dependencies.style !== visualStyle(project, task.kind) ||
-    task.inputBlocks.some((b) => blocks.get(b.id) !== b.text) ||
+    task.inputBlocks.some((b) => context.blocks.get(b.id)?.text !== b.text) ||
     task.dependencies.facts.some(
       (d) =>
         !facts.some(
           (f) =>
-            f.id === d.id && f.version === d.version && factCurrent(project, f),
+            f.id === d.id &&
+            f.version === d.version &&
+            factCurrent(project, f, context),
         ),
     ) ||
     task.dependencies.choices.some(
@@ -189,14 +194,21 @@ export function imageTaskCurrent(
           ordinal(project, asset.revealedAt) > ordinal(project, task.boundary)))
     )
       return false;
-    if (asset.reference && !generatedAssetCurrent(project, asset)) return false;
+    if (asset.reference && !generatedAssetCurrent(project, asset, context))
+      return false;
     const origin = project.production.imageTasks.find(
       (t) => t.resultAssetId === asset.id,
     );
-    return !origin || imageTaskCurrent(project, origin, new Set(visited));
+    return (
+      !origin || imageTaskCurrent(project, origin, new Set(visited), context)
+    );
   });
 }
-export function generatedAssetCurrent(project: Project, asset: ImageAsset) {
+export function generatedAssetCurrent(
+  project: Project,
+  asset: ImageAsset,
+  context = knowledgeContext(project),
+) {
   if (asset.reference) {
     const r = asset.reference;
     const entity = project.knowledge.entities.find((e) => e.id === r.entityId);
@@ -215,7 +227,7 @@ export function generatedAssetCurrent(project: Project, asset: ImageAsset) {
               f.id === d.id &&
               f.version === d.version &&
               f.review === "confirmed" &&
-              factCurrent(project, f),
+              factCurrent(project, f, context),
           ),
       ) ||
       r.choices.some(
@@ -230,7 +242,7 @@ export function generatedAssetCurrent(project: Project, asset: ImageAsset) {
   const task = project.production.imageTasks.find(
     (t) => t.resultAssetId === asset.id,
   );
-  return !task || imageTaskCurrent(project, task);
+  return !task || imageTaskCurrent(project, task, new Set(), context);
 }
 export interface ImageRequest {
   kind: ImageTask["kind"];

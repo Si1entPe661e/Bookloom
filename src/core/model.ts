@@ -5,7 +5,7 @@ import { knowledgeSchema, productionSchema } from "./knowledge-schema";
 export { typographySchema } from "./style-schema";
 
 export const templateIds = ["press", "modern", "night"] as const;
-const blockSchema = z.object({
+export const blockSchema = z.object({
   id: z.string().uuid(),
   kind: z.enum(["paragraph", "scene-break", "heading"]),
   text: z.string().max(2_000_000),
@@ -14,17 +14,43 @@ const blockSchema = z.object({
     path: z.string(),
     start: z.number().int().min(0),
     end: z.number().int().min(0),
+    fileHash: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/)
+      .optional(),
   }),
 });
-const chapterSchema = z.object({
+export const chapterSchema = z.object({
   id: z.string().uuid(),
   title: z.string().max(500),
   originalTitle: z.string().max(500),
   volume: z.string().max(500),
   blocks: z.array(blockSchema).max(200_000),
 });
+export const sourceSchema = z.object({
+  name: z.string(),
+  format: z.enum(["txt", "epub"]),
+  encoding: z.string(),
+  sha256: z.string().regex(/^[a-f0-9]{64}$/),
+  byteLength: z.number().int().min(1),
+});
+export const sourceHistorySchema = z.object({
+  id: z.string().uuid(),
+  at: z.string().datetime(),
+  source: sourceSchema,
+  mode: z.enum(["full", "append"]),
+  before: z.array(chapterSchema).max(50_000),
+  addedChapterIds: z.array(z.string().uuid()).max(50_000),
+  affectedChapterIds: z.array(z.string().uuid()).max(50_000),
+  summary: z.object({
+    added: z.number().int().min(0),
+    changed: z.number().int().min(0),
+    removed: z.number().int().min(0),
+    kept: z.number().int().min(0),
+  }),
+});
 export const projectSchema = z.object({
-  schemaVersion: z.literal(6),
+  schemaVersion: z.literal(7),
   id: z.string().uuid(),
   title: z.string().max(500),
   author: z.string().max(500),
@@ -34,13 +60,10 @@ export const projectSchema = z.object({
     .regex(/^[a-zA-Z]{2,8}(?:-[a-zA-Z0-9]{1,8})*$/),
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
-  source: z.object({
-    name: z.string(),
-    format: z.enum(["txt", "epub"]),
-    encoding: z.string(),
-    sha256: z.string().regex(/^[a-f0-9]{64}$/),
-    byteLength: z.number().int().min(1),
-  }),
+  source: sourceSchema,
+  sourceBaseline: z.array(chapterSchema).max(50_000).optional(),
+  sourceHeadId: z.string().uuid().optional(),
+  sourceHistory: z.array(sourceHistorySchema).max(100).default([]),
   templateId: z.enum(templateIds),
   typography: typographySchema,
   stylePack: stylePackSchema.optional(),
@@ -99,6 +122,25 @@ export interface Workspace {
   project: Project;
   sourceBytes: Uint8Array;
   assetBytes?: Record<string, Uint8Array>;
+  sourceFiles?: Record<string, Uint8Array>;
+}
+export function sourceFilesMetadata(project: Project) {
+  const files = new Map<string, Project["source"]>();
+  for (const source of [
+    project.source,
+    ...project.sourceHistory.map((r) => r.source),
+  ]) {
+    if (
+      files.has(source.sha256) &&
+      files.get(source.sha256)!.byteLength !== source.byteLength
+    )
+      throw new Error("同一来源指纹的文件大小不一致。");
+    files.set(source.sha256, source);
+  }
+  return [...files.values()];
+}
+export function sourceFilesSize(project: Project) {
+  return sourceFilesMetadata(project).reduce((n, s) => n + s.byteLength, 0);
 }
 export const newId = () => crypto.randomUUID();
 export const countWords = (text: string) =>
@@ -133,8 +175,8 @@ export function validateProject(input: unknown): Project {
     typeof version === "number" &&
     Number.isInteger(version) &&
     version >= 1 &&
-    version <= 5
-      ? { ...(input as Record<string, unknown>), schemaVersion: 6 }
+    version <= 6
+      ? { ...(input as Record<string, unknown>), schemaVersion: 7 }
       : input;
   const parsed = projectSchema.safeParse(migrated);
   if (!parsed.success) {
@@ -145,6 +187,34 @@ export function validateProject(input: unknown): Project {
     throw new Error("项目数据不完整或格式无效，请检查项目文件或重新导入小说。");
   }
   const project = parsed.data;
+  if (
+    project.sourceHeadId &&
+    !project.sourceHistory.some((r) => r.id === project.sourceHeadId)
+  )
+    throw new Error("来源更新记录缺失。");
+  for (const chapters of [
+    project.sourceBaseline || [],
+    ...project.sourceHistory.map((r) => r.before),
+  ]) {
+    const positions = chapters.flatMap((c) => [
+      c.id,
+      ...c.blocks.map((b) => b.id),
+    ]);
+    if (new Set(positions).size !== positions.length)
+      throw new Error("来源版本中存在重复内容位置。");
+  }
+  const hashes = new Set(sourceFilesMetadata(project).map((s) => s.sha256));
+  const sourceChapters = [
+    ...project.chapters,
+    ...(project.sourceBaseline || []),
+    ...project.sourceHistory.flatMap((r) => r.before),
+  ];
+  if (
+    sourceChapters.some((c) =>
+      c.blocks.some((b) => b.source.fileHash && !hashes.has(b.source.fileHash)),
+    )
+  )
+    throw new Error("段落的来源版本缺失。");
   const ids = project.chapters.flatMap((chapter) => [
     chapter.id,
     ...chapter.blocks.map((block) => block.id),
@@ -157,6 +227,7 @@ export function validateProject(input: unknown): Project {
     ...project.knowledge.artChoices.map((item) => item.id),
     ...project.knowledge.visualStates.map((item) => item.id),
     ...project.knowledge.identityChanges.map((item) => item.id),
+    ...project.sourceHistory.map((item) => item.id),
     ...project.production.plans.flatMap((plan) => [
       plan.id,
       ...plan.items.map((item) => item.id),
@@ -170,7 +241,7 @@ export function validateProject(input: unknown): Project {
   if (new Set(ids).size !== ids.length)
     throw new Error("项目中存在重复内容位置，无法打开。");
   if (
-    project.chapters.some((chapter) =>
+    sourceChapters.some((chapter) =>
       chapter.blocks.some((block) => block.source.end < block.source.start),
     )
   ) {

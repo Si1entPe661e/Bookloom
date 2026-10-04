@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useId, useRef, type ReactNode } from "react";
 import { X } from "lucide-react";
 
 export default function Dialog({
@@ -13,6 +13,7 @@ export default function Dialog({
   wide?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
     const dialog = ref.current!;
@@ -25,6 +26,7 @@ export default function Dialog({
   return (
     <dialog
       ref={ref}
+      aria-labelledby={titleId}
       className={`dialog ${wide ? "dialog-wide" : ""}`}
       onCancel={(event) => {
         event.preventDefault();
@@ -35,7 +37,7 @@ export default function Dialog({
       }}
     >
       <header className="dialog-header">
-        <h2>{title}</h2>
+        <h2 id={titleId}>{title}</h2>
         <button className="icon-button" aria-label="关闭" onClick={onClose}>
           <X size={18} />
         </button>

@@ -1,18 +1,45 @@
 import JSZip from "jszip";
 import { get, set } from "idb-keyval";
-import { sha256, validateProject, type Workspace } from "./model";
+import {
+  sha256,
+  validateProject,
+  sourceFilesMetadata,
+  type Workspace,
+} from "./model";
 import { MAX_FILE_BYTES } from "./import";
 import { assertResourceSize, resourceAssets, validateAssets } from "./media";
 
 const DRAFT_KEY = "bookloom-workspace-v1";
+export async function validateSourceFiles(workspace: Workspace) {
+  for (const source of sourceFilesMetadata(workspace.project)) {
+    const bytes =
+      source.sha256 === workspace.project.source.sha256
+        ? workspace.sourceBytes
+        : workspace.sourceFiles?.[source.sha256];
+    if (
+      !bytes ||
+      bytes.byteLength !== source.byteLength ||
+      (await sha256(bytes)) !== source.sha256
+    )
+      throw new Error("原始文件与项目指纹不一致，来源版本可能缺失或损坏。");
+  }
+}
 export async function serializeWorkspace(
   workspace: Workspace,
 ): Promise<Uint8Array> {
   const project = validateProject(workspace.project);
+  assertResourceSize(project);
+  await validateSourceFiles(workspace);
   await validateAssets(project, workspace.assetBytes);
   const zip = new JSZip();
   zip.file("project.json", JSON.stringify(project, null, 2));
   zip.file("source/original", workspace.sourceBytes);
+  for (const source of sourceFilesMetadata(project))
+    if (source.sha256 !== project.source.sha256)
+      zip.file(
+        `source/versions/${source.sha256}`,
+        workspace.sourceFiles![source.sha256],
+      );
   for (const asset of resourceAssets(project))
     zip.file(`assets/${asset.id}`, workspace.assetBytes![asset.id]);
   return zip.generateAsync({ type: "uint8array", compression: "DEFLATE" });
@@ -40,7 +67,16 @@ export async function openWorkspace(bytes: Uint8Array): Promise<Workspace> {
     assetBytes[asset.id] = await file.async("uint8array");
   }
   await validateAssets(project, assetBytes);
-  return { project, sourceBytes, assetBytes };
+  const sourceFiles: Record<string, Uint8Array> = {};
+  for (const source of sourceFilesMetadata(project))
+    if (source.sha256 !== project.source.sha256) {
+      const file = zip.file(`source/versions/${source.sha256}`);
+      if (!file) throw new Error("来源版本文件缺失。");
+      sourceFiles[source.sha256] = await file.async("uint8array");
+    }
+  const workspace = { project, sourceBytes, assetBytes, sourceFiles };
+  await validateSourceFiles(workspace);
+  return workspace;
 }
 export async function saveDraft(workspace: Workspace) {
   await set(DRAFT_KEY, workspace);
@@ -57,7 +93,15 @@ export async function loadDraft(): Promise<Workspace | undefined> {
         new Uint8Array(bytes),
       ]),
     ),
+    sourceFiles: Object.fromEntries(
+      Object.entries(draft.sourceFiles || {}).map(([hash, bytes]) => [
+        hash,
+        new Uint8Array(bytes),
+      ]),
+    ),
   };
+  assertResourceSize(workspace.project);
+  await validateSourceFiles(workspace);
   await validateAssets(workspace.project, workspace.assetBytes);
   return workspace;
 }

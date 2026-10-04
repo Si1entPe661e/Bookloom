@@ -13,13 +13,23 @@ import { assertCanRequest } from "./budget";
 const ENCODER = new TextEncoder();
 export const analysisJsonSchema = z.toJSONSchema(analysisOutputSchema);
 export function sourceBlocksIndex(project: Project) {
-  const blocks = new Map<string, { text: string; at: number; rank: number }>();
+  const blocks = new Map<
+    string,
+    { text: string; at: number; rank: number; structural: boolean }
+  >();
   let offset = 0;
   let rank = 0;
   for (const chapter of project.chapters) {
     chapter.blocks.forEach((b, i) => {
-      if (b.kind !== "scene-break" && b.text.trim()) rank++;
-      blocks.set(b.id, { text: b.text, at: offset + i * 2 + 1, rank });
+      const structural =
+        b.kind === "heading" && b.source.path === "chapter-title";
+      if (b.kind !== "scene-break" && b.text.trim() && !structural) rank++;
+      blocks.set(b.id, {
+        text: b.text,
+        at: offset + i * 2 + 1,
+        rank,
+        structural,
+      });
     });
     offset += chapter.blocks.length * 2 + 2;
   }
@@ -30,7 +40,7 @@ export function analysisOrderCurrent(
   task: AnalysisTask,
   blocks = sourceBlocksIndex(project),
 ) {
-  const end = resolvePosition(project, task.boundary)?.ordinal;
+  const end = positionOrdinal(project, task.boundary, blocks);
   if (end === undefined) return false;
   let previous = -1;
   let previousRank: number | undefined;
@@ -40,7 +50,8 @@ export function analysisOrderCurrent(
       !current ||
       current.at > end ||
       current.at <= previous ||
-      (previousRank !== undefined && current.rank !== previousRank + 1)
+      (previousRank !== undefined &&
+        current.rank !== previousRank + (current.structural ? 0 : 1))
     )
       return false;
     previous = current.at;
@@ -53,62 +64,155 @@ export function analysisOrderCurrent(
       blocks.get(task.boundary.blockId)?.rank === previousRank)
   );
 }
+export function knowledgeContext(
+  project: Project,
+  blocks = sourceBlocksIndex(project),
+) {
+  return {
+    blocks,
+    tasks: new Map(project.production.tasks.map((t) => [t.id, t])),
+    facts: new Map(project.knowledge.facts.map((f) => [f.id, f])),
+    current: new Map<string, boolean>(),
+  };
+}
+export type KnowledgeContext = ReturnType<typeof knowledgeContext>;
+function positionOrdinal(
+  project: Project,
+  position: ContentPosition,
+  blocks: KnowledgeContext["blocks"],
+) {
+  if (!position.blockId) return resolvePosition(project, position)?.ordinal;
+  const at = blocks.get(position.blockId)?.at;
+  return at === undefined
+    ? undefined
+    : at - (position.edge === "before" ? 1 : 0);
+}
+function evidenceCurrent(fact: KnowledgeFact, context: KnowledgeContext) {
+  const parent = fact.taskId ? context.tasks.get(fact.taskId) : undefined;
+  if (fact.taskId && (!parent || parent.status !== "completed")) return false;
+  return fact.evidence.every((e) => {
+    const block = context.blocks.get(e.blockId);
+    return (
+      (!parent || parent.blockIds.includes(e.blockId)) &&
+      block?.text === e.anchorText &&
+      block.text.slice(e.start, e.end) === e.quote
+    );
+  });
+}
+// Walk recorded input dependencies iteratively: long serial novels must not exhaust the call stack.
+export function analysisTaskCurrent(
+  project: Project,
+  task: AnalysisTask,
+  context = knowledgeContext(project),
+) {
+  const parents = (t: AnalysisTask): AnalysisTask[] | undefined => {
+    if (
+      !analysisOrderCurrent(project, t, context.blocks) ||
+      t.inputBlocks.some((b) => context.blocks.get(b.id)?.text !== b.text)
+    )
+      return;
+    const first = context.blocks.get(t.inputBlocks[0]?.id)?.at;
+    if (first === undefined) return;
+    const result: AnalysisTask[] = [];
+    for (const dep of t.dependencies) {
+      const fact = context.facts.get(dep.factId);
+      if (
+        !fact ||
+        fact.review !== "confirmed" ||
+        fact.version !== dep.version ||
+        !evidenceCurrent(fact, context) ||
+        (positionOrdinal(project, fact.revealedAt, context.blocks) ??
+          Infinity) >= first ||
+        fact.evidence.some(
+          (e) => (context.blocks.get(e.blockId)?.at ?? Infinity) >= first,
+        )
+      )
+        return;
+      if (fact.taskId) result.push(context.tasks.get(fact.taskId)!);
+    }
+    return result;
+  };
+  const active = new Set<string>();
+  const stack: {
+    task: AnalysisTask;
+    parents?: AnalysisTask[];
+    index: number;
+  }[] = [{ task, index: 0 }];
+  while (stack.length) {
+    const frame = stack[stack.length - 1];
+    if (context.current.has(frame.task.id)) {
+      active.delete(frame.task.id);
+      stack.pop();
+      continue;
+    }
+    if (!frame.parents) {
+      frame.parents = parents(frame.task);
+      if (!frame.parents) {
+        context.current.set(frame.task.id, false);
+        continue;
+      }
+      active.add(frame.task.id);
+    }
+    const parent = frame.parents[frame.index];
+    if (!parent) {
+      context.current.set(frame.task.id, true);
+      continue;
+    }
+    const current = context.current.get(parent.id);
+    if (current === false || active.has(parent.id)) {
+      context.current.set(frame.task.id, false);
+    } else if (current === true) {
+      frame.index++;
+    } else {
+      stack.push({ task: parent, index: 0 });
+    }
+  }
+  return context.current.get(task.id) === true;
+}
 export function factsAt(
   project: Project,
   boundary: ContentPosition,
   confirmedOnly = true,
   includeStale = false,
   candidates = project.knowledge.facts,
+  context?: KnowledgeContext,
 ) {
-  const target = resolvePosition(project, boundary)?.ordinal;
-  if (target === undefined) return [];
   const selected = candidates.filter(
-    (f) =>
-      (!confirmedOnly || f.review === "confirmed") && f.review !== "rejected",
+    (fact) =>
+      (!confirmedOnly || fact.review === "confirmed") &&
+      fact.review !== "rejected",
   );
   if (!selected.length) return [];
-  const blocks = sourceBlocksIndex(project);
-  return selected.filter((fact) => {
-    const at = fact.revealedAt.blockId
-      ? blocks.get(fact.revealedAt.blockId)?.at
-      : undefined;
-    const revealed = fact.revealedAt.blockId
-      ? at === undefined
-        ? Infinity
-        : at - (fact.revealedAt.edge === "before" ? 1 : 0)
-      : (resolvePosition(project, fact.revealedAt)?.ordinal ?? Infinity);
-    return (
-      (includeStale || factCurrent(project, fact, blocks)) &&
-      fact.evidence.every((e) => {
-        const ordinal = blocks.get(e.blockId)?.at;
-        return ordinal !== undefined && ordinal <= target;
-      }) &&
-      revealed <= target
-    );
-  });
+  const current = context || knowledgeContext(project);
+  const target = positionOrdinal(project, boundary, current.blocks);
+  if (target === undefined) return [];
+  return selected.filter(
+    (fact) =>
+      (includeStale || factCurrent(project, fact, current)) &&
+      fact.evidence.every(
+        (e) => (current.blocks.get(e.blockId)?.at ?? Infinity) <= target,
+      ) &&
+      (positionOrdinal(project, fact.revealedAt, current.blocks) ?? Infinity) <=
+        target,
+  );
 }
 export function factCurrent(
   project: Project,
   fact: KnowledgeFact,
-  blocks?: ReturnType<typeof sourceBlocksIndex>,
+  context = knowledgeContext(project),
 ) {
-  return fact.evidence.every((e) => {
-    const block = blocks
-      ? blocks.get(e.blockId)
-      : project.chapters
-          .find((ch) => ch.blocks.some((b) => b.id === e.blockId))
-          ?.blocks.find((b) => b.id === e.blockId);
-    return (
-      block?.text === e.anchorText &&
-      block.text.slice(e.start, e.end) === e.quote
-    );
-  });
+  return (
+    evidenceCurrent(fact, context) &&
+    (!fact.taskId ||
+      analysisTaskCurrent(project, context.tasks.get(fact.taskId)!, context))
+  );
 }
 export async function analysisInput(
   project: Project,
   chapterId: string,
   blockId?: string,
   fromBlockId?: string,
+  context?: KnowledgeContext,
 ) {
   const chapter = project.chapters.find((ch) => ch.id === chapterId);
   if (!chapter) throw new Error("分析章节已不存在。");
@@ -140,7 +244,14 @@ export async function analysisInput(
     blockId: chapter.blocks[start]?.id,
     edge: "before",
   };
-  const priorFacts = factsAt(project, priorBoundary);
+  const priorFacts = factsAt(
+    project,
+    priorBoundary,
+    true,
+    false,
+    project.knowledge.facts,
+    context,
+  );
   const known: {
     subject: string;
     kind: KnowledgeFact["kind"];
@@ -358,6 +469,7 @@ export function completeAnalysis(
     task.status = "completed";
     task.finishedAt = new Date().toISOString();
     Object.assign(task, result);
+    const context = knowledgeContext(d);
     for (const fact of candidates) {
       if (
         fact.entityId &&
@@ -374,6 +486,11 @@ export function completeAnalysis(
       if (
         !d.knowledge.facts.some(
           (f) =>
+            f.taskId === taskId &&
+            factCurrent(d, f, context) &&
+            f.entityId === fact.entityId &&
+            f.storyTime === fact.storyTime &&
+            f.certainty === fact.certainty &&
             f.subject === fact.subject &&
             f.kind === fact.kind &&
             f.value === fact.value &&

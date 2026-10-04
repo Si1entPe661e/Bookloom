@@ -32,6 +32,13 @@ import {
   X,
 } from "lucide-react";
 import AccountDialog from "./components/AccountDialog";
+import SourceUpdateDialog from "./components/SourceUpdateDialog";
+import {
+  applySourceComparison,
+  compareSource,
+  sourceAnalysisPlan,
+  type SourceComparison,
+} from "./core/source-update";
 import AnalysisPanel from "./components/AnalysisPanel";
 import { beginAnalysis, recoverAnalysis } from "./core/analysis";
 import { cancelCodexAnalysis, type CodexConnection } from "./platform/codex";
@@ -139,6 +146,7 @@ export default function App() {
   const [draftStatus, setDraftStatus] = useState("");
   const [modal, setModal] = useState<Modal>(null);
   const [history, setHistory] = useState<Project[]>([]);
+  const [sourceUpdate, setSourceUpdate] = useState<SourceComparison>();
   const [splitBlockId, setSplitBlockId] = useState("");
   const [splitTitle, setSplitTitle] = useState("");
   const [exportRange, setExportRange] = useState<"all" | "range">("all");
@@ -150,6 +158,7 @@ export default function App() {
   const [dragging, setDragging] = useState(false);
   const importInput = useRef<HTMLInputElement>(null);
   const projectInput = useRef<HTMLInputElement>(null);
+  const sourceInput = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const pendingSwitch = useRef<(() => void) | null>(null);
   const draftQueue = useRef(Promise.resolve());
@@ -289,6 +298,7 @@ export default function App() {
       project: {
         ...previous,
         exports: current.project.exports,
+        sourceHistory: current.project.sourceHistory,
         assets: [
           ...previous.assets,
           ...current.project.assets.filter(
@@ -610,10 +620,63 @@ export default function App() {
     });
     setChapterId(next.project.chapters[0].id);
     setHistory([]);
+    setSourceUpdate(undefined);
     setView("reading");
     setSearch("");
     setInspectorTab("design");
     setModal(null);
+  }
+  async function prepareSourceUpdate(name: string, bytes: Uint8Array) {
+    (document.activeElement as HTMLElement | null)?.blur();
+    if (analysisStarting.current) {
+      notify("请等待或暂停制作后再更新正文。", true);
+      return;
+    }
+    const initial = workspaceRef.current;
+    if (!initial) return;
+    await run("正在比较新版原文…", async () => {
+      const incoming = await importNovel(name, bytes, encoding, setBusy);
+      const comparison = await compareSource(initial, incoming);
+      if (workspaceRef.current !== initial || analysisStarting.current)
+        throw new Error("项目已改变，请重新选择新版原文进行比较。");
+      setSourceUpdate(comparison);
+    });
+  }
+  async function chooseSourceUpdate() {
+    if (isTauri()) {
+      await run("正在选择新版小说…", async () => {
+        const file = await pickDesktopFile(["txt", "epub"]);
+        if (file) await prepareSourceUpdate(file.name, file.bytes);
+      });
+    } else sourceInput.current?.click();
+  }
+  async function applySourceUpdate(
+    comparison: SourceComparison,
+    ids: string[],
+    placement: string,
+    model?: string,
+  ) {
+    if (workspaceRef.current !== comparison.initial || analysisStarting.current)
+      throw new Error("项目已改变，请关闭对照并重新选择新版原文。");
+    const applied = applySourceComparison(comparison, ids, placement);
+    const next = model
+      ? await sourceAnalysisPlan(applied, model)
+      : applied.workspace;
+    if (workspaceRef.current !== comparison.initial || analysisStarting.current)
+      throw new Error("项目已改变，请重新比较新版原文。");
+    setHistory((previous) => [
+      ...previous.slice(-19),
+      comparison.initial.project,
+    ]);
+    assignWorkspace(next);
+    if (!next.project.chapters.some((c) => c.id === chapterId))
+      setChapterId(next.project.chapters[0].id);
+    setSourceUpdate(undefined);
+    notify(
+      model
+        ? "原文已更新，增量分析计划等待确认。"
+        : "原文已更新，来源版本已保存。",
+    );
   }
   async function acceptFile(name: string, bytes: Uint8Array) {
     await run(
@@ -830,6 +893,24 @@ export default function App() {
               .arrayBuffer()
               .then((buffer) => acceptFile(file.name, new Uint8Array(buffer)))
               .catch(() => notify("无法读取文件。", true));
+        }}
+      />
+      <input
+        ref={sourceInput}
+        className="file-input"
+        type="file"
+        accept=".txt,.epub"
+        aria-label="选择新版小说"
+        onChange={(event) => {
+          const file = event.target.files?.[0];
+          event.target.value = "";
+          if (file)
+            void file
+              .arrayBuffer()
+              .then((buffer) =>
+                prepareSourceUpdate(file.name, new Uint8Array(buffer)),
+              )
+              .catch(() => notify("无法读取新版小说。", true));
         }}
       />
       <input
@@ -1770,6 +1851,69 @@ export default function App() {
                   ))}
                 </div>
                 <div className="inspector-section">
+                  <h2>原文更新</h2>
+                  <button
+                    className="secondary-button"
+                    disabled={!!busy || analysisRunning}
+                    onClick={() => void chooseSourceUpdate()}
+                  >
+                    <Upload size={14} />
+                    更新或追加小说
+                  </button>
+                  {!!project.sourceHistory.length && (
+                    <ol className="activity-list">
+                      {project.sourceHistory
+                        .slice()
+                        .reverse()
+                        .map((record) => (
+                          <li key={record.id}>
+                            <strong>{record.source.name}</strong>
+                            <span>
+                              {dateLabel(record.at)} ·{" "}
+                              {record.mode === "append"
+                                ? "局部追加"
+                                : "全书新版"}
+                              {record.id === project.sourceHeadId &&
+                                " · 当前对照来源"}
+                            </span>
+                            <small>
+                              新增 {record.summary.added} · 修改{" "}
+                              {record.summary.changed} · 删除{" "}
+                              {record.summary.removed}
+                            </small>
+                            <button
+                              className="quiet-button"
+                              aria-label={`导出来源版本 ${record.source.name}`}
+                              onClick={() =>
+                                void run("正在导出来源版本…", async () => {
+                                  const bytes =
+                                    record.source.sha256 ===
+                                    project.source.sha256
+                                      ? workspace!.sourceBytes
+                                      : workspace!.sourceFiles?.[
+                                          record.source.sha256
+                                        ];
+                                  if (!bytes)
+                                    throw new Error(
+                                      "来源版本文件缺失，请重新打开项目。",
+                                    );
+                                  await saveFile(
+                                    record.source.name,
+                                    bytes,
+                                    record.source.format,
+                                  );
+                                })
+                              }
+                            >
+                              <Download size={13} />
+                              导出此版原文
+                            </button>
+                          </li>
+                        ))}
+                    </ol>
+                  )}
+                </div>
+                <div className="inspector-section">
                   <h2>导入另一部小说</h2>
                   <label className="field-label">
                     TXT 编码
@@ -2165,6 +2309,14 @@ export default function App() {
             </button>
           </footer>
         </Dialog>
+      )}
+      {sourceUpdate && (
+        <SourceUpdateDialog
+          initial={sourceUpdate}
+          connection={connection}
+          onClose={() => setSourceUpdate(undefined)}
+          onApply={applySourceUpdate}
+        />
       )}
     </div>
   );

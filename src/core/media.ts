@@ -1,4 +1,10 @@
-import { newId, sha256, type Project, type Workspace } from "./model";
+import {
+  newId,
+  sha256,
+  sourceFilesSize,
+  type Project,
+  type Workspace,
+} from "./model";
 import { revise } from "./edit";
 import { generatedAssetCurrent, generatedAssetReviewed } from "./visuals";
 import {
@@ -53,7 +59,7 @@ export async function addImageAsset(
   if (bytes.byteLength > 20 * 1024 * 1024)
     throw new Error("图片超过 20 MB，请先缩小图片。");
   const size =
-    workspace.sourceBytes.length +
+    sourceFilesSize(workspace.project) +
     resourceAssets(workspace.project).reduce(
       (sum, asset) => sum + asset.byteLength,
       0,
@@ -226,7 +232,7 @@ export async function validateAssets(
 
 export function assertResourceSize(project: Project) {
   const size =
-    project.source.byteLength +
+    sourceFilesSize(project) +
     resourceAssets(project).reduce((sum, asset) => sum + asset.byteLength, 0);
   if (size > 160 * 1024 * 1024)
     throw new Error("项目原文和图片超过 160 MB，请减少图片大小。");

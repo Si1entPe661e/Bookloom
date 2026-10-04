@@ -355,3 +355,124 @@ it("rejects in-flight results when uncited supplied context or a prior confirmed
     }),
   ).toThrow("设定发生变化");
 });
+
+it("invalidates later analysis through its recorded facts when uncited context changes", async () => {
+  const { workspace, candidates } = await analysed();
+  let p = reviewFact(workspace.project, candidates[0].id, "confirmed");
+  const ch = p.chapters[1];
+  const begun = await beginAnalysis(p, ch.id, "fixture");
+  const rows = analysisCandidates(begun.project, begun.task, {
+    facts: [row(ch.blocks[0].id, ch.blocks[0].text, "组织首领")],
+  });
+  p = completeAnalysis(begun.project, begun.task.id, rows, result);
+  p = reviewFact(p, rows[0].id, "confirmed");
+  expect(factsAt(p, begun.task.boundary)).toHaveLength(2);
+  p.chapters[0].blocks[1].text = "林舟脱下灰色旧外套。";
+  expect(factsAt(p, begun.task.boundary)).toHaveLength(0);
+  expect(() => reviewFact(p, rows[0].id, "confirmed")).toThrow("原文已修改");
+});
+
+it("checks a long prior-fact chain without recursion and notices a changed root", async () => {
+  const { analysisTaskCurrent, knowledgeContext } =
+    await import("../src/core/analysis");
+  const { newId } = await import("../src/core/model");
+  const w = await importNovel(
+    "长篇.txt",
+    new TextEncoder().encode(
+      "第一章 长途\n" +
+        Array.from({ length: 2500 }, (_, i) => `林舟走了第${i}步。`).join("\n"),
+    ),
+  );
+  const ch = w.project.chapters[0];
+  const begun = await beginAnalysis(
+    w.project,
+    ch.id,
+    "fixture",
+    ch.blocks[0].id,
+  );
+  const first = analysisCandidates(begun.project, begun.task, {
+    facts: [row(ch.blocks[0].id, ch.blocks[0].text)],
+  })[0];
+  const facts = ch.blocks.map((block) => ({
+    ...structuredClone(first),
+    id: newId(),
+    taskId: newId(),
+    review: "confirmed" as const,
+    revealedAt: { chapterId: ch.id, blockId: block.id, edge: "after" as const },
+    evidence: [
+      {
+        blockId: block.id,
+        start: 0,
+        end: block.text.length,
+        quote: block.text,
+        anchorText: block.text,
+      },
+    ],
+  }));
+  w.project.knowledge.facts = facts;
+  w.project.production.tasks = ch.blocks.map((block, i) => ({
+    ...begun.task,
+    id: facts[i].taskId,
+    requestId: newId(),
+    status: "completed" as const,
+    blockIds: [block.id],
+    inputBlocks: [{ id: block.id, text: block.text }],
+    boundary: facts[i].revealedAt,
+    dependencies: i ? [{ factId: facts[i - 1].id, version: 1 }] : [],
+  }));
+  const last = w.project.production.tasks.at(-1)!;
+  expect(
+    analysisTaskCurrent(w.project, last, knowledgeContext(w.project)),
+  ).toBe(true);
+  w.project.chapters[0].blocks[0].text = "林舟停了下来。";
+  expect(
+    analysisTaskCurrent(w.project, last, knowledgeContext(w.project)),
+  ).toBe(false);
+});
+
+it("keeps stale facts as history and accepts fresh analysis with the same surviving quote", async () => {
+  const { workspace, candidates } = await analysed();
+  let p = reviewFact(workspace.project, candidates[0].id, "confirmed");
+  p.chapters[0].blocks[1].text = "林舟将外套交给码头的朋友。";
+  const ch = p.chapters[0];
+  const begun = await beginAnalysis(p, ch.id, "fixture-model");
+  const rows = analysisCandidates(begun.project, begun.task, {
+    facts: [row(ch.blocks[0].id, ch.blocks[0].text)],
+  });
+  p = completeAnalysis(begun.project, begun.task.id, rows, result);
+  expect(p.knowledge.facts.some((f) => f.id === candidates[0].id)).toBe(true);
+  expect(p.knowledge.facts.some((f) => f.id === rows[0].id)).toBe(true);
+  p = reviewFact(p, rows[0].id, "confirmed");
+  expect(factsAt(p, begun.task.boundary).map((f) => f.id)).toEqual([
+    rows[0].id,
+  ]);
+});
+
+it("keeps repeated candidates linked to their own task until that task's result is reviewed", async () => {
+  const { workspace } = await analysed();
+  const ch = workspace.project.chapters[0];
+  const begun = await beginAnalysis(
+    workspace.project,
+    ch.id,
+    "fixture-model",
+    undefined,
+    true,
+  );
+  const rows = analysisCandidates(begun.project, begun.task, {
+    facts: [row(ch.blocks[0].id, ch.blocks[0].text)],
+  });
+  const p = completeAnalysis(begun.project, begun.task.id, rows, result);
+  expect(
+    p.knowledge.facts.filter((f) => f.taskId === begun.task.id),
+  ).toHaveLength(1);
+  const { createPlan, addAnalysisToPlan } = await import("../src/core/plans");
+  const created = createPlan(p),
+    planned = await addAnalysisToPlan(
+      created.project,
+      created.plan.id,
+      [ch.id],
+      "fixture-model",
+    );
+  expect(planned.production.plans[0].items[0].taskId).toBe(begun.task.id);
+  expect(planned.production.plans[0].items[0].status).toBe("review");
+});

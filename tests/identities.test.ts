@@ -295,7 +295,7 @@ it("migrates v4 identities and state histories without changing IDs or reading a
   delete (knowledge.visualStates as Record<string, unknown>[])[0].history;
   delete (knowledge.artChoices as Record<string, unknown>[])[0].history;
   const migrated = validateProject(legacy);
-  expect(migrated.schemaVersion).toBe(6);
+  expect(migrated.schemaVersion).toBe(7);
   expect(migrated.knowledge.visualStates[0].id).toBe(state.id);
   expect(migrated.knowledge.visualStates[0].allowedFrom).toEqual(
     state.allowedFrom,

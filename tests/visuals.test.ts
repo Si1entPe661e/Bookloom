@@ -321,8 +321,8 @@ it("migrates v3 projects with empty image plans and rejects unknown schema versi
     production: { requestLimit: 10, tasks: w.project.production.tasks },
   };
   expect(validateProject(v3).production.imageTasks).toEqual([]);
-  expect(validateProject(v3).schemaVersion).toBe(6);
-  expect(() => validateProject({ ...w.project, schemaVersion: 7 })).toThrow(
+  expect(validateProject(v3).schemaVersion).toBe(7);
+  expect(() => validateProject({ ...w.project, schemaVersion: 8 })).toThrow(
     "版本",
   );
 });
@@ -522,4 +522,28 @@ it("rejects moving late reference knowledge earlier, unbounded imports and missi
       late,
     ),
   ).rejects.toThrow("先确认旧图");
+});
+
+it("rejects a cyclic generated reference dependency without overflowing during source validity checks", async () => {
+  const { w, request } = await fixture();
+  const begun = await beginImage(w, request);
+  w.project = begun.project;
+  const done = await completeImage(
+    w,
+    begun.task.id,
+    png,
+    { width: 1, height: 1 },
+    result,
+  );
+  done.project = reviewGeneratedImage(
+    done.project,
+    begun.task.id,
+    imageReviewChecks,
+    request.boundary,
+  );
+  const asset = done.project.assets[0],
+    task = done.project.production.imageTasks[0];
+  task.dependencies.references.push({ id: asset.id, sha256: asset.sha256 });
+  expect(imageTaskCurrent(done.project, task)).toBe(false);
+  expect(generatedAssetCurrent(done.project, asset)).toBe(false);
 });

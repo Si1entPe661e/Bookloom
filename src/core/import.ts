@@ -439,7 +439,7 @@ export async function importNovel(
   return {
     sourceBytes: new Uint8Array(bytes),
     project: {
-      schemaVersion: 6,
+      schemaVersion: 7,
       id: newId(),
       title,
       author,
@@ -453,6 +453,8 @@ export async function importNovel(
         sha256: await sha256(bytes),
         byteLength: bytes.byteLength,
       },
+      sourceBaseline: structuredClone(chapters),
+      sourceHistory: [],
       templateId: "press",
       typography: { ...defaultTypography },
       assets: [],
