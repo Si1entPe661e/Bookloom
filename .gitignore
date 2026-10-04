@@ -8,6 +8,7 @@ playwright-report/
 output/playwright/
 output/epub-check/
 output/real-books/
+output/codex-protocol/
 sample_projects/
 test_books/
 *.tsbuildinfo

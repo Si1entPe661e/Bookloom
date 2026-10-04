@@ -19,6 +19,7 @@ jobs:
         with:
           workspaces: src-tauri
       - run: npm ci
+      - run: cargo test --manifest-path src-tauri/Cargo.toml
       - run: npm run check
       - run: npx playwright install chromium
       - run: npm run test:e2e

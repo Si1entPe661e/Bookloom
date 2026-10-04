@@ -1,0 +1,152 @@
+import { invoke, isTauri } from "@tauri-apps/api/core";
+import { z } from "zod";
+import type { AnalysisTask } from "../core/knowledge-schema";
+
+const windowSchema = z
+  .object({
+    usedPercent: z.number().nullable(),
+    windowDurationMins: z.number().nullable(),
+    resetsAt: z.number().nullable(),
+  })
+  .nullable();
+export const connectionSchema = z.object({
+  executable: z.string(),
+  accountType: z.string().nullable(),
+  models: z.array(
+    z.object({
+      id: z.string(),
+      name: z.string(),
+      isDefault: z.boolean(),
+      efforts: z.array(z.string()),
+    }),
+  ),
+  advertisedImageGeneration: z.boolean().nullable(),
+  rateLimits: z
+    .array(
+      z.object({
+        name: z.string().nullable(),
+        primary: windowSchema,
+        secondary: windowSchema,
+      }),
+    )
+    .nullable(),
+});
+export type CodexConnection = z.infer<typeof connectionSchema> & {
+  verifiedTextModels?: string[];
+};
+export class ModelError extends Error {
+  constructor(
+    public code: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+const MESSAGES: Record<string, string> = {
+  notInstalled: "未找到 Codex CLI，请安装后连接，或填写可执行文件路径。",
+  rpcRejected: "Codex 拒绝当前操作，请检查模型与 CLI 版本。",
+  notConnected: "请先连接 Codex。",
+  notAuthenticated: "请先登录 ChatGPT 订阅账户。",
+  apiAccount: "请使用 ChatGPT 订阅账户登录。",
+  busy: "已有分析正在运行，请等待或取消后继续。",
+  cancelled: "已取消分析，本次请求仍可能计入订阅用量。",
+  unknown: "请求结果未知，请核实后再决定是否重试。",
+  timeout: "Codex 响应超时，请检查连接。",
+  invalidOutput: "分析结果格式无效，请核对记录。",
+  failed: "分析未完成，请检查连接或订阅额度。",
+  browserFailed: "无法打开浏览器，请检查默认浏览器后重新登录。",
+  loginFailed: "登录未完成，请检查系统凭证存储或重新登录。",
+};
+async function call<T>(
+  command: string,
+  args?: Record<string, unknown>,
+): Promise<T> {
+  if (!isTauri())
+    throw new ModelError(
+      "desktopRequired",
+      "请在 Bookloom 桌面版连接 ChatGPT / Codex。",
+    );
+  try {
+    return await invoke<T>(command, args);
+  } catch (error) {
+    const code =
+      error &&
+      typeof error === "object" &&
+      "code" in error &&
+      typeof error.code === "string"
+        ? error.code
+        : "connectionFailed";
+    // Never display raw RPC, host paths, authentication payloads or CLI stderr.
+    throw new ModelError(
+      code,
+      MESSAGES[code] || "Codex 连接中断，请重新连接。",
+    );
+  }
+}
+export async function connectCodex(path?: string) {
+  return connectionSchema.parse(
+    await call("codex_connect", { path: path?.trim() || null }),
+  );
+}
+export async function loginCodex() {
+  return z.object({ loginId: z.string() }).parse(await call("codex_login"));
+}
+export async function cancelCodexLogin(loginId: string) {
+  await call("codex_cancel_login", { loginId });
+}
+export async function cancelCodexAnalysis(requestId: string) {
+  await call("codex_cancel_analysis", { requestId });
+}
+export async function runCodexAnalysis(
+  requestId: string,
+  model: string,
+  prompt: string,
+  schema: unknown,
+) {
+  const result = z
+    .object({
+      output: z.unknown(),
+      threadId: z.string(),
+      turnId: z.string(),
+      usage: z.record(z.string(), z.unknown()).nullable(),
+    })
+    .parse(await call("codex_analyse", { requestId, model, prompt, schema }));
+  const numeric = (key: string) =>
+    typeof result.usage?.[key] === "number" &&
+    Number.isSafeInteger(result.usage[key]) &&
+    result.usage[key] >= 0
+      ? (result.usage[key] as number)
+      : null;
+  const usage: AnalysisTask["usage"] =
+    result.usage === null
+      ? null
+      : {
+          inputTokens: numeric("inputTokens"),
+          outputTokens: numeric("outputTokens"),
+          totalTokens: numeric("totalTokens"),
+        };
+  return { ...result, usage };
+}
+export function usageLabel(connection?: CodexConnection) {
+  const buckets = connection?.rateLimits;
+  if (!buckets?.length) return "订阅额度未知";
+  return (
+    buckets
+      .flatMap((b) =>
+        [b.primary, b.secondary]
+          .filter((w) => w !== null)
+          .map((w) => {
+            const label =
+              w!.windowDurationMins === null
+                ? "额度"
+                : w!.windowDurationMins >= 1440
+                  ? `${Math.round(w!.windowDurationMins / 1440)} 天额度`
+                  : `${w!.windowDurationMins / 60} 小时额度`;
+            return w!.usedPercent === null
+              ? `${label}未知`
+              : `${label}剩余 ${Math.max(0, Math.min(100, 100 - w!.usedPercent)).toFixed(0)}%`;
+          }),
+      )
+      .join(" · ") || "订阅额度未知"
+  );
+}

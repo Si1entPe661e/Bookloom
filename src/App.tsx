@@ -7,6 +7,7 @@ import {
   type CSSProperties,
 } from "react";
 import {
+  UserRound,
   ArrowDown,
   ArrowUp,
   BookOpen,
@@ -30,6 +31,22 @@ import {
   Upload,
   X,
 } from "lucide-react";
+import AccountDialog from "./components/AccountDialog";
+import AnalysisPanel from "./components/AnalysisPanel";
+import {
+  analysisCandidates,
+  analysisJsonSchema,
+  beginAnalysis,
+  completeAnalysis,
+  finishAnalysis,
+  recoverAnalysis,
+} from "./core/analysis";
+import {
+  cancelCodexAnalysis,
+  ModelError,
+  runCodexAnalysis,
+  type CodexConnection,
+} from "./platform/codex";
 import Dialog from "./components/Dialog";
 import EpubPreview from "./components/EpubPreview";
 import ParagraphEditor from "./components/ParagraphEditor";
@@ -67,7 +84,7 @@ import { isTauri, pickDesktopFile, saveFile } from "./platform/files";
 import { demoText } from "./demo";
 import "./styles.css";
 
-type View = "reading" | "editing" | "original" | "epub";
+type View = "reading" | "editing" | "original" | "epub" | "analysis";
 type Modal = "clean" | "export" | "replace" | "split" | null;
 const dateLabel = (date: string) =>
   new Date(date).toLocaleString("zh-CN", {
@@ -82,6 +99,15 @@ const wordsLabel = (words: number) =>
     : `${words.toLocaleString("zh-CN")} 字`;
 
 export default function App() {
+  const [accountOpen, setAccountOpen] = useState(false);
+  const [connection, setConnection] = useState<CodexConnection>();
+  const [analysisRunning, setAnalysisRunning] = useState(false);
+  const activeAnalysis = useRef<{
+    taskId: string;
+    requestId: string;
+    cancel: boolean;
+  } | null>(null);
+  const analysisStarting = useRef(false);
   const [workspace, setWorkspace] = useState<Workspace>();
   const workspaceRef = useRef<Workspace | undefined>(undefined);
   const [loaded, setLoaded] = useState(false);
@@ -171,7 +197,10 @@ export default function App() {
       .then((draft) => {
         if (!active) return;
         if (draft) {
-          assignWorkspace(draft);
+          assignWorkspace({
+            ...draft,
+            project: recoverAnalysis(draft.project),
+          });
           setChapterId(draft.project.chapters[0].id);
           setDraftStatus("草稿已恢复");
         }
@@ -245,6 +274,10 @@ export default function App() {
       project: {
         ...previous,
         exports: current.project.exports,
+        production: {
+          ...previous.production,
+          tasks: current.project.production.tasks,
+        },
         updatedAt: new Date().toISOString(),
         revisions: [
           ...current.project.revisions,
@@ -257,6 +290,111 @@ export default function App() {
       setChapterId(previous.chapters[0].id);
   }, [history, assignWorkspace, chapterId]);
 
+  async function analyseChapter(
+    model: string,
+    blockId: string,
+    repeat: boolean,
+  ) {
+    if (
+      analysisStarting.current ||
+      !workspaceRef.current ||
+      connection?.accountType !== "chatgpt"
+    )
+      return;
+    analysisStarting.current = true;
+    setAnalysisRunning(true);
+    const initial = workspaceRef.current;
+    let taskId: string | undefined;
+    try {
+      const started = await beginAnalysis(
+        initial.project,
+        chapterId,
+        model,
+        blockId,
+        repeat,
+      );
+      if (workspaceRef.current !== initial)
+        throw new Error("范围已改变，请重新选择分析位置。");
+      taskId = started.task.id;
+      activeAnalysis.current = {
+        taskId,
+        requestId: started.task.requestId,
+        cancel: false,
+      };
+      const reserved = { ...initial, project: started.project };
+      assignWorkspace(reserved);
+      // Persist the reservation before submission; an interrupted app never silently repeats a request.
+      draftQueue.current = draftQueue.current
+        .catch(() => {})
+        .then(() => saveDraft(reserved));
+      await draftQueue.current;
+      if (activeAnalysis.current.cancel)
+        throw new ModelError("cancelled", "已取消分析。");
+      const result = await runCodexAnalysis(
+        started.task.requestId,
+        model,
+        started.input.prompt,
+        analysisJsonSchema,
+      );
+      const current = workspaceRef.current;
+      if (!current || current.project.id !== initial.project.id)
+        throw new Error("书籍已改变，本次结果未覆盖当前项目。");
+      const candidates = analysisCandidates(
+        current.project,
+        started.task,
+        result.output,
+      );
+      assignWorkspace({
+        ...current,
+        project: completeAnalysis(current.project, taskId, candidates, result),
+      });
+      setConnection((c) =>
+        c
+          ? {
+              ...c,
+              verifiedTextModels: [
+                ...new Set([...(c.verifiedTextModels || []), model]),
+              ],
+            }
+          : c,
+      );
+      notify(`已保存 ${candidates.length} 条设定候选，请核对正文依据。`);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "分析未完成。";
+      const current = workspaceRef.current;
+      if (taskId && current?.project.id === initial.project.id) {
+        const status =
+          error instanceof ModelError && error.code === "unknown"
+            ? "unknown"
+            : error instanceof ModelError && error.code === "cancelled"
+              ? "cancelled"
+              : "failed";
+        assignWorkspace({
+          ...current,
+          project: finishAnalysis(current.project, taskId, status, message),
+        });
+      }
+      notify(message, true);
+    } finally {
+      activeAnalysis.current = null;
+      analysisStarting.current = false;
+      setAnalysisRunning(false);
+    }
+  }
+  async function cancelAnalysis() {
+    const task = activeAnalysis.current;
+    if (!task) return;
+    task.cancel = true;
+    try {
+      await cancelCodexAnalysis(task.requestId);
+      notify("已请求取消，正在核实本次结果。");
+    } catch (error) {
+      notify(
+        error instanceof Error ? error.message : "取消结果未知，请核实记录。",
+        true,
+      );
+    }
+  }
   async function run(message: string, action: () => Promise<void>) {
     setBusy(message);
     setFeedback(undefined);
@@ -272,7 +410,7 @@ export default function App() {
     }
   }
   function installWorkspace(next: Workspace) {
-    assignWorkspace(next);
+    assignWorkspace({ ...next, project: recoverAnalysis(next.project) });
     setChapterId(next.project.chapters[0].id);
     setHistory([]);
     setView("reading");
@@ -299,6 +437,10 @@ export default function App() {
     );
   }
   function requestSwitch(action: () => void) {
+    if (analysisStarting.current) {
+      notify("请等待或取消当前分析后再切换书籍。", true);
+      return;
+    }
     if (workspaceRef.current) {
       pendingSwitch.current = action;
       setModal("replace");
@@ -455,7 +597,7 @@ export default function App() {
 
   return (
     <div
-      className={`studio ${inspector && project ? "" : "inspector-hidden"}`}
+      className={`studio ${inspector && project && view !== "analysis" ? "" : "inspector-hidden"}`}
       onDragOver={(event) => {
         event.preventDefault();
         if (!busy) setDragging(true);
@@ -533,6 +675,14 @@ export default function App() {
           )}
         </div>
         <div className="header-actions">
+          <button
+            className="quiet-button"
+            aria-label="账户与模型"
+            onClick={() => setAccountOpen(true)}
+          >
+            <UserRound size={16} />
+            <span>账户与模型</span>
+          </button>
           <button
             className="quiet-button"
             aria-label="打开项目"
@@ -706,6 +856,7 @@ export default function App() {
                     ["reading", "阅读预览"],
                     ["editing", "正文编辑"],
                     ["original", "原文对照"],
+                    ["analysis", "小说设定"],
                   ] as const
                 ).map(([mode, label]) => (
                   <button
@@ -788,7 +939,31 @@ export default function App() {
               ref={scrollRef}
               style={bookStyle}
             >
-              {view === "epub" && sample ? (
+              {view === "analysis" ? (
+                <AnalysisPanel
+                  project={project}
+                  chapter={chapter}
+                  connection={connection}
+                  running={analysisRunning}
+                  onAccount={() => setAccountOpen(true)}
+                  onRun={(model, blockId, repeat) => {
+                    void analyseChapter(model, blockId, repeat);
+                  }}
+                  onCancel={() => {
+                    void cancelAnalysis();
+                  }}
+                  onChange={applyProject}
+                  onEvidence={(blockId) => {
+                    const sourceChapter = project.chapters.find((c) =>
+                      c.blocks.some((b) => b.id === blockId),
+                    );
+                    if (sourceChapter) {
+                      setChapterId(sourceChapter.id);
+                      setView("original");
+                    }
+                  }}
+                />
+              ) : view === "epub" && sample ? (
                 <EpubPreview
                   bytes={sample}
                   onError={(message) => {
@@ -1098,7 +1273,7 @@ export default function App() {
         )}
       </main>
 
-      {project && inspector && (
+      {project && inspector && view !== "analysis" && (
         <aside className="inspector">
           <div className="inspector-tabs">
             {(
@@ -1488,6 +1663,13 @@ export default function App() {
           <strong>拖入小说或 Bookloom 项目</strong>
           <span>TXT · EPUB · .bookloom</span>
         </div>
+      )}
+      {accountOpen && (
+        <AccountDialog
+          connection={connection}
+          onConnection={setConnection}
+          onClose={() => setAccountOpen(false)}
+        />
       )}
       {modal === "replace" && (
         <Dialog title="切换书籍" onClose={() => setModal(null)}>

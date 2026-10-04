@@ -1,0 +1,448 @@
+import { useEffect, useState } from "react";
+import { Check, LoaderCircle, Pencil, X } from "lucide-react";
+import Dialog from "./Dialog";
+import {
+  addArtChoice,
+  factCurrent,
+  factsAt,
+  reviewFact,
+} from "../core/analysis";
+import { resolvePosition } from "../core/media";
+import type { Project, Chapter } from "../core/model";
+import type { KnowledgeFact } from "../core/knowledge-schema";
+import { usageLabel, type CodexConnection } from "../platform/codex";
+
+const kindLabel = {
+  identity: "身份",
+  state: "状态",
+  relationship: "关系",
+  location: "地点",
+  scene: "场景",
+};
+const statusLabel = {
+  running: "正在分析",
+  completed: "等待审阅",
+  failed: "未完成",
+  cancelled: "已取消",
+  unknown: "结果未知",
+};
+export default function AnalysisPanel({
+  project,
+  chapter,
+  connection,
+  running,
+  onAccount,
+  onRun,
+  onCancel,
+  onChange,
+  onEvidence,
+}: {
+  project: Project;
+  chapter: Chapter;
+  connection?: CodexConnection;
+  running: boolean;
+  onAccount: () => void;
+  onRun: (model: string, blockId: string, repeat: boolean) => void;
+  onCancel: () => void;
+  onChange: (change: (project: Project) => Project) => void;
+  onEvidence: (blockId: string) => void;
+}) {
+  const [model, setModel] = useState("");
+  const [blockId, setBlockId] = useState("");
+  const [repeat, setRepeat] = useState(false);
+  const [editing, setEditing] = useState<KnowledgeFact>();
+  const [value, setValue] = useState("");
+  const [storyTime, setStoryTime] = useState("");
+  const [artDialog, setArtDialog] = useState(false);
+  const [artLabel, setArtLabel] = useState("");
+  const [artValue, setArtValue] = useState("");
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let size = 0;
+    const end = chapter.blocks.findIndex(
+      (b) => (size += b.text.length) > 12_000,
+    );
+    setBlockId(
+      chapter.blocks[end < 0 ? chapter.blocks.length - 1 : Math.max(0, end - 1)]
+        ?.id || "",
+    );
+    setRepeat(false);
+  }, [chapter.id]);
+  useEffect(() => {
+    if (!connection?.models.some((m) => m.id === model))
+      setModel(
+        connection?.models.find((m) => m.isDefault)?.id ||
+          connection?.models[0]?.id ||
+          "",
+      );
+  }, [connection, model]);
+  const boundary = {
+    chapterId: chapter.id,
+    blockId: blockId || undefined,
+    edge: "after" as const,
+  };
+  const facts = factsAt(project, boundary, false, true);
+  const tasks = project.production.tasks.slice(-20).reverse();
+  const choices = project.knowledge.artChoices.filter(
+    (c) =>
+      c.confirmed &&
+      (resolvePosition(project, c.allowedFrom)?.ordinal ?? Infinity) <=
+        (resolvePosition(project, boundary)?.ordinal ?? -1),
+  );
+  const confirmed = facts.filter(
+    (f) => f.review === "confirmed" && factCurrent(project, f),
+  ).length;
+  function change(fn: (p: Project) => Project) {
+    try {
+      onChange(fn);
+      setError("");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "无法修改设定。");
+    }
+  }
+  return (
+    <section className="analysis-panel">
+      <div className="analysis-heading">
+        <div>
+          <p className="eyebrow">小说设定</p>
+          <h2>{chapter.title}</h2>
+        </div>
+      </div>
+      <div className="analysis-controls">
+        <label className="field-label">
+          截止位置
+          <select
+            aria-label="分析截止位置"
+            value={blockId}
+            disabled={running}
+            onChange={(e) => {
+              setBlockId(e.target.value);
+              setRepeat(false);
+            }}
+          >
+            {chapter.blocks.slice(0, 1000).map((b, i) => (
+              <option key={b.id} value={b.id}>
+                第 {i + 1} 段 · {b.text.slice(0, 24)}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="field-label">
+          分析模型
+          <select
+            aria-label="分析模型"
+            value={model}
+            disabled={running || !connection}
+            onChange={(e) => setModel(e.target.value)}
+          >
+            {!connection && <option value="">连接账户后选择</option>}
+            {connection?.models.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <button
+          className="primary-button"
+          disabled={
+            running ||
+            !model ||
+            connection?.accountType !== "chatgpt" ||
+            !blockId
+          }
+          onClick={() => onRun(model, blockId, repeat)}
+        >
+          {running && <LoaderCircle size={15} className="spin" />}
+          {running ? "正在分析…" : "分析当前范围"}
+        </button>
+        {running && (
+          <button className="secondary-button" onClick={onCancel}>
+            取消分析
+          </button>
+        )}
+      </div>
+      <div className="analysis-meta">
+        <span>
+          {project.production.tasks.length} / {project.production.requestLimit}{" "}
+          次分析尝试
+        </span>
+        <span>{usageLabel(connection)}</span>
+        <span>{confirmed} 条已确认</span>
+      </div>
+      <details className="analysis-settings">
+        <summary>制作设置与记录</summary>
+        <div className="analysis-settings-fields">
+          <label className="field-label">
+            本书分析尝试上限
+            <input
+              aria-label="本书分析尝试上限"
+              type="number"
+              min="1"
+              max="200"
+              value={project.production.requestLimit}
+              disabled={running}
+              onChange={(e) => {
+                const limit = Number(e.target.value);
+                if (Number.isInteger(limit) && limit >= 1 && limit <= 200)
+                  onChange((p) => ({
+                    ...p,
+                    production: { ...p.production, requestLimit: limit },
+                  }));
+              }}
+            />
+          </label>
+          <label className="check-label">
+            <input
+              type="checkbox"
+              checked={repeat}
+              disabled={running}
+              onChange={(e) => setRepeat(e.target.checked)}
+            />
+            已核对记录，允许重复分析此范围
+          </label>
+        </div>
+        <p className="muted">
+          每次操作最多提交一个请求。同一范围最多尝试 3
+          次；取消或结果未知的请求仍可能计入订阅用量。
+        </p>
+        {tasks.length ? (
+          <ol className="analysis-task-list">
+            {tasks.map((t) => (
+              <li key={t.id}>
+                <span>{statusLabel[t.status]}</span>
+                <span>
+                  {project.chapters.find((c) => c.id === t.chapterId)?.title ||
+                    "章节已调整"}
+                </span>
+                <span>
+                  {t.usage?.totalTokens === null || !t.usage
+                    ? "用量未知"
+                    : `${t.usage.totalTokens.toLocaleString()} tokens`}
+                </span>
+                {t.message && <p>{t.message}</p>}
+              </li>
+            ))}
+          </ol>
+        ) : (
+          <p className="muted">尚无分析记录。</p>
+        )}
+      </details>
+      {error && (
+        <p className="panel-error" role="alert">
+          {error}
+        </p>
+      )}
+      <div className="analysis-list-heading">
+        <h3>原文设定</h3>
+        <span>{facts.length ? `${facts.length} 条` : ""}</span>
+      </div>
+      {!facts.length && (
+        <div className="analysis-empty">
+          <p>分析后，人物、地点与场景候选会显示在这里。</p>
+          <p className="muted">核对正文依据后确认，或修正模型提出的内容。</p>
+          {connection?.accountType !== "chatgpt" && (
+            <button className="secondary-button" onClick={onAccount}>
+              连接 ChatGPT / Codex
+            </button>
+          )}
+        </div>
+      )}
+      <div className="fact-list">
+        {facts.map((f) => (
+          <article className="fact-row" key={f.id}>
+            <div className="fact-title">
+              <strong>{f.subject}</strong>
+              <span>{kindLabel[f.kind]}</span>
+              <span className="fact-status">
+                {!factCurrent(project, f)
+                  ? "引用已改变"
+                  : f.review === "confirmed"
+                    ? "已确认"
+                    : f.certainty === "uncertain"
+                      ? "待核对推断"
+                      : "候选"}
+              </span>
+            </div>
+            <p>{f.value}</p>
+            {f.storyTime && <p className="muted">故事时间：{f.storyTime}</p>}
+            {f.evidence.map((e, i) => (
+              <button
+                className="evidence-quote"
+                key={i}
+                onClick={() => onEvidence(e.blockId)}
+              >
+                <span>“{e.quote}”</span>
+                <small>查看正文依据</small>
+              </button>
+            ))}
+            <div className="fact-actions">
+              <button
+                className="quiet-button"
+                disabled={!factCurrent(project, f) || f.review === "confirmed"}
+                onClick={() => change((p) => reviewFact(p, f.id, "confirmed"))}
+              >
+                <Check size={14} />
+                确认
+              </button>
+              <button
+                className="quiet-button"
+                onClick={() => {
+                  setEditing(f);
+                  setValue(f.value);
+                  setStoryTime(f.storyTime || "");
+                  setError("");
+                }}
+              >
+                <Pencil size={13} />
+                修正
+              </button>
+              <button
+                className="quiet-button"
+                onClick={() => change((p) => reviewFact(p, f.id, "rejected"))}
+              >
+                <X size={14} />
+                忽略
+              </button>
+            </div>
+          </article>
+        ))}
+      </div>
+      <div className="analysis-list-heading">
+        <h3>艺术选择</h3>
+        <button
+          className="quiet-button"
+          onClick={() => {
+            setArtDialog(true);
+            setArtLabel("");
+            setArtValue("");
+            setError("");
+          }}
+        >
+          添加艺术选择
+        </button>
+      </div>
+      {choices.length ? (
+        choices.map((c) => (
+          <div key={c.id} className="art-choice-row">
+            <strong>{c.label}</strong>
+            <p>{c.value}</p>
+            <span className="muted">用户确认 · 版本 {c.version}</span>
+          </div>
+        ))
+      ) : (
+        <p className="muted analysis-art-empty">
+          原文没有写明的外貌与配色，可以在这里确认。
+        </p>
+      )}
+      {editing && (
+        <Dialog title="修正原文设定" onClose={() => setEditing(undefined)}>
+          <div className="dialog-body">
+            <label className="field-label">
+              设定
+              <textarea
+                aria-label="设定内容"
+                maxLength={1000}
+                rows={4}
+                value={value}
+                onChange={(e) => setValue(e.target.value)}
+              />
+            </label>
+            <label className="field-label">
+              故事时间
+              <input
+                aria-label="故事时间"
+                value={storyTime}
+                maxLength={300}
+                placeholder="未知"
+                onChange={(e) => setStoryTime(e.target.value)}
+              />
+            </label>
+            <p className="muted">
+              请依据引用修正。原文未写明的外观，请保存为艺术选择。
+            </p>
+            {error && <p role="alert">{error}</p>}
+          </div>
+          <footer className="dialog-actions">
+            <button
+              className="secondary-button"
+              onClick={() => setEditing(undefined)}
+            >
+              返回
+            </button>
+            <button
+              className="primary-button"
+              disabled={!value.trim() || !factCurrent(project, editing)}
+              onClick={() => {
+                try {
+                  onChange((p) =>
+                    reviewFact(p, editing.id, "confirmed", value, storyTime),
+                  );
+                  setEditing(undefined);
+                } catch (e) {
+                  setError(e instanceof Error ? e.message : "保存失败。");
+                }
+              }}
+            >
+              保存并确认
+            </button>
+          </footer>
+        </Dialog>
+      )}
+      {artDialog && (
+        <Dialog title="添加艺术选择" onClose={() => setArtDialog(false)}>
+          <div className="dialog-body">
+            <label className="field-label">
+              名称
+              <input
+                aria-label="艺术选择名称"
+                maxLength={100}
+                value={artLabel}
+                onChange={(e) => setArtLabel(e.target.value)}
+                placeholder="例如：林舟的发色"
+              />
+            </label>
+            <label className="field-label">
+              内容
+              <textarea
+                aria-label="艺术选择内容"
+                rows={4}
+                maxLength={1000}
+                value={artValue}
+                onChange={(e) => setArtValue(e.target.value)}
+              />
+            </label>
+            <p className="muted">
+              作为用户确认的设计选择保存，适用位置从当前截止段落开始。
+            </p>
+            {error && <p role="alert">{error}</p>}
+          </div>
+          <footer className="dialog-actions">
+            <button
+              className="secondary-button"
+              onClick={() => setArtDialog(false)}
+            >
+              返回
+            </button>
+            <button
+              className="primary-button"
+              disabled={!artLabel.trim() || !artValue.trim()}
+              onClick={() => {
+                try {
+                  onChange((p) =>
+                    addArtChoice(p, artLabel, artValue, boundary),
+                  );
+                  setArtDialog(false);
+                } catch (e) {
+                  setError(e instanceof Error ? e.message : "保存失败。");
+                }
+              }}
+            >
+              确认艺术选择
+            </button>
+          </footer>
+        </Dialog>
+      )}
+    </section>
+  );
+}

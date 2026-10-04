@@ -2054,3 +2054,227 @@ svg {
     padding: 0 14px;
   }
 }
+
+.account-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 14px;
+}
+.account-heading h3 {
+  font-size: 17px;
+  font-weight: 600;
+}
+.account-heading span {
+  color: var(--muted);
+}
+.account-body details {
+  margin: 18px 0;
+}
+.account-body summary,
+.analysis-settings summary {
+  cursor: pointer;
+  color: var(--muted);
+}
+.account-body details .field-label {
+  margin-top: 14px;
+}
+.account-actions {
+  display: flex;
+  gap: 10px;
+  margin: 18px 0;
+}
+.account-capabilities {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+  margin: 22px 0 12px;
+}
+.account-capabilities div {
+  display: flex;
+  justify-content: space-between;
+  gap: 20px;
+  margin: 10px 0;
+}
+.account-capabilities dd {
+  margin: 0;
+  color: var(--muted);
+  text-align: right;
+}
+.workspace-scroll.analysis {
+  background: #fcfcfd;
+  color: #293443;
+  padding: 34px 38px;
+}
+.analysis-panel {
+  max-width: 990px;
+  margin: 0 auto;
+  font-family: var(--font-ui);
+}
+.analysis-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  margin-bottom: 27px;
+}
+.analysis-heading h2 {
+  font-size: 23px;
+  font-weight: 600;
+  margin-top: 7px;
+}
+.eyebrow {
+  color: var(--muted);
+  font-size: 12px;
+}
+.analysis-controls {
+  display: flex;
+  gap: 16px;
+  align-items: flex-end;
+  flex-wrap: wrap;
+}
+.analysis-controls .field-label {
+  margin: 0;
+  flex: 1;
+  min-width: 170px;
+}
+.analysis-controls .primary-button,
+.analysis-controls .secondary-button {
+  height: 36px;
+  margin-bottom: 0;
+}
+.analysis-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  color: var(--muted);
+  padding: 14px 0;
+  font-size: 12px;
+}
+.analysis-settings {
+  border-bottom: 1px solid var(--line);
+  padding: 0 0 20px;
+}
+.analysis-settings-fields {
+  display: flex;
+  align-items: center;
+  gap: 25px;
+  margin: 18px 0 10px;
+}
+.analysis-settings-fields .field-label {
+  max-width: 155px;
+  margin: 0;
+}
+.analysis-task-list {
+  list-style: none;
+  padding: 0;
+  margin: 18px 0 0;
+}
+.analysis-task-list li {
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+  display: grid;
+  gap: 8px;
+  grid-template-columns: 85px 1fr auto;
+}
+.analysis-task-list li p {
+  grid-column: 1 / -1;
+  color: var(--muted);
+  font-size: 12px;
+}
+.analysis-list-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin: 27px 0 4px;
+}
+.analysis-list-heading h3 {
+  font-size: 15px;
+  font-weight: 600;
+}
+.analysis-list-heading span {
+  color: var(--muted);
+}
+.analysis-empty {
+  padding: 32px 0 24px;
+}
+.analysis-empty p {
+  margin-bottom: 10px;
+  line-height: 1.8;
+}
+.analysis-empty button {
+  margin-top: 12px;
+}
+.fact-row {
+  border-bottom: 1px solid var(--line);
+  padding: 21px 0;
+}
+.fact-title {
+  display: flex;
+  align-items: center;
+  gap: 15px;
+  margin-bottom: 10px;
+}
+.fact-title span {
+  font-size: 12px;
+  color: var(--muted);
+}
+.fact-title .fact-status {
+  margin-left: auto;
+}
+.fact-row > p {
+  line-height: 1.9;
+  margin: 3px 0;
+}
+.evidence-quote {
+  display: flex;
+  text-align: left;
+  align-items: flex-start;
+  flex-direction: column;
+  border-left: 2px solid #d9dfe7;
+  padding: 7px 12px;
+  color: #68778b;
+  margin: 12px 0;
+  line-height: 1.8;
+  font-family: var(--font-ui);
+}
+.evidence-quote:hover {
+  background: #f4f6f8;
+}
+.evidence-quote small {
+  font-size: 11px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+.fact-actions {
+  display: flex;
+  gap: 10px;
+  margin-top: 8px;
+}
+.art-choice-row {
+  padding: 15px 0;
+  border-bottom: 1px solid var(--line);
+}
+.art-choice-row p {
+  margin: 9px 0;
+  line-height: 1.8;
+}
+.analysis-art-empty {
+  margin: 20px 0;
+  line-height: 1.8;
+}
+.analysis-panel textarea {
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 10px;
+  resize: vertical;
+}
+@media (max-width: 880px) {
+  .workspace-scroll.analysis {
+    padding: 24px 20px;
+  }
+  .analysis-settings-fields {
+    flex-wrap: wrap;
+    gap: 15px;
+  }
+}

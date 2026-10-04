@@ -2,7 +2,7 @@
 
 面向个人使用的小说制书工作室，目标平台为 macOS 和 Windows。产品方向见 [design/](design/README.md)。
 
-当前实现了基础制书闭环，以及本地排版风格包和人工带图样章：TXT／EPUB 正文导入、卷章校正、逐段编辑、可恢复清理、模板与风格交换、图片审阅和范围标注、真实 EPUB 预览、自动草稿、可迁移项目文件与 EPUB 3 导出。完整设计的落实状态见 [开发清单](design/10-delivery-checklist.md)。
+当前实现了基础制书闭环、本地风格包、人工带图样章，以及 ChatGPT / Codex 连接与有原文依据的设定审阅：TXT／EPUB 导入、正文编辑、模板与风格交换、图片审阅、真实 EPUB 预览、可迁移项目与 EPUB 3 导出。完整设计的落实状态见 [开发清单](design/10-delivery-checklist.md)。
 
 ## 运行
 
@@ -19,12 +19,13 @@ npm run desktop:dev
 npm run dev
 ```
 
-打开 `http://127.0.0.1:1420`。可导入小说，也可打开内置示例。文件在本机处理，没有模型请求。
+打开 `http://127.0.0.1:1420`。可导入小说，也可打开内置示例。浏览器版用于本地制书；模型连接在桌面版的「账户与模型」中完成。
 
 ```sh
 npm run desktop:build       # 打包当前平台的桌面应用
 npm run build               # 检查 TypeScript 并构建前端
 npm run test                # 编码、结构、编辑、持久化、EPUB 回归测试
+cargo test --manifest-path src-tauri/Cargo.toml # 桌面协议回归
 npm run test:e2e            # 真实浏览器制书流程；本机使用 Chrome
 npm run test:books          # 使用本机 test_books/ 中的两本长篇验证导入与导出
 ```
@@ -37,7 +38,8 @@ npm run test:books          # 使用本机 test_books/ 中的两本长篇验证�
 2. 在章节列表查看结构。进入「正文编辑」可修改标题、所属卷、正文、顺序，或拆分、合并章节。空格清理先展示修改内容，确认后执行。
 3. 选择模板或导入 `.bookloom-style`。在「调整书页」中预览设计，保存风格包用于其他书籍。
 4. 在「插图」中导入封面／插图，选择剧情范围和位置，确认使用。修改依据正文后重新审阅。
-5. 点击「制作样章」生成当前章节的实际 EPUB，在 EPUB.js 中阅读。保存 `.bookloom` 项目，或导出完整／指定章节范围的 EPUB。
+5. 可在「账户与模型」连接已安装的 Codex CLI，通过官方浏览器登录 ChatGPT 订阅并刷新。在「小说设定」选择截止段落，分析、核对引用并确认候选。艺术选择独立保存。
+6. 点击「制作样章」生成当前章节的实际 EPUB，在 EPUB.js 中阅读。保存 `.bookloom` 项目，或导出完整／指定章节范围的 EPUB。
 
 `⌘/Ctrl+S` 保存项目，`⌘/Ctrl+O` 打开项目。在正文输入框外，`⌘/Ctrl+Z` 撤销本次会话中的上一步编辑。原文对照和逐段恢复不依赖撤销栈。
 
@@ -69,8 +71,8 @@ npm run validate:epub -- /absolute/path/to/epubcheck.jar output/real-books
 
 - 当前完成 P1 的核心功能；macOS／Windows 双平台验收仍需继续。GitHub Actions 已配置两平台构建与浏览器回归，尚未在托管仓库执行。
 - EPUB 导入用于正文重新排版。原来的图片、媒体、交互与复杂版式不进入新成品；原始 EPUB 完整保存在项目中，并在导出前提示此限制。不支持 DRM 文件和固定版式的保真转换。
-- 当前没有接入订阅账户、Agent、生图、人物连续性、地图和关系图。风格包当前分享排版与视觉配置，素材打包和小说专属设定仍待实现。图片剧情范围由用户标注，尚无模型语义审阅。
+- 已实现 Codex App Server 连接和章节分析审阅；ChatGPT 订阅的真实文本分析已验证。生图、稳定人物参考、地图和关系图继续开发。风格包素材打包和小说专属设定仍待实现；图片范围由用户标注，尚无模型语义审阅。
 - 首批目标是可重排 EPUB；尚未完成 Apple Books、Kindle 转换及其他实体阅读器的兼容性验收。
 - 单个原始文件上限 80 MB；项目上限 160 MB。项目数据和会话撤销当前主要驻留内存，大书的内存与导出耗时还需专项优化。
 
-实现结构与技术取舍见 [基础实施记录](design/08-implementation.md) 和 [风格与图片实施记录](design/11-style-and-media-implementation.md)。项目 v2 自动迁移 P1 文件，每张图片上限 20 MB。源代码采用 MIT 许可证；第三方依赖保留各自许可证。
+实现结构与技术取舍见 [基础实施记录](design/08-implementation.md)、[风格与图片实施记录](design/11-style-and-media-implementation.md) 和 [账户与分析实施记录](design/12-codex-and-analysis-implementation.md)。项目 v3 自动迁移 v1／v2 文件，每张图片上限 20 MB。源代码采用 MIT 许可证；第三方依赖保留各自许可证。

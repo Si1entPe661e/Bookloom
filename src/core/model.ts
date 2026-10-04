@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { typographySchema, stylePackSchema } from "./style-schema";
 import { assetSchema, illustrationSchema } from "./media-schema";
+import { knowledgeSchema, productionSchema } from "./knowledge-schema";
 export { typographySchema } from "./style-schema";
 
 export const templateIds = ["press", "modern", "night"] as const;
@@ -23,7 +24,7 @@ const chapterSchema = z.object({
   blocks: z.array(blockSchema).max(200_000),
 });
 export const projectSchema = z.object({
-  schemaVersion: z.literal(2),
+  schemaVersion: z.literal(3),
   id: z.string().uuid(),
   title: z.string().max(500),
   author: z.string().max(500),
@@ -47,6 +48,12 @@ export const projectSchema = z.object({
   illustrations: z.array(illustrationSchema).max(10_000).default([]),
   coverAssetId: z.string().uuid().optional(),
   spoilerMode: z.enum(["position", "full"]).default("position"),
+  knowledge: knowledgeSchema.default({
+    entities: [],
+    facts: [],
+    artChoices: [],
+  }),
+  production: productionSchema.default({ requestLimit: 10, tasks: [] }),
   chapters: z.array(chapterSchema).min(1).max(50_000),
   importWarnings: z.array(z.string()),
   revisions: z.array(
@@ -116,8 +123,8 @@ export function validateProject(input: unknown): Project {
       ? input.schemaVersion
       : undefined;
   const migrated =
-    version === 1
-      ? { ...(input as Record<string, unknown>), schemaVersion: 2 }
+    version === 1 || version === 2
+      ? { ...(input as Record<string, unknown>), schemaVersion: 3 }
       : input;
   const parsed = projectSchema.safeParse(migrated);
   if (!parsed.success) {
@@ -135,6 +142,10 @@ export function validateProject(input: unknown): Project {
   ids.push(
     ...project.assets.map((asset) => asset.id),
     ...project.illustrations.map((item) => item.id),
+    ...project.knowledge.entities.map((item) => item.id),
+    ...project.knowledge.facts.map((item) => item.id),
+    ...project.knowledge.artChoices.map((item) => item.id),
+    ...project.production.tasks.flatMap((item) => [item.id, item.requestId]),
   );
   if (new Set(ids).size !== ids.length)
     throw new Error("项目中存在重复内容位置，无法打开。");
