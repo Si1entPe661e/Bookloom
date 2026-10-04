@@ -39,6 +39,7 @@ export default function VisualPanel({
   running,
   onImage,
   onImportReference,
+  onRebindReference,
   onChange,
 }: {
   workspace: Workspace;
@@ -54,6 +55,12 @@ export default function VisualPanel({
     entityId: string,
     stateId: string,
     boundary: ContentPosition,
+  ) => Promise<void>;
+  onRebindReference: (
+    assetId: string,
+    entityId: string,
+    stateId: string,
+    earliest: ContentPosition,
   ) => Promise<void>;
   onChange: (fn: (p: Project) => Project) => void;
 }) {
@@ -211,8 +218,7 @@ export default function VisualPanel({
   const importedRefs = project.assets.filter(
     (a) =>
       a.role === "reference" &&
-      a.reference?.entityId === entityId &&
-      a.reference.stateId === stateId &&
+      !!a.reference &&
       a.revealedAt &&
       (resolvePosition(project, a.revealedAt)?.ordinal ?? Infinity) <=
         (resolvePosition(project, at)?.ordinal ?? -1),
@@ -268,6 +274,16 @@ export default function VisualPanel({
       if (file) await importFile(file.name, file.bytes);
     } catch (e) {
       setError(e instanceof Error ? e.message : "无法选择参考图。");
+    } finally {
+      setImporting(false);
+    }
+  }
+  async function rebind(assetId: string) {
+    setImporting(true);
+    try {
+      await onRebindReference(assetId, entityId, stateId, at);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "参考复查未完成。");
     } finally {
       setImporting(false);
     }
@@ -559,6 +575,7 @@ export default function VisualPanel({
           className="primary-button"
           disabled={
             running ||
+            importing ||
             !model ||
             connection?.accountType !== "chatgpt" ||
             (kind === "reference" && !stateId)
@@ -570,7 +587,9 @@ export default function VisualPanel({
         </button>
         <button
           className="secondary-button"
-          disabled={running || !model || (kind === "reference" && !stateId)}
+          disabled={
+            running || importing || !model || (kind === "reference" && !stateId)
+          }
           onClick={() => void exportPrompt()}
         >
           导出提示词
@@ -621,7 +640,12 @@ export default function VisualPanel({
                   ? "已确认"
                   : "等待审阅"}
             </span>
-            <p className="muted">用户导入</p>
+            <p className="muted">
+              {a.reference?.reboundFrom ? "旧图复查" : "用户导入"}
+              {(a.reference?.entityId !== entityId ||
+                a.reference?.stateId !== stateId) &&
+                " · 属于其他人物状态"}
+            </p>
             <button
               className="secondary-button"
               disabled={!generatedAssetCurrent(project, a)}
@@ -634,6 +658,17 @@ export default function VisualPanel({
             >
               审阅参考图
             </button>
+            {(!generatedAssetCurrent(project, a) ||
+              a.reference?.entityId !== entityId ||
+              a.reference?.stateId !== stateId) && (
+              <button
+                className="quiet-button"
+                disabled={!stateId || running || importing}
+                onClick={() => void rebind(a.id)}
+              >
+                绑定当前状态复查
+              </button>
+            )}
           </div>
         </article>
       ))}
@@ -687,6 +722,18 @@ export default function VisualPanel({
                   }}
                 >
                   审阅图片
+                </button>
+              )}
+              {a && kind !== "cover" && (
+                <button
+                  className="quiet-button"
+                  disabled={
+                    !stateId || running || importing || a.role === "cover"
+                  }
+                  aria-label={`作为新参考复查 ${a.name}`}
+                  onClick={() => void rebind(a.id)}
+                >
+                  作为新参考复查
                 </button>
               )}
             </div>

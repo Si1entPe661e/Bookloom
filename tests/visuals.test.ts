@@ -17,6 +17,9 @@ import {
   imageTaskCurrent,
   recoverImages,
   reviewGeneratedImage,
+  rebindCharacterReference,
+  reviewImportedReference,
+  generatedAssetCurrent,
   saveVisualState,
 } from "../src/core/visuals";
 import { assetAllowedAt, illustrationReady } from "../src/core/media";
@@ -410,4 +413,113 @@ it("does not send an illustration revision without a reviewed original image", a
   await expect(imageInput(w, { ...request, kind: "revision" })).rejects.toThrow(
     "原插图",
   );
+});
+
+it("rebinds an old image as a new reference candidate without rewriting paid provenance or spending another request", async () => {
+  const { w, request } = await fixture();
+  const begun = await beginImage(w, request);
+  w.project = begun.project;
+  const completed = await completeImage(
+    w,
+    begun.task.id,
+    png,
+    { width: 1, height: 1 },
+    result,
+  );
+  completed.project = reviewGeneratedImage(
+    completed.project,
+    begun.task.id,
+    imageReviewChecks,
+    request.boundary,
+  );
+  const oldAsset = completed.project.assets[0];
+  const provenance = structuredClone(
+    completed.project.production.imageTasks[0],
+  );
+  const { updateArtChoice } = await import("../src/core/identities");
+  completed.project = updateArtChoice(
+    completed.project,
+    completed.project.knowledge.artChoices[0].id,
+    "脸型",
+    "圆脸",
+    request.boundary,
+  );
+  expect(generatedAssetCurrent(completed.project, oldAsset)).toBe(false);
+  const rebound = await rebindCharacterReference(
+    completed,
+    oldAsset.id,
+    request.entityId,
+    request.stateId,
+    request.boundary,
+  );
+  const candidate = rebound.project.assets.at(-1)!;
+  expect(candidate.id).not.toBe(oldAsset.id);
+  expect(candidate.reference?.reboundFrom).toBe(oldAsset.id);
+  expect(candidate.reference?.choices[0].version).toBe(2);
+  expect(candidate.review).toBe("candidate");
+  expect(assetAllowedAt(rebound.project, candidate, request.boundary)).toBe(
+    false,
+  );
+  expect(rebound.project.production.imageTasks).toEqual([provenance]);
+  expect(rebound.assetBytes?.[oldAsset.id]).toEqual(png);
+  expect(rebound.assetBytes?.[candidate.id]).toEqual(png);
+  rebound.project = reviewImportedReference(
+    rebound.project,
+    candidate.id,
+    imageReviewChecks,
+  );
+  const input = await imageInput(rebound, {
+    ...request,
+    kind: "illustration",
+    referenceIds: [candidate.id],
+  });
+  expect(input.references).toHaveLength(1);
+  expect(input.prompt).toContain("圆脸");
+  const restored = await openWorkspace(await serializeWorkspace(rebound));
+  expect(restored.project.assets.at(-1)?.reference?.reboundFrom).toBe(
+    oldAsset.id,
+  );
+  expect(restored.project.production.imageTasks).toEqual([provenance]);
+});
+
+it("rejects moving late reference knowledge earlier, unbounded imports and missing original bytes during rebind", async () => {
+  const { w, request, late } = await fixture();
+  const begun = await beginImage(w, { ...request, boundary: late });
+  w.project = begun.project;
+  const completed = await completeImage(
+    w,
+    begun.task.id,
+    png,
+    { width: 1, height: 1 },
+    result,
+  );
+  const a = completed.project.assets[0];
+  await expect(
+    rebindCharacterReference(
+      completed,
+      a.id,
+      request.entityId,
+      request.stateId,
+      request.boundary,
+    ),
+  ).rejects.toThrow("不能早于");
+  await expect(
+    rebindCharacterReference(
+      { ...completed, assetBytes: {} },
+      a.id,
+      request.entityId,
+      request.stateId,
+      late,
+    ),
+  ).rejects.toThrow("数据缺失");
+  completed.project.production.imageTasks = [];
+  await expect(
+    rebindCharacterReference(
+      completed,
+      a.id,
+      request.entityId,
+      request.stateId,
+      late,
+    ),
+  ).rejects.toThrow("先确认旧图");
 });

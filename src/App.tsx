@@ -86,6 +86,7 @@ import {
   completeImage,
   finishImage,
   recoverImages,
+  rebindCharacterReference,
   type ImageRequest,
 } from "./core/visuals";
 import type { ContentPosition } from "./core/media-schema";
@@ -427,6 +428,28 @@ export default function App() {
         throw new Error("项目已改变，请重新导入参考图。");
       assignWorkspace(next);
       notify("已保存参考候选，请审阅后确认。");
+    });
+  }
+  async function rebindReference(
+    assetId: string,
+    entityId: string,
+    stateId: string,
+    earliest: ContentPosition,
+  ) {
+    await run("正在保存参考复查…", async () => {
+      const initial = workspaceRef.current;
+      if (!initial) return;
+      const next = await rebindCharacterReference(
+        initial,
+        assetId,
+        entityId,
+        stateId,
+        earliest,
+      );
+      if (workspaceRef.current !== initial)
+        throw new Error("项目已改变，请重新选择复查图片。");
+      assignWorkspace(next);
+      notify("已保存参考复查候选，请逐项审阅。");
     });
   }
   async function generateImage(request: ImageRequest) {
@@ -1091,6 +1114,7 @@ export default function App() {
                   project={project}
                   chapter={chapter}
                   onImportReference={importReference}
+                  onRebindReference={rebindReference}
                   onImage={(request) => {
                     void generateImage(request);
                   }}

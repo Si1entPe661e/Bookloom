@@ -50,6 +50,7 @@ export const assetSchema = z
           .max(100),
         checks: z.array(z.string()).max(6),
         reviewedAt: z.string().datetime().nullable(),
+        reboundFrom: z.string().uuid().optional(),
       })
       .optional(),
   })

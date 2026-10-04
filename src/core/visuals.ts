@@ -710,3 +710,54 @@ export function reviewImportedReference(
     a.knowledge = "position";
   });
 }
+
+export async function rebindCharacterReference(
+  workspace: Workspace,
+  assetId: string,
+  entityId: string,
+  stateId: string,
+  earliest: ContentPosition,
+) {
+  const p = workspace.project;
+  const original = p.assets.find((a) => a.id === assetId);
+  if (!original || !["reference", "illustration"].includes(original.role))
+    throw new Error("请选择人物参考或场景插图。");
+  const origin = p.production.imageTasks.find(
+    (t) => t.resultAssetId === assetId,
+  );
+  const limits = [original.revealedAt, origin?.boundary].filter(
+    (at): at is ContentPosition => !!at,
+  );
+  if (
+    !resolvePosition(p, earliest) ||
+    limits.some(
+      (at) => !resolvePosition(p, at) || ordinal(p, at) > ordinal(p, earliest),
+    )
+  )
+    throw new Error("复查位置不能早于旧图已使用的剧情范围。");
+  // Rebinding grants no permission to inspect an unbounded imported image.
+  // Its reading range must first be established in the original media review.
+  if (!limits.length && original.knowledge !== "no-spoilers")
+    throw new Error("请先确认旧图的剧情范围。");
+  const bytes = workspace.assetBytes?.[assetId];
+  if (
+    !bytes ||
+    (await sha256(bytes)) !== original.sha256 ||
+    imageMime(bytes) !== original.mime
+  )
+    throw new Error("旧图数据缺失或已损坏。");
+  const next = await importCharacterReference(
+    workspace,
+    `${original.name.slice(0, 492)} · 复查`,
+    bytes,
+    { width: original.width, height: original.height },
+    entityId,
+    stateId,
+    earliest,
+  );
+  const a = next.project.assets.at(-1)!;
+  a.source = original.source;
+  a.license = original.license;
+  a.reference!.reboundFrom = original.id;
+  return next;
+}

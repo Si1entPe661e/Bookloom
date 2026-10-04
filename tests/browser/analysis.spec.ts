@@ -575,3 +575,96 @@ test("editing an artistic choice preserves the old candidate and requests a fres
   );
   await expect(page.locator(".art-choice-line")).toContainText("圆脸");
 });
+
+test("an old generated image can be reviewed for the current state without a new model call", async ({
+  page,
+}, testInfo) => {
+  await prepareCharacter(page);
+  await page.getByRole("button", { name: "生成一张候选", exact: true }).click();
+  await reviewCandidate(page);
+  await page.getByLabel("修改艺术选择 脸型").click();
+  await page.getByLabel("修改艺术选择内容").fill("圆脸");
+  await page
+    .getByRole("button", { name: "保存艺术选择修改", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "作为新参考复查 人物参考候选", exact: true })
+    .click();
+  await expect(page.locator(".visual-result")).toHaveCount(2);
+  await expect(page.locator(".visual-result").first()).toContainText(
+    "旧图复查",
+  );
+  await reviewCandidate(page, "审阅参考图");
+  await expect(page.locator(".visual-reference-list input")).toHaveCount(1);
+  expect(
+    await page.evaluate(
+      () =>
+        (
+          window as unknown as { fixtureCalls: { command: string }[] }
+        ).fixtureCalls.filter((c) => c.command === "codex_generate").length,
+    ),
+  ).toBe(1);
+  await expect(page.getByText("草稿已保存", { exact: true })).toBeVisible();
+  await page.setViewportSize({ width: 1200, height: 850 });
+  await page.locator(".workspace-scroll").evaluate((el) => {
+    (el as HTMLElement).style.scrollBehavior = "auto";
+    el.scrollTop = el.scrollHeight;
+  });
+  await page.screenshot({
+    path: testInfo.outputPath("reference-rebind.png"),
+    fullPage: true,
+  });
+  await page.reload();
+  await page.getByRole("button", { name: "小说设定", exact: true }).click();
+  await page.getByRole("tab", { name: "人物与插图", exact: true }).click();
+  await expect(page.locator(".visual-result img")).toHaveCount(2);
+  await expect(page.locator(".visual-reference-list input")).toHaveCount(1);
+});
+
+test("an imported reference remains reachable after its state moves to a split identity", async ({
+  page,
+}) => {
+  await prepareCharacter(page);
+  await page.getByLabel("选择人物参考图片").setInputFiles({
+    name: "原人物.png",
+    mimeType: "image/png",
+    buffer: Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l9sAAAAASUVORK5CYII=",
+      "base64",
+    ),
+  });
+  await reviewCandidate(page, "审阅参考图");
+  await page.getByRole("button", { name: "校正人物身份", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("人物校正方式").selectOption("split");
+  await dialog.getByLabel("拆分后人物名称").fill("码头人物");
+  const checks = dialog.getByRole("checkbox");
+  for (let i = 0; i < (await checks.count()); i++) await checks.nth(i).check();
+  await dialog
+    .getByRole("button", { name: "确认人物校正", exact: true })
+    .click();
+  await expect(page.getByLabel("人物剧情状态")).toContainText("v2");
+  await expect(page.locator(".visual-result img")).toHaveCount(1);
+  await page
+    .getByRole("button", { name: "绑定当前状态复查", exact: true })
+    .click();
+  await expect(page.locator(".visual-result")).toHaveCount(2);
+  await page
+    .locator(".visual-result")
+    .last()
+    .getByRole("button", { name: "审阅参考图", exact: true })
+    .click();
+  const review = page.getByRole("dialog");
+  for (let i = 0; i < (await review.getByRole("checkbox").count()); i++)
+    await review.getByRole("checkbox").nth(i).check();
+  await review.getByRole("button", { name: "确认图片", exact: true }).click();
+  await expect(page.locator(".visual-reference-list input")).toHaveCount(1);
+  expect(
+    await page.evaluate(
+      () =>
+        (
+          window as unknown as { fixtureCalls: { command: string }[] }
+        ).fixtureCalls.filter((c) => c.command === "codex_generate").length,
+    ),
+  ).toBe(0);
+});

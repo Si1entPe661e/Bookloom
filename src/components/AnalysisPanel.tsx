@@ -32,6 +32,7 @@ export default function AnalysisPanel({
   workspace,
   onImage,
   onImportReference,
+  onRebindReference,
   project,
   chapter,
   connection,
@@ -48,6 +49,12 @@ export default function AnalysisPanel({
     entityId: string,
     stateId: string,
     boundary: import("../core/media-schema").ContentPosition,
+  ) => Promise<void>;
+  onRebindReference: (
+    assetId: string,
+    entityId: string,
+    stateId: string,
+    earliest: import("../core/media-schema").ContentPosition,
   ) => Promise<void>;
   workspace: Workspace;
   onImage: (request: ImageRequest) => void;
@@ -288,6 +295,7 @@ export default function AnalysisPanel({
           connection={connection}
           running={running}
           onImportReference={onImportReference}
+          onRebindReference={onRebindReference}
           onImage={onImage}
           onChange={onChange}
         />
