@@ -66,6 +66,15 @@ async function desktopFixture(
               },
             };
           }
+          if (command === "codex_generate")
+            return {
+              imageBase64:
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l9sAAAAASUVORK5CYII=",
+              threadId: "fixture-image-thread",
+              turnId: "fixture-image-turn",
+              imageCalls: 1,
+              usage: null,
+            };
           if (command === "codex_cancel_analysis") {
             interrupt?.({
               code: "unknown",
@@ -95,7 +104,7 @@ async function importAndConnect(page: Page) {
   await expect(
     page.getByText("已连接 ChatGPT 订阅账户。", { exact: true }),
   ).toBeVisible();
-  await expect(page.getByText("待验证", { exact: true })).toBeVisible();
+  await expect(page.getByText("首次使用待验证", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "完成", exact: true }).click();
   await page.getByRole("button", { name: "小说设定", exact: true }).click();
   await page.getByLabel("分析截止位置").selectOption({ index: 0 });
@@ -151,11 +160,11 @@ test("unknown cancellation stays recorded, does not reveal raw errors and is nev
   await importAndConnect(page);
   await page.getByRole("button", { name: "分析当前范围", exact: true }).click();
   await expect(
-    page.getByRole("button", { name: "取消分析", exact: true }),
+    page.getByRole("button", { name: "取消制作", exact: true }),
   ).toBeVisible();
   await page.getByRole("button", { name: "打开项目", exact: true }).click();
   await expect(
-    page.getByText("请等待或取消当前分析后再切换书籍。", { exact: true }),
+    page.getByText("请等待或取消当前制作后再切换书籍。", { exact: true }),
   ).toBeVisible();
   await expect
     .poll(() =>
@@ -167,7 +176,7 @@ test("unknown cancellation stays recorded, does not reveal raw errors and is nev
       ),
     )
     .toBe(1);
-  await page.getByRole("button", { name: "取消分析", exact: true }).click();
+  await page.getByRole("button", { name: "取消制作", exact: true }).click();
   await page.getByText("制作设置与记录", { exact: true }).click();
   await expect(page.locator(".analysis-task-list")).toContainText("结果未知");
   await expect(page.locator("body")).not.toContainText("raw provider detail");
@@ -254,4 +263,184 @@ test("a failed login cancellation reports a safe error and releases the dialog c
     "private credential fixture",
   );
   expect(errors).toEqual([]);
+});
+
+async function prepareCharacter(page: Page) {
+  await desktopFixture(page);
+  await importAndConnect(page);
+  await page.getByRole("button", { name: "分析当前范围", exact: true }).click();
+  await page
+    .locator(".fact-row")
+    .getByRole("button", { name: "确认", exact: true })
+    .click();
+  await page.getByRole("tab", { name: "人物与插图", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "原文设定", exact: true }),
+  ).toHaveCount(0);
+  await page.getByText("人物艺术选择与别名", { exact: true }).click();
+  await page.getByLabel("人物艺术选择名称").fill("脸型");
+  await page.getByLabel("人物艺术选择内容").fill("椭圆脸");
+  await page.getByRole("button", { name: "保存艺术选择", exact: true }).click();
+  await page.getByRole("button", { name: "确认人物状态", exact: true }).click();
+  await page.getByLabel("人物状态名称").fill("初见的灰色外套");
+  await page.getByLabel("人物状态故事时间").fill("初见时");
+  await page.getByRole("button", { name: "保存人物状态", exact: true }).click();
+}
+async function reviewCandidate(page: Page, button = "审阅图片") {
+  await page.getByRole("button", { name: button, exact: true }).first().click();
+  const dialog = page.getByRole("dialog");
+  await expect(
+    dialog.getByRole("button", { name: "确认图片", exact: true }),
+  ).toBeDisabled();
+  const checks = dialog.getByRole("checkbox");
+  for (let i = 0; i < (await checks.count()); i++) await checks.nth(i).check();
+  await dialog.getByRole("button", { name: "确认图片", exact: true }).click();
+}
+test("empty character view settles without repeated updates before any facts are confirmed", async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.goto("/");
+  await page.getByLabel("选择小说文件").setInputFiles({
+    name: "测试.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from(source),
+  });
+  await page.getByRole("button", { name: "小说设定", exact: true }).click();
+  await page.getByRole("tab", { name: "人物与插图", exact: true }).click();
+  await expect(page.getByLabel("制作人物")).toHaveValue("");
+  await expect(
+    page.getByRole("button", { name: "确认人物状态", exact: true }),
+  ).toBeDisabled();
+  await expect(page.getByText("草稿已保存", { exact: true })).toBeVisible();
+  expect(errors).toEqual([]);
+});
+test("character state and reviewed reference are reused in a bounded illustration request", async ({
+  page,
+}, testInfo) => {
+  await prepareCharacter(page);
+  await page.getByLabel("图片构图").fill("半身正面，背景留白");
+  await page.getByRole("button", { name: "生成一张候选", exact: true }).click();
+  await expect(page.locator(".visual-result")).toContainText("等待审阅");
+  await reviewCandidate(page);
+  await expect(page.locator(".visual-result")).toContainText("已确认");
+  await page.getByLabel("图片制作内容").selectOption("illustration");
+  await page.locator(".visual-reference-list input").check();
+  await page.getByLabel("图片构图").fill("侧面中景，人物在左侧");
+  await page.getByRole("button", { name: "生成一张候选", exact: true }).click();
+  await expect(page.locator(".visual-result")).toHaveCount(2);
+  const calls = await page.evaluate(() =>
+    (
+      window as unknown as {
+        fixtureCalls: {
+          command: string;
+          args: { prompt: string; references: string[] };
+        }[];
+      }
+    ).fixtureCalls.filter((c) => c.command === "codex_generate"),
+  );
+  expect(calls).toHaveLength(2);
+  expect(calls[0].args.references).toHaveLength(0);
+  expect(calls[1].args.references).toHaveLength(1);
+  expect(calls[1].args.prompt).toContain("椭圆脸");
+  expect(calls[1].args.prompt).not.toContain("首领");
+  await reviewCandidate(page);
+  await expect(page.locator(".visual-result")).toContainText([
+    "已确认",
+    "已确认",
+  ]);
+  await expect(page.getByText("草稿已保存", { exact: true })).toBeVisible();
+  await page.setViewportSize({ width: 1200, height: 850 });
+  await page.evaluate(() =>
+    (document.activeElement as HTMLElement | null)?.blur(),
+  );
+  await page.locator(".workspace-scroll").evaluate((el) => {
+    (el as HTMLElement).style.scrollBehavior = "auto";
+    el.scrollTop = 0;
+  });
+  await page.screenshot({
+    path: testInfo.outputPath("characters-and-illustrations.png"),
+    fullPage: true,
+  });
+  await expect(page.getByText("草稿已保存", { exact: true })).toBeVisible();
+  await page.reload();
+  await page.getByRole("button", { name: "小说设定", exact: true }).click();
+  await page.getByRole("tab", { name: "人物与插图", exact: true }).click();
+  await expect(page.locator(".visual-result")).toHaveCount(2);
+  await expect(page.getByLabel("人物剧情状态")).toContainText("初见的灰色外套");
+});
+test("a manually imported reference is reviewed without sending a model request", async ({
+  page,
+}) => {
+  await prepareCharacter(page);
+  await page.getByLabel("选择人物参考图片").setInputFiles({
+    name: "人物主参考.png",
+    mimeType: "image/png",
+    buffer: Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l9sAAAAASUVORK5CYII=",
+      "base64",
+    ),
+  });
+  await expect(page.locator(".visual-result")).toContainText("用户导入");
+  await reviewCandidate(page, "审阅参考图");
+  await expect(page.locator(".visual-reference-list input")).toHaveCount(1);
+  const count = await page.evaluate(
+    () =>
+      (
+        window as unknown as { fixtureCalls: { command: string }[] }
+      ).fixtureCalls.filter((c) => c.command === "codex_generate").length,
+  );
+  expect(count).toBe(0);
+});
+
+test("cover requests begin before the story and omit selected character settings", async ({
+  page,
+}, testInfo) => {
+  await prepareCharacter(page);
+  await page.getByLabel("图片制作内容").selectOption("cover");
+  await expect(page.getByLabel("制作人物")).toHaveCount(0);
+  await expect(page.getByLabel("图片阅读边界")).toBeDisabled();
+  await expect(page.getByLabel("图片阅读边界")).toHaveValue("before");
+  await page.getByLabel("图片构图").fill("雨滴与留白");
+  await page.getByRole("button", { name: "生成一张候选", exact: true }).click();
+  await expect(page.locator(".visual-result")).toContainText("封面");
+  const prompt = await page.evaluate(
+    () =>
+      (
+        window as unknown as {
+          fixtureCalls: { command: string; args: { prompt: string } }[];
+        }
+      ).fixtureCalls.find((c) => c.command === "codex_generate")!.args.prompt,
+  );
+  const input = JSON.parse(prompt.slice(prompt.indexOf("\n") + 1));
+  expect(input.source).toEqual([]);
+  expect(input.facts).toEqual([]);
+  expect(input.person).toBeNull();
+  await reviewCandidate(page);
+  await expect(page.locator(".visual-result")).toContainText("已确认");
+  await page.setViewportSize({ width: 1200, height: 850 });
+  await page.screenshot({
+    path: testInfo.outputPath("cover-request.png"),
+    fullPage: true,
+  });
+});
+
+test("undoing a state edit preserves already returned image bytes and the charged attempt record", async ({
+  page,
+}) => {
+  await prepareCharacter(page);
+  await page.getByRole("button", { name: "生成一张候选", exact: true }).click();
+  await expect(page.locator(".visual-result img")).toHaveCount(1);
+  await page.getByRole("button", { name: "撤销上一步", exact: true }).click();
+  await expect(page.locator(".visual-result img")).toHaveCount(1);
+  await expect(page.locator(".visual-result")).toContainText(
+    "设定变更，待复查",
+  );
+  await expect(page.getByText("草稿已保存", { exact: true })).toBeVisible();
+  await page.reload();
+  await page.getByRole("button", { name: "小说设定", exact: true }).click();
+  await page.getByRole("tab", { name: "人物与插图", exact: true }).click();
+  await expect(page.locator(".visual-result img")).toHaveCount(1);
+  await expect(page.locator(".analysis-meta")).toContainText("2 / 10");
 });

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { positionSchema } from "./media-schema";
+import { imageTaskSchema, visualStateSchema } from "./visual-schema";
 
 export const evidenceSchema = z.object({
   blockId: z.string().uuid(),
@@ -42,10 +43,21 @@ export const knowledgeSchema = z.object({
         kind: z.enum(["character", "place"]),
         name: z.string().min(1).max(100),
         firstSeen: positionSchema,
+        version: z.number().int().min(1).default(1),
+        aliases: z
+          .array(
+            z.object({
+              name: z.string().min(1).max(100),
+              revealedAt: positionSchema,
+            }),
+          )
+          .max(100)
+          .default([]),
       }),
     )
     .max(20_000)
     .default([]),
+  visualStates: z.array(visualStateSchema).max(20_000).default([]),
   facts: z.array(factSchema).max(100_000).default([]),
   artChoices: z
     .array(
@@ -98,6 +110,7 @@ export const taskSchema = z.object({
 export const productionSchema = z.object({
   requestLimit: z.number().int().min(1).max(200),
   tasks: z.array(taskSchema).max(10_000),
+  imageTasks: z.array(imageTaskSchema).max(10_000).default([]),
 });
 export type KnowledgeFact = z.infer<typeof factSchema>;
 export type AnalysisTask = z.infer<typeof taskSchema>;

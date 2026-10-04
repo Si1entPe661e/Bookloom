@@ -107,6 +107,7 @@ try {
         platform: initialized.platformOs,
         credentialStore: "keyring",
         accountType: account.account?.type || null,
+        accountPlan: account.account?.planType || null,
         requiresOpenaiAuth: account.requiresOpenaiAuth,
         models: models.data?.map((model) => ({
           model: model.model,

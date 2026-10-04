@@ -131,9 +131,16 @@ export async function beginAnalysis(
   blockId?: string,
   repeatApproved = false,
 ) {
-  if (project.production.tasks.some((t) => t.status === "running"))
+  if (
+    [...project.production.tasks, ...project.production.imageTasks].some(
+      (t) => t.status === "running",
+    )
+  )
     throw new Error("已有分析正在运行。");
-  if (project.production.tasks.length >= project.production.requestLimit)
+  if (
+    project.production.tasks.length + project.production.imageTasks.length >=
+    project.production.requestLimit
+  )
     throw new Error("已达到本书请求上限，请在制作设置中调整。");
   const input = await analysisInput(project, chapterId, blockId);
   const matches = project.production.tasks.filter(
@@ -297,6 +304,8 @@ export function completeAnalysis(
           name: fact.subject,
           kind: fact.entityKind === "place" ? "place" : "character",
           firstSeen: fact.revealedAt,
+          aliases: [],
+          version: 1,
         });
       if (
         !d.knowledge.facts.some(

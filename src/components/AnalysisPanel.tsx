@@ -8,7 +8,9 @@ import {
   reviewFact,
 } from "../core/analysis";
 import { resolvePosition } from "../core/media";
-import type { Project, Chapter } from "../core/model";
+import VisualPanel from "./VisualPanel";
+import type { ImageRequest } from "../core/visuals";
+import type { Project, Chapter, Workspace } from "../core/model";
 import type { KnowledgeFact } from "../core/knowledge-schema";
 import { usageLabel, type CodexConnection } from "../platform/codex";
 
@@ -27,6 +29,9 @@ const statusLabel = {
   unknown: "结果未知",
 };
 export default function AnalysisPanel({
+  workspace,
+  onImage,
+  onImportReference,
   project,
   chapter,
   connection,
@@ -37,6 +42,15 @@ export default function AnalysisPanel({
   onChange,
   onEvidence,
 }: {
+  onImportReference: (
+    name: string,
+    bytes: Uint8Array,
+    entityId: string,
+    stateId: string,
+    boundary: import("../core/media-schema").ContentPosition,
+  ) => Promise<void>;
+  workspace: Workspace;
+  onImage: (request: ImageRequest) => void;
   project: Project;
   chapter: Chapter;
   connection?: CodexConnection;
@@ -47,6 +61,7 @@ export default function AnalysisPanel({
   onChange: (change: (project: Project) => Project) => void;
   onEvidence: (blockId: string) => void;
 }) {
+  const [section, setSection] = useState<"facts" | "visuals">("facts");
   const [model, setModel] = useState("");
   const [blockId, setBlockId] = useState("");
   const [repeat, setRepeat] = useState(false);
@@ -108,6 +123,26 @@ export default function AnalysisPanel({
           <h2>{chapter.title}</h2>
         </div>
       </div>
+      <div
+        className="analysis-section-tabs"
+        role="tablist"
+        aria-label="小说设定工作区"
+      >
+        <button
+          role="tab"
+          aria-selected={section === "facts"}
+          onClick={() => setSection("facts")}
+        >
+          原文设定
+        </button>
+        <button
+          role="tab"
+          aria-selected={section === "visuals"}
+          onClick={() => setSection("visuals")}
+        >
+          人物与插图
+        </button>
+      </div>
       <div className="analysis-controls">
         <label className="field-label">
           截止位置
@@ -128,9 +163,9 @@ export default function AnalysisPanel({
           </select>
         </label>
         <label className="field-label">
-          分析模型
+          {section === "facts" ? "分析模型" : "图片模型"}
           <select
-            aria-label="分析模型"
+            aria-label={section === "facts" ? "分析模型" : "图片模型"}
             value={model}
             disabled={running || !connection}
             onChange={(e) => setModel(e.target.value)}
@@ -143,29 +178,32 @@ export default function AnalysisPanel({
             ))}
           </select>
         </label>
-        <button
-          className="primary-button"
-          disabled={
-            running ||
-            !model ||
-            connection?.accountType !== "chatgpt" ||
-            !blockId
-          }
-          onClick={() => onRun(model, blockId, repeat)}
-        >
-          {running && <LoaderCircle size={15} className="spin" />}
-          {running ? "正在分析…" : "分析当前范围"}
-        </button>
+        {section === "facts" && (
+          <button
+            className="primary-button"
+            disabled={
+              running ||
+              !model ||
+              connection?.accountType !== "chatgpt" ||
+              !blockId
+            }
+            onClick={() => onRun(model, blockId, repeat)}
+          >
+            {running && <LoaderCircle size={15} className="spin" />}
+            {running ? "正在分析…" : "分析当前范围"}
+          </button>
+        )}
         {running && (
           <button className="secondary-button" onClick={onCancel}>
-            取消分析
+            取消制作
           </button>
         )}
       </div>
       <div className="analysis-meta">
         <span>
-          {project.production.tasks.length} / {project.production.requestLimit}{" "}
-          次分析尝试
+          {project.production.tasks.length +
+            project.production.imageTasks.length}{" "}
+          / {project.production.requestLimit} 次制作尝试
         </span>
         <span>{usageLabel(connection)}</span>
         <span>{confirmed} 条已确认</span>
@@ -174,9 +212,9 @@ export default function AnalysisPanel({
         <summary>制作设置与记录</summary>
         <div className="analysis-settings-fields">
           <label className="field-label">
-            本书分析尝试上限
+            本书制作尝试上限
             <input
-              aria-label="本书分析尝试上限"
+              aria-label="本书制作尝试上限"
               type="number"
               min="1"
               max="200"
@@ -192,15 +230,17 @@ export default function AnalysisPanel({
               }}
             />
           </label>
-          <label className="check-label">
-            <input
-              type="checkbox"
-              checked={repeat}
-              disabled={running}
-              onChange={(e) => setRepeat(e.target.checked)}
-            />
-            已核对记录，允许重复分析此范围
-          </label>
+          {section === "facts" && (
+            <label className="check-label">
+              <input
+                type="checkbox"
+                checked={repeat}
+                disabled={running}
+                onChange={(e) => setRepeat(e.target.checked)}
+              />
+              已核对记录，允许重复分析此范围
+            </label>
+          )}
         </div>
         <p className="muted">
           每次操作最多提交一个请求。同一范围最多尝试 3
@@ -233,107 +273,135 @@ export default function AnalysisPanel({
           {error}
         </p>
       )}
-      <div className="analysis-list-heading">
-        <h3>原文设定</h3>
-        <span>{facts.length ? `${facts.length} 条` : ""}</span>
-      </div>
-      {!facts.length && (
-        <div className="analysis-empty">
-          <p>分析后，人物、地点与场景候选会显示在这里。</p>
-          <p className="muted">核对正文依据后确认，或修正模型提出的内容。</p>
-          {connection?.accountType !== "chatgpt" && (
-            <button className="secondary-button" onClick={onAccount}>
-              连接 ChatGPT / Codex
-            </button>
-          )}
+      {section === "facts" && (
+        <div className="analysis-list-heading">
+          <h3>原文设定</h3>
+          <span>{facts.length ? `${facts.length} 条` : ""}</span>
         </div>
       )}
-      <div className="fact-list">
-        {facts.map((f) => (
-          <article className="fact-row" key={f.id}>
-            <div className="fact-title">
-              <strong>{f.subject}</strong>
-              <span>{kindLabel[f.kind]}</span>
-              <span className="fact-status">
-                {!factCurrent(project, f)
-                  ? "引用已改变"
-                  : f.review === "confirmed"
-                    ? "已确认"
-                    : f.certainty === "uncertain"
-                      ? "待核对推断"
-                      : "候选"}
-              </span>
-            </div>
-            <p>{f.value}</p>
-            {f.storyTime && <p className="muted">故事时间：{f.storyTime}</p>}
-            {f.evidence.map((e, i) => (
-              <button
-                className="evidence-quote"
-                key={i}
-                onClick={() => onEvidence(e.blockId)}
-              >
-                <span>“{e.quote}”</span>
-                <small>查看正文依据</small>
-              </button>
-            ))}
-            <div className="fact-actions">
-              <button
-                className="quiet-button"
-                disabled={!factCurrent(project, f) || f.review === "confirmed"}
-                onClick={() => change((p) => reviewFact(p, f.id, "confirmed"))}
-              >
-                <Check size={14} />
-                确认
-              </button>
-              <button
-                className="quiet-button"
-                onClick={() => {
-                  setEditing(f);
-                  setValue(f.value);
-                  setStoryTime(f.storyTime || "");
-                  setError("");
-                }}
-              >
-                <Pencil size={13} />
-                修正
-              </button>
-              <button
-                className="quiet-button"
-                onClick={() => change((p) => reviewFact(p, f.id, "rejected"))}
-              >
-                <X size={14} />
-                忽略
-              </button>
-            </div>
-          </article>
-        ))}
-      </div>
-      <div className="analysis-list-heading">
-        <h3>艺术选择</h3>
-        <button
-          className="quiet-button"
-          onClick={() => {
-            setArtDialog(true);
-            setArtLabel("");
-            setArtValue("");
-            setError("");
-          }}
-        >
-          添加艺术选择
-        </button>
-      </div>
-      {choices.length ? (
-        choices.map((c) => (
-          <div key={c.id} className="art-choice-row">
-            <strong>{c.label}</strong>
-            <p>{c.value}</p>
-            <span className="muted">用户确认 · 版本 {c.version}</span>
-          </div>
-        ))
+      {section === "visuals" ? (
+        <VisualPanel
+          workspace={workspace}
+          chapter={chapter}
+          boundary={boundary}
+          model={model}
+          connection={connection}
+          running={running}
+          onImportReference={onImportReference}
+          onImage={onImage}
+          onChange={onChange}
+        />
       ) : (
-        <p className="muted analysis-art-empty">
-          原文没有写明的外貌与配色，可以在这里确认。
-        </p>
+        <>
+          {!facts.length && (
+            <div className="analysis-empty">
+              <p>分析后，人物、地点与场景候选会显示在这里。</p>
+              <p className="muted">
+                核对正文依据后确认，或修正模型提出的内容。
+              </p>
+              {connection?.accountType !== "chatgpt" && (
+                <button className="secondary-button" onClick={onAccount}>
+                  连接 ChatGPT / Codex
+                </button>
+              )}
+            </div>
+          )}
+          <div className="fact-list">
+            {facts.map((f) => (
+              <article className="fact-row" key={f.id}>
+                <div className="fact-title">
+                  <strong>{f.subject}</strong>
+                  <span>{kindLabel[f.kind]}</span>
+                  <span className="fact-status">
+                    {!factCurrent(project, f)
+                      ? "引用已改变"
+                      : f.review === "confirmed"
+                        ? "已确认"
+                        : f.certainty === "uncertain"
+                          ? "待核对推断"
+                          : "候选"}
+                  </span>
+                </div>
+                <p>{f.value}</p>
+                {f.storyTime && (
+                  <p className="muted">故事时间：{f.storyTime}</p>
+                )}
+                {f.evidence.map((e, i) => (
+                  <button
+                    className="evidence-quote"
+                    key={i}
+                    onClick={() => onEvidence(e.blockId)}
+                  >
+                    <span>“{e.quote}”</span>
+                    <small>查看正文依据</small>
+                  </button>
+                ))}
+                <div className="fact-actions">
+                  <button
+                    className="quiet-button"
+                    disabled={
+                      !factCurrent(project, f) || f.review === "confirmed"
+                    }
+                    onClick={() =>
+                      change((p) => reviewFact(p, f.id, "confirmed"))
+                    }
+                  >
+                    <Check size={14} />
+                    确认
+                  </button>
+                  <button
+                    className="quiet-button"
+                    onClick={() => {
+                      setEditing(f);
+                      setValue(f.value);
+                      setStoryTime(f.storyTime || "");
+                      setError("");
+                    }}
+                  >
+                    <Pencil size={13} />
+                    修正
+                  </button>
+                  <button
+                    className="quiet-button"
+                    onClick={() =>
+                      change((p) => reviewFact(p, f.id, "rejected"))
+                    }
+                  >
+                    <X size={14} />
+                    忽略
+                  </button>
+                </div>
+              </article>
+            ))}
+          </div>
+          <div className="analysis-list-heading">
+            <h3>艺术选择</h3>
+            <button
+              className="quiet-button"
+              onClick={() => {
+                setArtDialog(true);
+                setArtLabel("");
+                setArtValue("");
+                setError("");
+              }}
+            >
+              添加艺术选择
+            </button>
+          </div>
+          {choices.length ? (
+            choices.map((c) => (
+              <div key={c.id} className="art-choice-row">
+                <strong>{c.label}</strong>
+                <p>{c.value}</p>
+                <span className="muted">用户确认 · 版本 {c.version}</span>
+              </div>
+            ))
+          ) : (
+            <p className="muted analysis-art-empty">
+              原文没有写明的外貌与配色，可以在这里确认。
+            </p>
+          )}
+        </>
       )}
       {editing && (
         <Dialog title="修正原文设定" onClose={() => setEditing(undefined)}>

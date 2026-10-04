@@ -1,5 +1,5 @@
 # Local protocol fixture, used only by Rust tests. It never calls a provider.
-import json, pathlib, sys
+import base64, json, pathlib, sys
 logged = False
 calls = pathlib.Path(__file__).with_suffix('.calls')
 def emit(value):
@@ -24,7 +24,7 @@ for line in sys.stdin:
     if method == 'initialize':
         assert 'cli_auth_credentials_store="keyring"' in sys.argv
         assert 'model_provider="openai"' in sys.argv
-        for feature in ['shell_tool','unified_exec','plugins','apps','hooks','image_generation','browser_use','multi_agent']:
+        for feature in ['shell_tool','unified_exec','plugins','apps','hooks','browser_use','multi_agent']:
             assert feature in sys.argv
     elif method == 'account/read':
         account_type = 'apiKey' if MODE == 'api' else 'chatgpt' if logged or MODE not in ['login','login-fail'] else None
@@ -43,6 +43,7 @@ for line in sys.stdin:
         assert params['approvalPolicy'] == 'never' and params['ephemeral'] is True
         assert params['config']['mcp_servers']['fixture']['enabled'] is False
         assert params['config']['web_search'] == 'disabled'
+        assert params['config']['features']['image_generation'] == MODE.startswith('image')
         assert params['permissions'] == 'bookloom_analysis' and 'sandbox' not in params
         assert params['config']['permissions']['bookloom_analysis']['filesystem'][':minimal'] == 'read'
         result = {'thread':{'id':'fixture-thread'}}
@@ -63,5 +64,13 @@ for line in sys.stdin:
             sys.exit(0)
         if MODE == 'normal':
             emit({'id':900,'method':'item/tool/call','params':{'threadId':'fixture-thread','tool':'shell'}})
+        if MODE.startswith('image'):
+            assert params['outputSchema'] is None
+            notification('item/started', {'threadId':'fixture-thread','item':{'type':'imageGeneration','id':'image-1','status':'in_progress','result':''}})
+            if MODE == 'image-double':
+                notification('item/started', {'threadId':'fixture-thread','item':{'type':'imageGeneration','id':'image-2','status':'in_progress','result':''}})
+            elif MODE != "image-cancel":
+                data = base64.b64encode(b'\x89PNG\r\n\x1a\n' + b'\0' * 24).decode() if MODE == 'image' else base64.b64encode(b'private-token-fixture').decode()
+                notification('item/completed', {'threadId':'fixture-thread','item':{'type':'imageGeneration','id':'image-1','status':'completed','result':data,'savedPath':'/private/never-read-this-path'}})
     if method == 'turn/interrupt':
         completed('interrupted')

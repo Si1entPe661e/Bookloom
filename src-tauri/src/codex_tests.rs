@@ -321,3 +321,196 @@ async fn explicit_request_rejection_is_failed_and_does_not_masquerade_as_unknown
     );
     client(&state).await.unwrap().stop().await;
 }
+
+#[tokio::test]
+async fn image_generation_stops_after_one_result_and_never_reads_saved_paths() {
+    let fixture = Fixture::new("image");
+    let state = CodexState::default();
+    connect(&state, Some(fixture.executable.clone()))
+        .await
+        .unwrap();
+    let result = generate(
+        &state,
+        "image-request".into(),
+        "fixture-model".into(),
+        "Draw one character".into(),
+        vec![],
+    )
+    .await
+    .unwrap();
+    assert_eq!(result.image_calls, 1);
+    assert!(image_data(&result.image_base64, 1024).is_ok());
+    assert!(result.usage.is_none());
+    let calls = fixture.calls();
+    assert_eq!(
+        calls.iter().filter(|c| c["method"] == "turn/start").count(),
+        1
+    );
+    assert!(calls.iter().any(|c| c["method"] == "turn/interrupt"));
+    assert_eq!(
+        calls
+            .iter()
+            .find(|c| c["method"] == "thread/start")
+            .unwrap()["params"]["config"]["features"]["image_generation"],
+        true
+    );
+    client(&state).await.unwrap().stop().await;
+}
+
+#[tokio::test]
+async fn image_limits_and_invalid_results_never_become_candidates() {
+    for (mode, code) in [
+        ("image-double", "imageLimit"),
+        ("image-invalid", "invalidImage"),
+    ] {
+        let fixture = Fixture::new(mode);
+        let state = CodexState::default();
+        connect(&state, Some(fixture.executable.clone()))
+            .await
+            .unwrap();
+        let error = generate(
+            &state,
+            "image-request".into(),
+            "fixture-model".into(),
+            "Draw one character".into(),
+            vec![],
+        )
+        .await
+        .err()
+        .unwrap();
+        assert_eq!(error.code, code);
+        assert!(!error.message.contains("private-token"));
+        client(&state).await.unwrap().stop().await;
+    }
+}
+
+#[tokio::test]
+async fn rejects_invalid_references_before_submitting_a_model_request() {
+    let fixture = Fixture::new("image");
+    let state = CodexState::default();
+    connect(&state, Some(fixture.executable.clone()))
+        .await
+        .unwrap();
+    let error = generate(
+        &state,
+        "image-request".into(),
+        "fixture-model".into(),
+        "Draw one character".into(),
+        vec!["file:///private/credentials".into()],
+    )
+    .await
+    .err()
+    .unwrap();
+    assert_eq!(error.code, "invalidImage");
+    assert!(!fixture.calls().iter().any(|c| c["method"] == "turn/start"));
+    client(&state).await.unwrap().stop().await;
+}
+
+#[tokio::test]
+#[ignore = "User-authorized subscription verification; submits one image generation request"]
+async fn live_subscription_image() {
+    let state = CodexState::default();
+    let connection = connect(&state, None).await.unwrap();
+    assert_eq!(connection.account_type.as_deref(), Some("chatgpt"));
+    let model = connection
+        .models
+        .iter()
+        .find(|m| m.is_default)
+        .unwrap()
+        .id
+        .clone();
+    let result = generate(&state, format!("live-image-{}", chrono_id()), model.clone(), "使用 image_gen.imagegen 生成且仅生成一张虚构小说人物主参考图。人物林舟，成年男性，灰色旧外套，短黑发，椭圆脸。半身正面，简洁米白背景，柔和墨色水彩。脸型与发色是已确认艺术选择。无文字、无标签。不要使用其他工具，不要制作多张。".into(), vec![]).await.unwrap();
+    let bytes = image_data(&result.image_base64, 20 * 1024 * 1024).unwrap();
+    let root = PathBuf::from("../output/codex-protocol");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("live-reference.png"), &bytes).unwrap();
+    std::fs::write(root.join("live-image-metadata.json"), serde_json::to_vec_pretty(&json!({"model":model,"threadId":result.thread_id,"turnId":result.turn_id,"usage":result.usage,"imageCalls":result.image_calls,"bytes":bytes.len()})).unwrap()).unwrap();
+    println!(
+        "Live subscription image: bytes={}, calls={}, tokens={}",
+        bytes.len(),
+        result.image_calls,
+        result
+            .usage
+            .as_ref()
+            .and_then(|v| v["totalTokens"].as_u64())
+            .map(|n| n.to_string())
+            .unwrap_or_else(|| "unknown".into())
+    );
+    client(&state).await.unwrap().stop().await;
+}
+
+#[test]
+fn simultaneous_fixtures_have_independent_executables_and_lifetimes() {
+    let handles: Vec<_> = (0..64)
+        .map(|_| std::thread::spawn(|| Fixture::new("normal")))
+        .collect();
+    let mut fixtures: Vec<_> = handles.into_iter().map(|h| h.join().unwrap()).collect();
+    assert_eq!(
+        fixtures
+            .iter()
+            .map(|f| &f.root)
+            .collect::<HashSet<_>>()
+            .len(),
+        fixtures.len()
+    );
+    let survivor = fixtures.pop().unwrap();
+    drop(fixtures);
+    assert!(std::fs::read_to_string(&survivor.executable)
+        .unwrap()
+        .contains("MODE = \"normal\""));
+}
+
+#[tokio::test]
+async fn cancelling_an_image_targets_its_worker_and_shares_the_analysis_limit() {
+    let fixture = Fixture::new("image-cancel");
+    let state = Arc::new(CodexState::default());
+    connect(&state, Some(fixture.executable.clone()))
+        .await
+        .unwrap();
+    let working = state.clone();
+    let handle = tokio::spawn(async move {
+        generate(
+            &working,
+            "image-cancel-request".into(),
+            "fixture-model".into(),
+            "draw one".into(),
+            vec![],
+        )
+        .await
+    });
+    for _ in 0..200 {
+        let main = client(&state).await.unwrap();
+        let worker = main.image_client.lock().await.clone();
+        if let Some(worker) = worker {
+            if worker
+                .jobs
+                .lock()
+                .await
+                .get("image-cancel-request")
+                .is_some_and(|j| j.remote.is_some())
+            {
+                break;
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(
+        analyse(
+            &state,
+            "text-request".into(),
+            "fixture-model".into(),
+            "source".into(),
+            json!({})
+        )
+        .await
+        .err()
+        .unwrap()
+        .code,
+        "busy"
+    );
+    cancel_analysis(&state, "image-cancel-request".into())
+        .await
+        .unwrap();
+    assert_eq!(handle.await.unwrap().err().unwrap().code, "cancelled");
+    client(&state).await.unwrap().stop().await;
+}

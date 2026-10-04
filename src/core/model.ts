@@ -24,7 +24,7 @@ const chapterSchema = z.object({
   blocks: z.array(blockSchema).max(200_000),
 });
 export const projectSchema = z.object({
-  schemaVersion: z.literal(3),
+  schemaVersion: z.literal(4),
   id: z.string().uuid(),
   title: z.string().max(500),
   author: z.string().max(500),
@@ -50,10 +50,15 @@ export const projectSchema = z.object({
   spoilerMode: z.enum(["position", "full"]).default("position"),
   knowledge: knowledgeSchema.default({
     entities: [],
+    visualStates: [],
     facts: [],
     artChoices: [],
   }),
-  production: productionSchema.default({ requestLimit: 10, tasks: [] }),
+  production: productionSchema.default({
+    requestLimit: 10,
+    tasks: [],
+    imageTasks: [],
+  }),
   chapters: z.array(chapterSchema).min(1).max(50_000),
   importWarnings: z.array(z.string()),
   revisions: z.array(
@@ -123,8 +128,8 @@ export function validateProject(input: unknown): Project {
       ? input.schemaVersion
       : undefined;
   const migrated =
-    version === 1 || version === 2
-      ? { ...(input as Record<string, unknown>), schemaVersion: 3 }
+    version === 1 || version === 2 || version === 3
+      ? { ...(input as Record<string, unknown>), schemaVersion: 4 }
       : input;
   const parsed = projectSchema.safeParse(migrated);
   if (!parsed.success) {
@@ -145,6 +150,11 @@ export function validateProject(input: unknown): Project {
     ...project.knowledge.entities.map((item) => item.id),
     ...project.knowledge.facts.map((item) => item.id),
     ...project.knowledge.artChoices.map((item) => item.id),
+    ...project.knowledge.visualStates.map((item) => item.id),
+    ...project.production.imageTasks.flatMap((item) => [
+      item.id,
+      item.requestId,
+    ]),
     ...project.production.tasks.flatMap((item) => [item.id, item.requestId]),
   );
   if (new Set(ids).size !== ids.length)

@@ -42,6 +42,16 @@ async fn codex_analyse(
     codex::analyse(&state, request_id, model, prompt, schema).await
 }
 #[tauri::command]
+async fn codex_generate(
+    state: tauri::State<'_, codex::CodexState>,
+    request_id: String,
+    model: String,
+    prompt: String,
+    references: Vec<String>,
+) -> Result<codex::ImageResult, codex::BridgeError> {
+    codex::generate(&state, request_id, model, prompt, references).await
+}
+#[tauri::command]
 async fn codex_cancel_analysis(
     state: tauri::State<'_, codex::CodexState>,
     request_id: String,
@@ -61,6 +71,7 @@ pub fn run() {
             codex_login,
             codex_cancel_login,
             codex_analyse,
+            codex_generate,
             codex_cancel_analysis
         ])
         .run(tauri::generate_context!())

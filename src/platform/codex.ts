@@ -33,6 +33,7 @@ export const connectionSchema = z.object({
 });
 export type CodexConnection = z.infer<typeof connectionSchema> & {
   verifiedTextModels?: string[];
+  verifiedImageModels?: string[];
 };
 export class ModelError extends Error {
   constructor(
@@ -48,12 +49,16 @@ const MESSAGES: Record<string, string> = {
   notConnected: "请先连接 Codex。",
   notAuthenticated: "请先登录 ChatGPT 订阅账户。",
   apiAccount: "请使用 ChatGPT 订阅账户登录。",
-  busy: "已有分析正在运行，请等待或取消后继续。",
-  cancelled: "已取消分析，本次请求仍可能计入订阅用量。",
+  busy: "已有制作任务正在运行，请等待或取消后继续。",
+  invalidImage: "图片数据无效或超过制作大小限制。",
+  imageLimit: "图片调用超过限制，已停止任务，请核实订阅用量。",
+  quotaExceeded: "图片额度不足，请等待额度恢复后继续。",
+  imageUnavailable: "本次请求未返回图片，请检查模型和订阅图片额度。",
+  cancelled: "已取消制作，本次请求仍可能计入订阅用量。",
   unknown: "请求结果未知，请核实后再决定是否重试。",
   timeout: "Codex 响应超时，请检查连接。",
   invalidOutput: "分析结果格式无效，请核对记录。",
-  failed: "分析未完成，请检查连接或订阅额度。",
+  failed: "制作未完成，请检查连接或订阅额度。",
   browserFailed: "无法打开浏览器，请检查默认浏览器后重新登录。",
   loginFailed: "登录未完成，请检查系统凭证存储或重新登录。",
 };
@@ -149,4 +154,45 @@ export function usageLabel(connection?: CodexConnection) {
       )
       .join(" · ") || "订阅额度未知"
   );
+}
+
+export async function runCodexImage(
+  requestId: string,
+  model: string,
+  prompt: string,
+  references: string[],
+) {
+  const result = z
+    .object({
+      imageBase64: z.string().max(28_000_000),
+      threadId: z.string(),
+      turnId: z.string(),
+      usage: z.record(z.string(), z.unknown()).nullable(),
+      imageCalls: z.number().int().min(1),
+    })
+    .parse(
+      await call("codex_generate", { requestId, model, prompt, references }),
+    );
+  const number = (key: string) =>
+    typeof result.usage?.[key] === "number" &&
+    Number.isSafeInteger(result.usage[key]) &&
+    result.usage[key] >= 0
+      ? (result.usage[key] as number)
+      : null;
+  const bytes = Uint8Array.from(atob(result.imageBase64), (c) =>
+    c.charCodeAt(0),
+  );
+  return {
+    bytes,
+    threadId: result.threadId,
+    turnId: result.turnId,
+    imageCalls: result.imageCalls,
+    usage: result.usage
+      ? {
+          inputTokens: number("inputTokens"),
+          outputTokens: number("outputTokens"),
+          totalTokens: number("totalTokens"),
+        }
+      : null,
+  };
 }

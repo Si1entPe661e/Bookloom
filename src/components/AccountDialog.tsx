@@ -142,8 +142,12 @@ export default function AccountDialog({
             </dd>
           </div>
           <div>
-            <dt>图片生成／编辑</dt>
-            <dd>待验证</dd>
+            <dt>图片生成／参考图制作</dt>
+            <dd>
+              {connection?.verifiedImageModels?.length
+                ? "已验证图片返回"
+                : "首次使用待验证"}
+            </dd>
           </div>
           <div>
             <dt>订阅额度</dt>

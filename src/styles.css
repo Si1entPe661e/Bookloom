@@ -2278,3 +2278,149 @@ svg {
     gap: 15px;
   }
 }
+
+.analysis-section-tabs {
+  display: flex;
+  gap: 24px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 22px;
+}
+.analysis-section-tabs button {
+  background: none;
+  border: 0;
+  padding: 11px 0;
+  color: var(--muted);
+  font: inherit;
+  cursor: pointer;
+  border-bottom: 2px solid transparent;
+}
+.analysis-section-tabs button[aria-selected="true"] {
+  color: var(--ink);
+  border-bottom-color: var(--accent);
+}
+.visual-panel {
+  padding: 22px 0;
+  max-width: 960px;
+}
+.visual-controls {
+  display: flex;
+  align-items: end;
+  gap: 12px;
+  margin-bottom: 22px;
+}
+.visual-controls .field-label {
+  flex: 1;
+  min-width: 0;
+}
+.visual-details {
+  border-bottom: 1px solid var(--line);
+  padding: 12px 0;
+  margin-bottom: 24px;
+}
+.visual-details summary {
+  cursor: pointer;
+  font-size: 13px;
+}
+.visual-inline-fields {
+  display: flex;
+  gap: 8px;
+  margin: 12px 0;
+}
+.visual-inline-fields input {
+  min-width: 0;
+  flex: 1;
+}
+.visual-actions {
+  display: flex;
+  gap: 10px;
+  margin: 16px 0;
+}
+.state-evidence,
+.visual-reference-list {
+  border: 0;
+  padding: 12px 0;
+}
+.state-evidence legend,
+.visual-reference-list legend {
+  font-size: 12px;
+  color: var(--muted);
+}
+.state-evidence .check-label {
+  display: flex;
+  align-items: start;
+  margin: 10px 0;
+  line-height: 1.6;
+}
+.visual-reference-list {
+  display: flex;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.reference-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+.reference-option img {
+  width: 68px;
+  height: 85px;
+  object-fit: contain;
+  background: #efeeeb;
+}
+.visual-result {
+  display: flex;
+  gap: 22px;
+  padding: 24px 0;
+  border-bottom: 1px solid var(--line);
+}
+.visual-result-image {
+  width: 180px;
+  flex-shrink: 0;
+}
+.visual-result-image img {
+  width: 100%;
+  height: auto;
+  max-height: 240px;
+  object-fit: contain;
+}
+.visual-result-info {
+  flex: 1;
+}
+.visual-result-info > span {
+  display: block;
+  font-size: 12px;
+  color: var(--muted);
+  margin-top: 7px;
+}
+.visual-result-info p {
+  font-size: 13px;
+}
+.review-image {
+  text-align: center;
+}
+.review-image img {
+  max-width: 100%;
+  width: auto;
+  height: auto;
+  max-height: 340px;
+  object-fit: contain;
+}
+.image-review-body {
+  max-height: 72vh;
+  overflow: auto;
+}
+@media (max-width: 900px) {
+  .visual-controls {
+    flex-wrap: wrap;
+  }
+  .visual-controls .field-label {
+    min-width: 180px;
+  }
+  .visual-inline-fields {
+    flex-wrap: wrap;
+  }
+  .visual-result-image {
+    width: 130px;
+  }
+}

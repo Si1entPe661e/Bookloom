@@ -356,8 +356,8 @@ async function parseEpub(
       section.unload();
     }
     return {
-      knowledge: { entities: [], facts: [], artChoices: [] },
-      production: { requestLimit: 10, tasks: [] },
+      knowledge: { entities: [], visualStates: [], facts: [], artChoices: [] },
+      production: { requestLimit: 10, tasks: [], imageTasks: [] },
       chapters,
       title: metadata.title,
       author: metadata.creator,
@@ -433,7 +433,7 @@ export async function importNovel(
   return {
     sourceBytes: new Uint8Array(bytes),
     project: {
-      schemaVersion: 3,
+      schemaVersion: 4,
       id: newId(),
       title,
       author,
@@ -452,8 +452,8 @@ export async function importNovel(
       assets: [],
       illustrations: [],
       spoilerMode: "position",
-      knowledge: { entities: [], facts: [], artChoices: [] },
-      production: { requestLimit: 10, tasks: [] },
+      knowledge: { entities: [], visualStates: [], facts: [], artChoices: [] },
+      production: { requestLimit: 10, tasks: [], imageTasks: [] },
       chapters,
       importWarnings: warnings,
       revisions: [],

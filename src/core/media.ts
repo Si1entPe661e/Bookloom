@@ -1,5 +1,6 @@
 import { newId, sha256, type Project, type Workspace } from "./model";
 import { revise } from "./edit";
+import { generatedAssetCurrent, generatedAssetReviewed } from "./visuals";
 import {
   assetSchema,
   type ContentPosition,
@@ -121,7 +122,12 @@ export function assetAllowedAt(
   asset: ImageAsset,
   position: ContentPosition | null,
 ): boolean {
-  if (asset.knowledge === "unreviewed") return false;
+  if (
+    asset.knowledge === "unreviewed" ||
+    !generatedAssetCurrent(project, asset) ||
+    !generatedAssetReviewed(project, asset)
+  )
+    return false;
   if (asset.knowledge === "no-spoilers" || project.spoilerMode === "full")
     return true;
   if (!position || !asset.revealedAt) return false;

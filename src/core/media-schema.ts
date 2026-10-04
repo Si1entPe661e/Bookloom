@@ -26,6 +26,32 @@ export const assetSchema = z
     createdAt: z.string().datetime(),
     source: z.string().max(1000),
     license: z.string().max(1000),
+    reference: z
+      .object({
+        entityId: z.string().uuid(),
+        stateId: z.string().uuid(),
+        entityVersion: z.number().int().min(1),
+        stateVersion: z.number().int().min(1),
+        facts: z
+          .array(
+            z.object({
+              id: z.string().uuid(),
+              version: z.number().int().min(1),
+            }),
+          )
+          .max(100),
+        choices: z
+          .array(
+            z.object({
+              id: z.string().uuid(),
+              version: z.number().int().min(1),
+            }),
+          )
+          .max(100),
+        checks: z.array(z.string()).max(6),
+        reviewedAt: z.string().datetime().nullable(),
+      })
+      .optional(),
   })
   .refine(
     (asset) => asset.knowledge !== "position" || asset.revealedAt !== null,

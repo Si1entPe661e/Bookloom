@@ -1,0 +1,413 @@
+import { expect, it } from "vitest";
+import { importNovel } from "../src/core/import";
+import {
+  addArtChoice,
+  analysisCandidates,
+  beginAnalysis,
+  completeAnalysis,
+  reviewFact,
+} from "../src/core/analysis";
+import {
+  addAlias,
+  beginImage,
+  completeImage,
+  finishImage,
+  imageInput,
+  imageReviewChecks,
+  imageTaskCurrent,
+  recoverImages,
+  reviewGeneratedImage,
+  saveVisualState,
+} from "../src/core/visuals";
+import { assetAllowedAt, illustrationReady } from "../src/core/media";
+import { validateProject } from "../src/core/model";
+import { serializeWorkspace, openWorkspace } from "../src/core/project";
+import { png } from "./fixtures/image";
+import { createStylePack, applyStylePack } from "../src/core/styles";
+
+async function fixture() {
+  const w = await importNovel(
+    "雨舟.txt",
+    new TextEncoder().encode(
+      "第一章 初见\n林舟穿着灰色旧外套。\n林舟在码头看雨。\n第二章 后来\n十年前，林舟是首领，右脸有新疤。",
+    ),
+  );
+  for (const ch of w.project.chapters) {
+    const b = ch.blocks[0];
+    const begun = await beginAnalysis(w.project, ch.id, "fixture", b.id);
+    const facts = analysisCandidates(begun.project, begun.task, {
+      facts: [
+        {
+          subject: "林舟",
+          entityKind: "character",
+          kind: "state",
+          value: ch === w.project.chapters[0] ? "灰色旧外套" : "右脸新疤",
+          certainty: "explicit",
+          storyTime: ch === w.project.chapters[0] ? null : "十年前",
+          evidence: [{ blockId: b.id, quote: b.text }],
+        },
+      ],
+    });
+    w.project = reviewFact(
+      completeAnalysis(begun.project, begun.task.id, facts, {
+        threadId: "thread",
+        turnId: "turn",
+        usage: null,
+      }),
+      facts[0].id,
+      "confirmed",
+    );
+  }
+  const entityId = w.project.knowledge.entities[0].id;
+  const early = {
+    chapterId: w.project.chapters[0].id,
+    blockId: w.project.chapters[0].blocks[0].id,
+    edge: "after" as const,
+  };
+  const late = {
+    chapterId: w.project.chapters[1].id,
+    blockId: w.project.chapters[1].blocks[0].id,
+    edge: "after" as const,
+  };
+  w.project = addArtChoice(w.project, "脸型", "椭圆脸", early, entityId);
+  w.project = addArtChoice(w.project, "后期标志", "金色面具", late, entityId);
+  w.project = addAlias(w.project, entityId, "隐藏首领", late);
+  w.project = saveVisualState(w.project, {
+    entityId,
+    label: "初见",
+    storyTime: null,
+    allowedFrom: early,
+    allowedUntil: null,
+    factIds: [w.project.knowledge.facts[0].id],
+    artChoiceIds: [w.project.knowledge.artChoices[0].id],
+  });
+  const stateId = w.project.knowledge.visualStates[0].id;
+  const request = {
+    kind: "reference" as const,
+    boundary: early,
+    entityId,
+    stateId,
+    model: "fixture",
+    referenceIds: [],
+    composition: "半身正面",
+  };
+  return { w, early, late, entityId, stateId, request };
+}
+const result = {
+  threadId: "fixture-thread",
+  turnId: "fixture-turn",
+  usage: null,
+  imageCalls: 1,
+};
+it("filters future facts, aliases, artistic choices and story-time flashback information out of reference input", async () => {
+  const { w, request } = await fixture();
+  const input = await imageInput(w, request);
+  expect(input.prompt).toContain("灰色旧外套");
+  expect(input.prompt).toContain("椭圆脸");
+  expect(input.prompt).not.toContain("首领");
+  expect(input.prompt).not.toContain("右脸新疤");
+  expect(input.prompt).not.toContain("金色面具");
+  expect(input.prompt).not.toContain("十年前");
+  const before = {
+    ...request,
+    boundary: { ...request.boundary, edge: "before" as const },
+  };
+  await expect(imageInput(w, before)).rejects.toThrow("人物状态");
+});
+it("requires current, confirmed evidence at a state's first allowed reading position", async () => {
+  const { w, early, entityId } = await fixture();
+  expect(() =>
+    saveVisualState(w.project, {
+      entityId,
+      label: "泄漏",
+      storyTime: "十年前",
+      allowedFrom: early,
+      allowedUntil: null,
+      factIds: [w.project.knowledge.facts[1].id],
+      artChoiceIds: [],
+    }),
+  ).toThrow("过早");
+  expect(() =>
+    saveVisualState(w.project, {
+      entityId,
+      label: "艺术泄漏",
+      storyTime: null,
+      allowedFrom: early,
+      allowedUntil: null,
+      factIds: [],
+      artChoiceIds: [w.project.knowledge.artChoices[1].id],
+    }),
+  ).toThrow("过早");
+});
+it("keeps generated images candidates until all semantic checks and the reading position are confirmed", async () => {
+  const { w, request } = await fixture();
+  const begun = await beginImage(w, request);
+  w.project = begun.project;
+  const completed = await completeImage(
+    w,
+    begun.task.id,
+    png,
+    { width: 1, height: 1 },
+    result,
+  );
+  const asset = completed.project.assets.at(-1)!;
+  expect(asset.review).toBe("candidate");
+  expect(asset.knowledge).toBe("unreviewed");
+  expect(assetAllowedAt(completed.project, asset, request.boundary)).toBe(
+    false,
+  );
+  expect(() =>
+    reviewGeneratedImage(
+      completed.project,
+      begun.task.id,
+      imageReviewChecks.slice(0, 5),
+      request.boundary,
+    ),
+  ).toThrow("全部");
+  expect(() =>
+    reviewGeneratedImage(completed.project, begun.task.id, imageReviewChecks, {
+      ...request.boundary,
+      edge: "before",
+    }),
+  ).toThrow("早于");
+  completed.project = reviewGeneratedImage(
+    completed.project,
+    begun.task.id,
+    imageReviewChecks,
+    request.boundary,
+  );
+  expect(
+    assetAllowedAt(
+      completed.project,
+      completed.project.assets.at(-1)!,
+      request.boundary,
+    ),
+  ).toBe(true);
+  const input = await imageInput(completed, {
+    ...request,
+    kind: "illustration",
+    referenceIds: [asset.id],
+  });
+  expect(input.references).toHaveLength(1);
+  expect(input.references[0]).toContain("data:image/png;base64,");
+  const restored = await openWorkspace(await serializeWorkspace(completed));
+  expect(restored.project).toEqual(completed.project);
+});
+it("invalidates only dependent visual states and facts, preserves old results, and separates layout changes", async () => {
+  const { w, request } = await fixture();
+  const begun = await beginImage(w, request);
+  w.project = begun.project;
+  let completed = await completeImage(
+    w,
+    begun.task.id,
+    png,
+    { width: 1, height: 1 },
+    result,
+  );
+  completed.project = reviewGeneratedImage(
+    completed.project,
+    begun.task.id,
+    imageReviewChecks,
+    request.boundary,
+  );
+  const t = completed.project.production.imageTasks[0];
+  const unrelated = reviewFact(
+    completed.project,
+    completed.project.knowledge.facts[1].id,
+    "confirmed",
+    "后期疤痕已校正",
+  );
+  expect(imageTaskCurrent(unrelated, t)).toBe(true);
+  const pack = createStylePack(completed.project, "测试风格");
+  pack.typography.lineHeight = 2;
+  pack.prompts.scene = "夜雨留白";
+  const restyled = applyStylePack(completed.project, pack);
+  expect(imageTaskCurrent(restyled, t)).toBe(true);
+  expect(restyled.assets[0].review).toBe("confirmed");
+  expect(assetAllowedAt(restyled, restyled.assets[0], request.boundary)).toBe(
+    true,
+  );
+  const changed = reviewFact(
+    completed.project,
+    completed.project.knowledge.facts[0].id,
+    "confirmed",
+    "换为蓝色外套",
+  );
+  expect(imageTaskCurrent(changed, t)).toBe(false);
+  expect(changed.assets).toHaveLength(1);
+  expect(assetAllowedAt(changed, changed.assets[0], request.boundary)).toBe(
+    false,
+  );
+});
+it("counts analysis, reference, failed and unknown attempts together and never repeats after recovery", async () => {
+  const { w, request } = await fixture();
+  w.project.production.requestLimit = 3;
+  const started = await beginImage(w, request);
+  expect(started.project.production.imageTasks).toHaveLength(1);
+  const recovered = recoverImages(started.project);
+  expect(recovered.production.imageTasks[0].status).toBe("unknown");
+  await expect(
+    beginImage({ ...w, project: recovered }, request),
+  ).rejects.toThrow("本书请求上限");
+  recovered.production.requestLimit = 10;
+  await expect(
+    beginImage({ ...w, project: recovered }, request),
+  ).rejects.toThrow("核对记录");
+  const second = await beginImage(
+    { ...w, project: recovered },
+    { ...request, repeatApproved: true },
+  );
+  const failed = finishImage(
+    second.project,
+    second.task.id,
+    "failed",
+    "fixture",
+  );
+  const third = await beginImage(
+    { ...w, project: failed },
+    { ...request, repeatApproved: true },
+  );
+  await expect(
+    beginImage(
+      {
+        ...w,
+        project: finishImage(
+          third.project,
+          third.task.id,
+          "cancelled",
+          "fixture",
+        ),
+      },
+      { ...request, repeatApproved: true },
+    ),
+  ).rejects.toThrow("3 次");
+});
+it("requires scene images to be reviewed and marks changed source or moved early placement unavailable", async () => {
+  const { w, request } = await fixture();
+  const scene = { ...request, kind: "illustration" as const };
+  const started = await beginImage(w, scene);
+  w.project = started.project;
+  const completed = await completeImage(
+    w,
+    started.task.id,
+    png,
+    { width: 1, height: 1 },
+    result,
+  );
+  completed.project = reviewGeneratedImage(
+    completed.project,
+    started.task.id,
+    imageReviewChecks,
+    request.boundary,
+    "",
+    "码头的雨",
+  );
+  expect(
+    illustrationReady(completed.project, completed.project.illustrations[0]),
+  ).toBe(true);
+  completed.project.chapters[0].blocks[0].text = "林舟穿着白衣。";
+  expect(
+    illustrationReady(completed.project, completed.project.illustrations[0]),
+  ).toBe(false);
+});
+it("migrates v3 projects with empty image plans and rejects unknown schema versions", async () => {
+  const { w } = await fixture();
+  const v3 = {
+    ...w.project,
+    schemaVersion: 3,
+    production: { requestLimit: 10, tasks: w.project.production.tasks },
+  };
+  expect(validateProject(v3).production.imageTasks).toEqual([]);
+  expect(validateProject(v3).schemaVersion).toBe(4);
+  expect(() => validateProject({ ...w.project, schemaVersion: 5 })).toThrow(
+    "版本",
+  );
+});
+
+it("supports imported character references without spending a model attempt and invalidates their precise dependencies", async () => {
+  const { importCharacterReference, reviewImportedReference } =
+    await import("../src/core/visuals");
+  const { w, request } = await fixture();
+  const imported = await importCharacterReference(
+    w,
+    "主参考.png",
+    png,
+    { width: 1, height: 1 },
+    request.entityId,
+    request.stateId,
+    request.boundary,
+  );
+  const a = imported.project.assets.at(-1)!;
+  expect(imported.project.production.imageTasks).toHaveLength(0);
+  expect(assetAllowedAt(imported.project, a, request.boundary)).toBe(false);
+  imported.project = reviewImportedReference(
+    imported.project,
+    a.id,
+    imageReviewChecks,
+  );
+  const scene = {
+    ...request,
+    kind: "illustration" as const,
+    referenceIds: [a.id],
+  };
+  expect((await imageInput(imported, scene)).references).toHaveLength(1);
+  const started = await beginImage(imported, scene);
+  const changed = reviewFact(
+    started.project,
+    started.project.knowledge.facts[0].id,
+    "confirmed",
+    "外套为蓝色",
+  );
+  expect(imageTaskCurrent(changed, started.task)).toBe(false);
+  await expect(
+    imageInput({ ...imported, project: changed }, scene),
+  ).rejects.toThrow("参考图");
+});
+
+it("accepts a non-spoiler cover only from the beginning of reading and makes the reviewed image available to front matter", async () => {
+  const { w, request } = await fixture();
+  await expect(imageInput(w, { ...request, kind: "cover" })).rejects.toThrow(
+    "开始阅读之前",
+  );
+  const cover = {
+    ...request,
+    kind: "cover" as const,
+    entityId: undefined,
+    stateId: undefined,
+    boundary: { ...request.boundary, edge: "before" as const },
+  };
+  const started = await beginImage(w, cover);
+  w.project = started.project;
+  expect(started.input.blocks).toHaveLength(0);
+  expect(started.input.dependencies.facts).toHaveLength(0);
+  const completed = await completeImage(
+    w,
+    started.task.id,
+    png,
+    { width: 1, height: 1 },
+    result,
+  );
+  completed.project = reviewGeneratedImage(
+    completed.project,
+    started.task.id,
+    imageReviewChecks,
+    cover.boundary,
+  );
+  const asset = completed.project.assets.at(-1)!;
+  expect(asset.knowledge).toBe("no-spoilers");
+  expect(assetAllowedAt(completed.project, asset, null)).toBe(true);
+  const { generateEpub } = await import("../src/core/export");
+  const JSZip = (await import("jszip")).default;
+  const zip = await JSZip.loadAsync(
+    await generateEpub(completed.project, { assetBytes: completed.assetBytes }),
+  );
+  const opf = await zip.file("OEBPS/content.opf")?.async("string");
+  expect(opf).toContain("cover-image");
+});
+
+it("does not send an illustration revision without a reviewed original image", async () => {
+  const { w, request } = await fixture();
+  await expect(imageInput(w, { ...request, kind: "revision" })).rejects.toThrow(
+    "原插图",
+  );
+});

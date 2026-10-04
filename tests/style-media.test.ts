@@ -151,7 +151,7 @@ describe("image assets and portable project v2", () => {
       ],
     };
     const project = validateProject(legacy);
-    expect(project.schemaVersion).toBe(3);
+    expect(project.schemaVersion).toBe(4);
     expect(project.assets).toEqual([]);
     expect(project.exports[0].assetSnapshot).toEqual([]);
     expect(project.chapters).toEqual(workspace.project.chapters);

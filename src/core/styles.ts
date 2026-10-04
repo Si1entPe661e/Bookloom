@@ -3,6 +3,7 @@ import { newId, type Project } from "./model";
 import { revise } from "./edit";
 import { designFor } from "./templates";
 import { stylePackSchema, type StylePack } from "./style-schema";
+import { imageTaskCurrent } from "./visuals";
 
 export function createStylePack(project: Project, name: string): StylePack {
   return stylePackSchema.parse({
@@ -43,12 +44,20 @@ export function applyStylePack(project: Project, pack: StylePack): Project {
             (project.stylePack?.prompts[key] || "") !==
             parsed.data.prompts[key],
         );
-      if (visualChanged)
-        for (const asset of draft.assets)
-          if (asset.review === "confirmed") asset.review = "needs-review";
       draft.templateId = parsed.data.baseTemplateId;
       draft.typography = structuredClone(parsed.data.typography);
       draft.stylePack = structuredClone(parsed.data);
+      if (visualChanged)
+        for (const asset of draft.assets) {
+          const task = draft.production.imageTasks.find(
+            (t) => t.resultAssetId === asset.id,
+          );
+          if (
+            asset.review === "confirmed" &&
+            (!task || !imageTaskCurrent(draft, task))
+          )
+            asset.review = "needs-review";
+        }
     },
   );
 }

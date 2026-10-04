@@ -45,6 +45,7 @@ import {
   cancelCodexAnalysis,
   ModelError,
   runCodexAnalysis,
+  runCodexImage,
   type CodexConnection,
 } from "./platform/codex";
 import Dialog from "./components/Dialog";
@@ -79,6 +80,16 @@ import {
 import { checkExport, exportSnapshot, generateEpub } from "./core/export";
 import { designFor, fontFor, templateFor, templates } from "./core/templates";
 import { applyStylePack } from "./core/styles";
+import {
+  beginImage,
+  importCharacterReference,
+  completeImage,
+  finishImage,
+  recoverImages,
+  type ImageRequest,
+} from "./core/visuals";
+import type { ContentPosition } from "./core/media-schema";
+import { imageDimensions } from "./core/media";
 import { assetAllowedAt } from "./core/media";
 import { isTauri, pickDesktopFile, saveFile } from "./platform/files";
 import { demoText } from "./demo";
@@ -199,7 +210,7 @@ export default function App() {
         if (draft) {
           assignWorkspace({
             ...draft,
-            project: recoverAnalysis(draft.project),
+            project: recoverImages(recoverAnalysis(draft.project)),
           });
           setChapterId(draft.project.chapters[0].id);
           setDraftStatus("草稿已恢复");
@@ -274,9 +285,20 @@ export default function App() {
       project: {
         ...previous,
         exports: current.project.exports,
+        assets: [
+          ...previous.assets,
+          ...current.project.assets.filter(
+            (a) =>
+              !previous.assets.some((old) => old.id === a.id) &&
+              current.project.production.imageTasks.some(
+                (t) => t.resultAssetId === a.id,
+              ),
+          ),
+        ],
         production: {
           ...previous.production,
           tasks: current.project.production.tasks,
+          imageTasks: current.project.production.imageTasks,
         },
         updatedAt: new Date().toISOString(),
         revisions: [
@@ -381,6 +403,127 @@ export default function App() {
       setAnalysisRunning(false);
     }
   }
+  async function importReference(
+    name: string,
+    bytes: Uint8Array,
+    entityId: string,
+    stateId: string,
+    earliest: ContentPosition,
+  ) {
+    await run("正在导入人物参考…", async () => {
+      const initial = workspaceRef.current;
+      if (!initial) return;
+      const dimensions = await imageDimensions(bytes);
+      const next = await importCharacterReference(
+        initial,
+        name,
+        bytes,
+        dimensions,
+        entityId,
+        stateId,
+        earliest,
+      );
+      if (workspaceRef.current !== initial)
+        throw new Error("项目已改变，请重新导入参考图。");
+      assignWorkspace(next);
+      notify("已保存参考候选，请审阅后确认。");
+    });
+  }
+  async function generateImage(request: ImageRequest) {
+    if (
+      analysisStarting.current ||
+      !workspaceRef.current ||
+      connection?.accountType !== "chatgpt"
+    )
+      return;
+    analysisStarting.current = true;
+    setAnalysisRunning(true);
+    const initial = workspaceRef.current;
+    let taskId: string | undefined;
+    try {
+      const begun = await beginImage(initial, request);
+      if (workspaceRef.current !== initial)
+        throw new Error("制作范围已改变，请重新选择。");
+      taskId = begun.task.id;
+      activeAnalysis.current = {
+        taskId,
+        requestId: begun.task.requestId,
+        cancel: false,
+      };
+      const reserved = { ...initial, project: begun.project };
+      assignWorkspace(reserved);
+      draftQueue.current = draftQueue.current
+        .catch(() => {})
+        .then(() => saveDraft(reserved));
+      await draftQueue.current;
+      if (activeAnalysis.current.cancel)
+        throw new ModelError("cancelled", "已取消制作。");
+      const result = await runCodexImage(
+        begun.task.requestId,
+        request.model,
+        begun.input.prompt,
+        begun.input.references,
+      );
+      const dimensions = await imageDimensions(result.bytes);
+      const current = workspaceRef.current;
+      if (!current || current.project.id !== initial.project.id)
+        throw new Error("书籍已改变，本次图片未覆盖当前项目。");
+      let pending = current;
+      // Byte hashing can yield while another view edits the book. Reapply the
+      // returned bytes to the latest project; never repeat the provider call.
+      for (;;) {
+        const next = await completeImage(
+          pending,
+          taskId,
+          result.bytes,
+          dimensions,
+          result,
+        );
+        if (workspaceRef.current === pending) {
+          assignWorkspace(next);
+          break;
+        }
+        const latest = workspaceRef.current;
+        if (!latest || latest.project.id !== initial.project.id)
+          throw new Error("书籍已改变，本次图片未覆盖当前项目。");
+        pending = latest;
+      }
+      setConnection((c) =>
+        c
+          ? {
+              ...c,
+              verifiedImageModels: [
+                ...new Set([...(c.verifiedImageModels || []), request.model]),
+              ],
+            }
+          : c,
+      );
+      notify("已保存图片候选，请审阅后确认。");
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : "图片制作未完成。";
+      const current = workspaceRef.current;
+      if (taskId && current?.project.id === initial.project.id)
+        assignWorkspace({
+          ...current,
+          project: finishImage(
+            current.project,
+            taskId,
+            error instanceof ModelError && error.code === "unknown"
+              ? "unknown"
+              : error instanceof ModelError && error.code === "cancelled"
+                ? "cancelled"
+                : "failed",
+            message,
+          ),
+        });
+      notify(message, true);
+    } finally {
+      activeAnalysis.current = null;
+      analysisStarting.current = false;
+      setAnalysisRunning(false);
+    }
+  }
   async function cancelAnalysis() {
     const task = activeAnalysis.current;
     if (!task) return;
@@ -410,7 +553,10 @@ export default function App() {
     }
   }
   function installWorkspace(next: Workspace) {
-    assignWorkspace({ ...next, project: recoverAnalysis(next.project) });
+    assignWorkspace({
+      ...next,
+      project: recoverImages(recoverAnalysis(next.project)),
+    });
     setChapterId(next.project.chapters[0].id);
     setHistory([]);
     setView("reading");
@@ -438,7 +584,7 @@ export default function App() {
   }
   function requestSwitch(action: () => void) {
     if (analysisStarting.current) {
-      notify("请等待或取消当前分析后再切换书籍。", true);
+      notify("请等待或取消当前制作后再切换书籍。", true);
       return;
     }
     if (workspaceRef.current) {
@@ -941,8 +1087,13 @@ export default function App() {
             >
               {view === "analysis" ? (
                 <AnalysisPanel
+                  workspace={workspace!}
                   project={project}
                   chapter={chapter}
+                  onImportReference={importReference}
+                  onImage={(request) => {
+                    void generateImage(request);
+                  }}
                   connection={connection}
                   running={analysisRunning}
                   onAccount={() => setAccountOpen(true)}
