@@ -1,6 +1,6 @@
 # Bookloom 设计文档
 
-版本：0.2 · 更新：2026-10-04 · 阶段：制书、人物校正、参考与设定审阅
+版本：0.2 · 更新：2026-10-04 · 阶段：制书、人物审阅与批量制作计划
 
 Bookloom 是面向个人使用的开源小说制书工作室，计划适配 macOS 和 Windows。它把导入的小说整理为有统一排版、视觉风格和插图的电子书，首个输出目标是 EPUB。
 
@@ -24,6 +24,7 @@ Bookloom 是面向个人使用的开源小说制书工作室，计划适配 macO
 | [账户与分析实施记录](12-codex-and-analysis-implementation.md) | Codex 连接、原文依据、设定审阅、限额与验证边界   |
 | [人物与图片实施记录](13-character-and-image-implementation.md) | 人物状态、参考审阅、图片制作与真实生图验证边界 |
 | [人物校正与状态范围](14-identity-and-state-corrections.md) | 身份合并／拆分、状态范围、版本与项目 v5 |
+| [制作计划与项目 v6](15-production-plans.md) | 批量范围、预留、缓存、暂停／恢复与审阅 |
 
 ## 当前设计原则
 

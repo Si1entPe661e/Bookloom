@@ -1,0 +1,292 @@
+import { expect, it } from "vitest";
+import { importNovel } from "../src/core/import";
+import {
+  analysisCandidates,
+  beginAnalysis,
+  completeAnalysis,
+  recoverAnalysis,
+} from "../src/core/analysis";
+import {
+  createPlan,
+  addAnalysisToPlan,
+  addImageToPlan,
+  approvePlan,
+  startPlan,
+  beginPlanItem,
+  pausePlan,
+  refreshPlans,
+  recoverPlans,
+  changePlanItem,
+  cancelPlan,
+  planUsage,
+  analysisTaskCurrent,
+  updateAnalysisPlanItem,
+  retainPlansOnUndo,
+} from "../src/core/plans";
+import { reservedRequests } from "../src/core/budget";
+import { beginImage, completeImage } from "../src/core/visuals";
+import { validateProject, newId } from "../src/core/model";
+import { png } from "./fixtures/image";
+import { serializeWorkspace, openWorkspace } from "../src/core/project";
+
+const load = () =>
+  importNovel(
+    "雨舟.txt",
+    new TextEncoder().encode(
+      "第一章 初见\n林舟穿着灰色旧外套。\n林舟走进码头。\n第二章 后来\n林舟在雨中等船。",
+    ),
+  );
+const result = {
+  threadId: "fixture-thread",
+  turnId: "fixture-turn",
+  usage: null,
+};
+async function planned() {
+  const w = await load();
+  const { project, plan } = createPlan(w.project);
+  w.project = await addAnalysisToPlan(
+    project,
+    plan.id,
+    project.chapters.map((c) => c.id),
+    "fixture",
+  );
+  w.project = approvePlan(w.project, plan.id, 2);
+  return { w, id: plan.id };
+}
+it("splits a long chapter into bounded, non-overlapping blocks and keeps source order", async () => {
+  const w = await importNovel(
+    "长章.txt",
+    new TextEncoder().encode(
+      "第一章 初见\n" +
+        Array.from({ length: 8 }, (_, i) => `${i}${"雨".repeat(4000)}`).join(
+          "\n",
+        ),
+    ),
+  );
+  const { project, plan } = createPlan(w.project);
+  const p = await addAnalysisToPlan(
+    project,
+    plan.id,
+    [project.chapters[0].id],
+    "fixture",
+  );
+  expect(p.production.plans[0].items).toHaveLength(3);
+  const ids: string[] = [];
+  let current = startPlan(approvePlan(p, plan.id, 3), plan.id);
+  for (let i = 0; i < 3; i++) {
+    const next = await beginPlanItem({ ...w, project: current }, plan.id);
+    expect(next.kind).toBe("analysis");
+    if (next.kind !== "analysis") throw new Error("not started");
+    ids.push(...next.task.blockIds);
+    expect(
+      next.input.blocks.reduce((n, b) => n + b.text.length, 0),
+    ).toBeLessThanOrEqual(14000);
+    current = refreshPlans(
+      completeAnalysis(next.project, next.task.id, [], result),
+    );
+  }
+  expect(ids).toEqual(w.project.chapters[0].blocks.map((b) => b.id));
+  expect(new Set(ids).size).toBe(ids.length);
+  expect(current.production.plans[0].status).toBe("completed");
+});
+it("reserves shared requests and converts one reservation to one durable attempt", async () => {
+  const { w, id } = await planned();
+  w.project.production.requestLimit = 2;
+  expect(reservedRequests(w.project)).toBe(2);
+  await expect(
+    beginAnalysis(w.project, w.project.chapters[0].id, "other"),
+  ).rejects.toThrow("预留");
+  const next = await beginPlanItem(
+    { ...w, project: startPlan(w.project, id) },
+    id,
+  );
+  expect(next.kind).toBe("analysis");
+  if (next.kind !== "analysis") throw new Error("not started");
+  expect(reservedRequests(next.project)).toBe(1);
+  expect(next.project.production.tasks).toHaveLength(1);
+  expect(next.project.production.plans[0].items[0].attemptIds).toEqual([
+    next.task.id,
+  ]);
+});
+it("pauses on budget changes without declaring the source stale", async () => {
+  const { w, id } = await planned();
+  w.project = startPlan(w.project, id);
+  w.project.production.requestLimit = 1;
+  const next = await beginPlanItem(w, id);
+  expect(next.kind).toBe("stopped");
+  expect(next.project.production.plans[0].status).toBe("paused");
+  expect(next.project.production.plans[0].items[0].status).toBe("queued");
+  expect(next.project.production.tasks).toHaveLength(0);
+});
+it("stops after the current response, preserves unknown attempts, and never runs on recovery", async () => {
+  const { w, id } = await planned();
+  const next = await beginPlanItem(
+    { ...w, project: startPlan(w.project, id) },
+    id,
+  );
+  if (next.kind !== "analysis") throw new Error("not started");
+  let p = pausePlan(next.project, id);
+  p = refreshPlans(completeAnalysis(p, next.task.id, [], result));
+  expect(p.production.plans[0].status).toBe("paused");
+  expect((await beginPlanItem({ ...w, project: p }, id)).kind).toBe("stopped");
+  const unknown = recoverPlans(recoverAnalysis(next.project));
+  expect(unknown.production.plans[0].items[0].status).toBe("unknown");
+  expect(unknown.production.tasks).toHaveLength(1);
+  expect(() => startPlan(unknown, id)).toThrow("未知");
+  p = changePlanItem(
+    unknown,
+    id,
+    unknown.production.plans[0].items[0].id,
+    "skip",
+  );
+  expect(reservedRequests(cancelPlan(p, id))).toBe(0);
+});
+it("reuses exact completed analysis without charging another request and preserves pending review", async () => {
+  const w = await load(),
+    ch = w.project.chapters[0];
+  const begun = await beginAnalysis(w.project, ch.id, "fixture");
+  const facts = analysisCandidates(begun.project, begun.task, {
+    facts: [
+      {
+        subject: "林舟",
+        entityKind: "character",
+        kind: "state",
+        value: "灰色旧外套",
+        certainty: "explicit",
+        storyTime: null,
+        evidence: [{ blockId: ch.blocks[0].id, quote: ch.blocks[0].text }],
+      },
+    ],
+  });
+  const p = completeAnalysis(begun.project, begun.task.id, facts, result);
+  const created = createPlan(p);
+  const planned = await addAnalysisToPlan(
+    created.project,
+    created.plan.id,
+    [ch.id],
+    "fixture",
+  );
+  expect(planned.production.plans[0].items[0].status).toBe("review");
+  expect(planned.production.plans[0].items[0].attemptIds).toEqual([]);
+  expect(planUsage(planned, planned.production.plans[0]).requests).toBe(0);
+});
+it("reuses an image completed after planning, without another provider attempt", async () => {
+  const { w } = await planned();
+  w.project.production.plans = [];
+  const request = {
+    kind: "cover" as const,
+    boundary: {
+      chapterId: w.project.chapters[0].id,
+      blockId: w.project.chapters[0].blocks[0].id,
+      edge: "before" as const,
+    },
+    model: "fixture",
+    referenceIds: [],
+    composition: "雨夜的船",
+  };
+  const created = createPlan(w.project);
+  w.project = await addImageToPlan(
+    { ...w, project: created.project },
+    created.plan.id,
+    request,
+  );
+  const image = await beginImage(w, request);
+  const done = await completeImage(
+    { ...w, project: image.project },
+    image.task.id,
+    png,
+    { width: 1, height: 1 },
+    { ...result, imageCalls: 1 },
+  );
+  const next = await beginPlanItem(
+    {
+      ...done,
+      project: startPlan(
+        approvePlan(done.project, created.plan.id, 1),
+        created.plan.id,
+      ),
+    },
+    created.plan.id,
+  );
+  expect(next.kind).toBe("cached");
+  expect(next.project.production.imageTasks).toHaveLength(1);
+  expect(next.project.production.plans[0].items[0].status).toBe("review");
+});
+it("rejects changed source order and a future citation moved in flight", async () => {
+  const w = await load(),
+    ch = w.project.chapters[0];
+  const next = await beginAnalysis(w.project, ch.id, "fixture");
+  const changed = structuredClone(next.project);
+  changed.chapters[1].blocks.push(changed.chapters[0].blocks.shift()!);
+  expect(analysisTaskCurrent(changed, next.task)).toBe(false);
+  expect(() => analysisCandidates(changed, next.task, { facts: [] })).toThrow(
+    "顺序",
+  );
+});
+it("rejects a new paragraph inserted within an in-flight analysis range", async () => {
+  const w = await load(),
+    ch = w.project.chapters[0];
+  const next = await beginAnalysis(w.project, ch.id, "fixture");
+  const changed = structuredClone(next.project);
+  changed.chapters[0].blocks.splice(1, 0, {
+    ...ch.blocks[0],
+    id: newId(),
+    text: "林舟发现墙上的暗号。",
+  });
+  expect(analysisTaskCurrent(changed, next.task)).toBe(false);
+  expect(() => analysisCandidates(changed, next.task, { facts: [] })).toThrow(
+    "范围",
+  );
+});
+it("rejects fractional project versions rather than migrating unknown formats", async () => {
+  const w = await load();
+  expect(() => validateProject({ ...w.project, schemaVersion: 1.5 })).toThrow();
+});
+it("keeps analysis items in reading order when chapters are added in separate actions", async () => {
+  const w = await load(),
+    created = createPlan(w.project);
+  let p = await addAnalysisToPlan(
+    created.project,
+    created.plan.id,
+    [w.project.chapters[1].id],
+    "fixture",
+  );
+  p = await addAnalysisToPlan(
+    p,
+    created.plan.id,
+    [w.project.chapters[0].id],
+    "fixture",
+  );
+  expect(
+    p.production.plans[0].items.map((i) =>
+      i.kind === "analysis" ? i.chapterId : null,
+    ),
+  ).toEqual(w.project.chapters.map((c) => c.id));
+});
+it("updates changed source explicitly, preserves previous attempts through undo and project recovery", async () => {
+  const { w, id } = await planned();
+  const previous = w.project;
+  const next = await beginPlanItem(
+    { ...w, project: startPlan(w.project, id) },
+    id,
+  );
+  if (next.kind !== "analysis") throw new Error("not started");
+  let p = refreshPlans(
+    completeAnalysis(next.project, next.task.id, [], result),
+  );
+  p.chapters[0].blocks[0].text = "林舟改穿白色衬衣。";
+  p = refreshPlans(p);
+  expect(p.production.plans[0].items[0].status).toBe("stale");
+  p = await updateAnalysisPlanItem(p, id, p.production.plans[0].items[0].id);
+  expect(p.production.plans[0].items[0].status).toBe("queued");
+  expect(p.production.plans[0].items[0].attemptIds).toEqual([next.task.id]);
+  expect(retainPlansOnUndo(previous, p)[0].items[0].attemptIds).toEqual([
+    next.task.id,
+  ]);
+  const reopened = await openWorkspace(
+    await serializeWorkspace({ ...w, project: p }),
+  );
+  expect(reopened.project.schemaVersion).toBe(6);
+  expect(reopened.project.production.plans).toEqual(p.production.plans);
+  expect(reopened.project.production.tasks).toHaveLength(1);
+});

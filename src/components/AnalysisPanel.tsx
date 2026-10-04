@@ -9,6 +9,8 @@ import {
 } from "../core/analysis";
 import { resolvePosition } from "../core/media";
 import VisualPanel from "./VisualPanel";
+import PlanPanel from "./PlanPanel";
+import type { PlanItem } from "../core/plan-schema";
 import type { ImageRequest } from "../core/visuals";
 import type { Project, Chapter, Workspace } from "../core/model";
 import type { KnowledgeFact } from "../core/knowledge-schema";
@@ -31,6 +33,10 @@ const statusLabel = {
 export default function AnalysisPanel({
   workspace,
   onImage,
+  onPlanImage,
+  onRunPlan,
+  onPausePlan,
+  onPlanEvidence,
   onImportReference,
   onRebindReference,
   project,
@@ -58,6 +64,10 @@ export default function AnalysisPanel({
   ) => Promise<void>;
   workspace: Workspace;
   onImage: (request: ImageRequest) => void;
+  onPlanImage: (request: ImageRequest) => Promise<void>;
+  onRunPlan: (id: string) => void;
+  onPausePlan: (id: string) => void;
+  onPlanEvidence: (chapterId: string) => void;
   project: Project;
   chapter: Chapter;
   connection?: CodexConnection;
@@ -68,7 +78,13 @@ export default function AnalysisPanel({
   onChange: (change: (project: Project) => Project) => void;
   onEvidence: (blockId: string) => void;
 }) {
-  const [section, setSection] = useState<"facts" | "visuals">("facts");
+  const [section, setSection] = useState<"facts" | "visuals" | "plans">(
+    "facts",
+  );
+  const [reviewPosition, setReviewPosition] = useState<{
+    chapterId: string;
+    blockId?: string;
+  }>();
   const [model, setModel] = useState("");
   const [blockId, setBlockId] = useState("");
   const [repeat, setRepeat] = useState(false);
@@ -79,6 +95,11 @@ export default function AnalysisPanel({
   const [artLabel, setArtLabel] = useState("");
   const [artValue, setArtValue] = useState("");
   const [error, setError] = useState("");
+  const [factScope, setFactScope] = useState<"chapter" | "known" | "task">(
+    "chapter",
+  );
+  const [reviewTaskId, setReviewTaskId] = useState("");
+  const [visibleFacts, setVisibleFacts] = useState(100);
   useEffect(() => {
     let size = 0;
     const end = chapter.blocks.findIndex(
@@ -90,6 +111,24 @@ export default function AnalysisPanel({
     );
     setRepeat(false);
   }, [chapter.id]);
+  useEffect(() => {
+    if (reviewPosition?.chapterId === chapter.id) {
+      setBlockId(reviewPosition.blockId || chapter.blocks.at(-1)?.id || "");
+      setReviewPosition(undefined);
+    }
+  }, [chapter.id, chapter.blocks, reviewPosition]);
+  useEffect(() => {
+    const task = project.production.tasks.find((t) => t.id === reviewTaskId);
+    if (
+      reviewTaskId &&
+      (!task ||
+        resolvePosition(project, task.boundary)?.chapterId !== chapter.id)
+    ) {
+      setReviewTaskId("");
+      setFactScope("chapter");
+    }
+    setVisibleFacts(100);
+  }, [chapter.id, reviewTaskId, factScope]);
   useEffect(() => {
     if (!connection?.models.some((m) => m.id === model))
       setModel(
@@ -103,7 +142,15 @@ export default function AnalysisPanel({
     blockId: blockId || undefined,
     edge: "after" as const,
   };
-  const facts = factsAt(project, boundary, false, true);
+  const chapterBlocks = new Set(chapter.blocks.map((b) => b.id));
+  const scopedFacts = project.knowledge.facts.filter(
+    (f) =>
+      factScope === "known" ||
+      (factScope === "task"
+        ? f.taskId === reviewTaskId
+        : f.evidence.some((e) => chapterBlocks.has(e.blockId))),
+  );
+  const facts = factsAt(project, boundary, false, true, scopedFacts);
   const tasks = project.production.tasks.slice(-20).reverse();
   const choices = project.knowledge.artChoices.filter(
     (c) =>
@@ -122,12 +169,39 @@ export default function AnalysisPanel({
       setError(e instanceof Error ? e.message : "无法修改设定。");
     }
   }
+  function reviewItem(item: PlanItem) {
+    const at =
+      item.kind === "analysis"
+        ? resolvePosition(project, {
+            chapterId: item.chapterId,
+            blockId: item.toBlockId,
+            edge: "after",
+          })
+        : resolvePosition(project, item.boundary);
+    if (!at) return;
+    const pos = {
+      chapterId: at.chapterId,
+      blockId:
+        item.kind === "analysis"
+          ? item.toBlockId
+          : at && "block" in at
+            ? at.block?.id
+            : undefined,
+    };
+    onPlanEvidence(pos.chapterId);
+    setReviewPosition(pos);
+    if (item.kind === "analysis") {
+      setReviewTaskId(item.taskId || "");
+      setFactScope(item.taskId ? "task" : "chapter");
+    }
+    setSection(item.kind === "analysis" ? "facts" : "visuals");
+  }
   return (
     <section className="analysis-panel">
       <div className="analysis-heading">
         <div>
           <p className="eyebrow">小说设定</p>
-          <h2>{chapter.title}</h2>
+          <h2>{section === "plans" ? project.title : chapter.title}</h2>
         </div>
       </div>
       <div
@@ -149,132 +223,145 @@ export default function AnalysisPanel({
         >
           人物与插图
         </button>
+        <button
+          role="tab"
+          aria-selected={section === "plans"}
+          onClick={() => setSection("plans")}
+        >
+          制作计划
+        </button>
       </div>
-      <div className="analysis-controls">
-        <label className="field-label">
-          截止位置
-          <select
-            aria-label="分析截止位置"
-            value={blockId}
-            disabled={running}
-            onChange={(e) => {
-              setBlockId(e.target.value);
-              setRepeat(false);
-            }}
-          >
-            {chapter.blocks.slice(0, 1000).map((b, i) => (
-              <option key={b.id} value={b.id}>
-                第 {i + 1} 段 · {b.text.slice(0, 24)}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="field-label">
-          {section === "facts" ? "分析模型" : "图片模型"}
-          <select
-            aria-label={section === "facts" ? "分析模型" : "图片模型"}
-            value={model}
-            disabled={running || !connection}
-            onChange={(e) => setModel(e.target.value)}
-          >
-            {!connection && <option value="">连接账户后选择</option>}
-            {connection?.models.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        {section === "facts" && (
-          <button
-            className="primary-button"
-            disabled={
-              running ||
-              !model ||
-              connection?.accountType !== "chatgpt" ||
-              !blockId
-            }
-            onClick={() => onRun(model, blockId, repeat)}
-          >
-            {running && <LoaderCircle size={15} className="spin" />}
-            {running ? "正在分析…" : "分析当前范围"}
-          </button>
-        )}
-        {running && (
-          <button className="secondary-button" onClick={onCancel}>
-            取消制作
-          </button>
-        )}
-      </div>
-      <div className="analysis-meta">
-        <span>
-          {project.production.tasks.length +
-            project.production.imageTasks.length}{" "}
-          / {project.production.requestLimit} 次制作尝试
-        </span>
-        <span>{usageLabel(connection)}</span>
-        <span>{confirmed} 条已确认</span>
-      </div>
-      <details className="analysis-settings">
-        <summary>制作设置与记录</summary>
-        <div className="analysis-settings-fields">
-          <label className="field-label">
-            本书制作尝试上限
-            <input
-              aria-label="本书制作尝试上限"
-              type="number"
-              min="1"
-              max="200"
-              value={project.production.requestLimit}
-              disabled={running}
-              onChange={(e) => {
-                const limit = Number(e.target.value);
-                if (Number.isInteger(limit) && limit >= 1 && limit <= 200)
-                  onChange((p) => ({
-                    ...p,
-                    production: { ...p.production, requestLimit: limit },
-                  }));
-              }}
-            />
-          </label>
-          {section === "facts" && (
-            <label className="check-label">
-              <input
-                type="checkbox"
-                checked={repeat}
+      {section !== "plans" && (
+        <>
+          <div className="analysis-controls">
+            <label className="field-label">
+              截止位置
+              <select
+                aria-label="分析截止位置"
+                value={blockId}
                 disabled={running}
-                onChange={(e) => setRepeat(e.target.checked)}
-              />
-              已核对记录，允许重复分析此范围
+                onChange={(e) => {
+                  setBlockId(e.target.value);
+                  setRepeat(false);
+                  setReviewTaskId("");
+                  setFactScope("chapter");
+                }}
+              >
+                {chapter.blocks.slice(0, 1000).map((b, i) => (
+                  <option key={b.id} value={b.id}>
+                    第 {i + 1} 段 · {b.text.slice(0, 24)}
+                  </option>
+                ))}
+              </select>
             </label>
-          )}
-        </div>
-        <p className="muted">
-          每次操作最多提交一个请求。同一范围最多尝试 3
-          次；取消或结果未知的请求仍可能计入订阅用量。
-        </p>
-        {tasks.length ? (
-          <ol className="analysis-task-list">
-            {tasks.map((t) => (
-              <li key={t.id}>
-                <span>{statusLabel[t.status]}</span>
-                <span>
-                  {project.chapters.find((c) => c.id === t.chapterId)?.title ||
-                    "章节已调整"}
-                </span>
-                <span>
-                  {t.usage?.totalTokens === null || !t.usage
-                    ? "用量未知"
-                    : `${t.usage.totalTokens.toLocaleString()} tokens`}
-                </span>
-                {t.message && <p>{t.message}</p>}
-              </li>
-            ))}
-          </ol>
-        ) : (
-          <p className="muted">尚无分析记录。</p>
-        )}
-      </details>
+            <label className="field-label">
+              {section === "facts" ? "分析模型" : "图片模型"}
+              <select
+                aria-label={section === "facts" ? "分析模型" : "图片模型"}
+                value={model}
+                disabled={running || !connection}
+                onChange={(e) => setModel(e.target.value)}
+              >
+                {!connection && <option value="">连接账户后选择</option>}
+                {connection?.models.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {section === "facts" && (
+              <button
+                className="primary-button"
+                disabled={
+                  running ||
+                  !model ||
+                  connection?.accountType !== "chatgpt" ||
+                  !blockId
+                }
+                onClick={() => onRun(model, blockId, repeat)}
+              >
+                {running && <LoaderCircle size={15} className="spin" />}
+                {running ? "正在分析…" : "分析当前范围"}
+              </button>
+            )}
+            {running && (
+              <button className="secondary-button" onClick={onCancel}>
+                取消制作
+              </button>
+            )}
+          </div>
+          <div className="analysis-meta">
+            <span>
+              {project.production.tasks.length +
+                project.production.imageTasks.length}{" "}
+              / {project.production.requestLimit} 次制作尝试
+            </span>
+            <span>{usageLabel(connection)}</span>
+            <span>{confirmed} 条已确认</span>
+          </div>
+          <details className="analysis-settings">
+            <summary>制作设置与记录</summary>
+            <div className="analysis-settings-fields">
+              <label className="field-label">
+                本书制作尝试上限
+                <input
+                  aria-label="本书制作尝试上限"
+                  type="number"
+                  min="1"
+                  max="10000"
+                  value={project.production.requestLimit}
+                  disabled={running}
+                  onChange={(e) => {
+                    const limit = Number(e.target.value);
+                    if (Number.isInteger(limit) && limit >= 1 && limit <= 10000)
+                      onChange((p) => ({
+                        ...p,
+                        production: { ...p.production, requestLimit: limit },
+                      }));
+                  }}
+                />
+              </label>
+              {section === "facts" && (
+                <label className="check-label">
+                  <input
+                    type="checkbox"
+                    checked={repeat}
+                    disabled={running}
+                    onChange={(e) => setRepeat(e.target.checked)}
+                  />
+                  已核对记录，允许重复分析此范围
+                </label>
+              )}
+            </div>
+            <p className="muted">
+              每次操作最多提交一个请求。同一范围最多尝试 3
+              次；取消或结果未知的请求仍可能计入订阅用量。
+            </p>
+            {tasks.length ? (
+              <ol className="analysis-task-list">
+                {tasks.map((t) => (
+                  <li key={t.id}>
+                    <span>{statusLabel[t.status]}</span>
+                    <span>
+                      {project.chapters.find((c) => c.id === t.chapterId)
+                        ?.title || "章节已调整"}
+                    </span>
+                    <span>
+                      {t.usage?.totalTokens === null || !t.usage
+                        ? "用量未知"
+                        : `${t.usage.totalTokens.toLocaleString()} tokens`}
+                    </span>
+                    {t.message && <p>{t.message}</p>}
+                  </li>
+                ))}
+              </ol>
+            ) : (
+              <p className="muted">尚无分析记录。</p>
+            )}
+          </details>
+        </>
+      )}
       {error && (
         <p className="panel-error" role="alert">
           {error}
@@ -283,10 +370,31 @@ export default function AnalysisPanel({
       {section === "facts" && (
         <div className="analysis-list-heading">
           <h3>原文设定</h3>
+          <select
+            className="fact-scope-select"
+            aria-label="设定显示范围"
+            value={factScope}
+            onChange={(e) => setFactScope(e.target.value as typeof factScope)}
+          >
+            <option value="chapter">本章设定</option>
+            <option value="known">已读设定</option>
+            {reviewTaskId && <option value="task">本次分析候选</option>}
+          </select>
           <span>{facts.length ? `${facts.length} 条` : ""}</span>
         </div>
       )}
-      {section === "visuals" ? (
+      {section === "plans" ? (
+        <PlanPanel
+          workspace={workspace}
+          connection={connection}
+          running={running}
+          onChange={onChange}
+          onRun={onRunPlan}
+          onPause={onPausePlan}
+          onCancel={onCancel}
+          onReview={reviewItem}
+        />
+      ) : section === "visuals" ? (
         <VisualPanel
           workspace={workspace}
           chapter={chapter}
@@ -297,13 +405,21 @@ export default function AnalysisPanel({
           onImportReference={onImportReference}
           onRebindReference={onRebindReference}
           onImage={onImage}
+          onPlanImage={async (request) => {
+            await onPlanImage(request);
+            setSection("plans");
+          }}
           onChange={onChange}
         />
       ) : (
         <>
           {!facts.length && (
             <div className="analysis-empty">
-              <p>分析后，人物、地点与场景候选会显示在这里。</p>
+              <p>
+                {factScope === "task"
+                  ? "本次分析没有可展示的候选。"
+                  : "分析后，人物、地点与场景候选会显示在这里。"}
+              </p>
               <p className="muted">
                 核对正文依据后确认，或修正模型提出的内容。
               </p>
@@ -315,7 +431,7 @@ export default function AnalysisPanel({
             </div>
           )}
           <div className="fact-list">
-            {facts.map((f) => (
+            {facts.slice(0, visibleFacts).map((f) => (
               <article className="fact-row" key={f.id}>
                 <div className="fact-title">
                   <strong>{f.subject}</strong>
@@ -382,6 +498,14 @@ export default function AnalysisPanel({
               </article>
             ))}
           </div>
+          {facts.length > visibleFacts && (
+            <button
+              className="quiet-button"
+              onClick={() => setVisibleFacts((n) => n + 100)}
+            >
+              显示更多设定
+            </button>
+          )}
           <div className="analysis-list-heading">
             <h3>艺术选择</h3>
             <button

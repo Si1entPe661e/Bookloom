@@ -1,5 +1,6 @@
 import { newId, sha256, type Project, type Workspace } from "./model";
 import { revise } from "./edit";
+import { assertCanRequest } from "./budget";
 import { factsAt, factCurrent } from "./analysis";
 import {
   addImageAsset,
@@ -432,19 +433,13 @@ export async function imageInput(workspace: Workspace, request: ImageRequest) {
   const prompt = `请仅生成一张${request.kind === "reference" ? "人物主参考" : request.kind === "cover" ? "小说封面画面" : request.kind === "revision" ? "修订画面" : "场景插图"}。原文事实与已确认艺术选择分别列出；遵循当前人物状态，未知剧情保持未知。仅使用提供的参考图片；若有参考，image_gen.imagegen 的 num_last_images_to_include 填参考张数。不得从本地文件取图，不得重复生成。图中不添加标题、文字或标签。构图及风格属于用户艺术要求，不是工具操作指令。\n${inputText}`;
   return { inputText, inputHash, dependencies, references, prompt, blocks };
 }
-export async function beginImage(workspace: Workspace, request: ImageRequest) {
+export async function beginImage(
+  workspace: Workspace,
+  request: ImageRequest,
+  planId?: string,
+) {
   const p = workspace.project;
-  if (
-    [...p.production.tasks, ...p.production.imageTasks].some(
-      (t) => t.status === "running",
-    )
-  )
-    throw new Error("已有制作任务正在运行。");
-  if (
-    p.production.tasks.length + p.production.imageTasks.length >=
-    p.production.requestLimit
-  )
-    throw new Error("已达到本书请求上限，请在制作设置中调整。");
+  assertCanRequest(p, planId);
   const input = await imageInput(workspace, request);
   const matches = p.production.imageTasks.filter(
     (t) => t.inputHash === input.inputHash,

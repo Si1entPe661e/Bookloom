@@ -8,44 +8,96 @@ import {
   type KnowledgeFact,
 } from "./knowledge-schema";
 import type { ContentPosition } from "./media-schema";
+import { assertCanRequest } from "./budget";
 
 const ENCODER = new TextEncoder();
 export const analysisJsonSchema = z.toJSONSchema(analysisOutputSchema);
+export function sourceBlocksIndex(project: Project) {
+  const blocks = new Map<string, { text: string; at: number; rank: number }>();
+  let offset = 0;
+  let rank = 0;
+  for (const chapter of project.chapters) {
+    chapter.blocks.forEach((b, i) => {
+      if (b.kind !== "scene-break" && b.text.trim()) rank++;
+      blocks.set(b.id, { text: b.text, at: offset + i * 2 + 1, rank });
+    });
+    offset += chapter.blocks.length * 2 + 2;
+  }
+  return blocks;
+}
+export function analysisOrderCurrent(
+  project: Project,
+  task: AnalysisTask,
+  blocks = sourceBlocksIndex(project),
+) {
+  const end = resolvePosition(project, task.boundary)?.ordinal;
+  if (end === undefined) return false;
+  let previous = -1;
+  let previousRank: number | undefined;
+  const ordered = task.inputBlocks.every((b) => {
+    const current = blocks.get(b.id);
+    if (
+      !current ||
+      current.at > end ||
+      current.at <= previous ||
+      (previousRank !== undefined && current.rank !== previousRank + 1)
+    )
+      return false;
+    previous = current.at;
+    previousRank = current.rank;
+    return true;
+  });
+  return (
+    ordered &&
+    (!task.boundary.blockId ||
+      blocks.get(task.boundary.blockId)?.rank === previousRank)
+  );
+}
 export function factsAt(
   project: Project,
   boundary: ContentPosition,
   confirmedOnly = true,
   includeStale = false,
+  candidates = project.knowledge.facts,
 ) {
   const target = resolvePosition(project, boundary)?.ordinal;
   if (target === undefined) return [];
-  return project.knowledge.facts.filter(
-    (fact) =>
-      (!confirmedOnly || fact.review === "confirmed") &&
-      fact.review !== "rejected" &&
-      (includeStale || factCurrent(project, fact)) &&
+  const selected = candidates.filter(
+    (f) =>
+      (!confirmedOnly || f.review === "confirmed") && f.review !== "rejected",
+  );
+  if (!selected.length) return [];
+  const blocks = sourceBlocksIndex(project);
+  return selected.filter((fact) => {
+    const at = fact.revealedAt.blockId
+      ? blocks.get(fact.revealedAt.blockId)?.at
+      : undefined;
+    const revealed = fact.revealedAt.blockId
+      ? at === undefined
+        ? Infinity
+        : at - (fact.revealedAt.edge === "before" ? 1 : 0)
+      : (resolvePosition(project, fact.revealedAt)?.ordinal ?? Infinity);
+    return (
+      (includeStale || factCurrent(project, fact, blocks)) &&
       fact.evidence.every((e) => {
-        const position = project.chapters.find((ch) =>
-          ch.blocks.some((b) => b.id === e.blockId),
-        );
-        const ordinal =
-          position &&
-          resolvePosition(project, {
-            chapterId: position.id,
-            blockId: e.blockId,
-            edge: "after",
-          })?.ordinal;
+        const ordinal = blocks.get(e.blockId)?.at;
         return ordinal !== undefined && ordinal <= target;
       }) &&
-      (resolvePosition(project, fact.revealedAt)?.ordinal ?? Infinity) <=
-        target,
-  );
+      revealed <= target
+    );
+  });
 }
-export function factCurrent(project: Project, fact: KnowledgeFact) {
+export function factCurrent(
+  project: Project,
+  fact: KnowledgeFact,
+  blocks?: ReturnType<typeof sourceBlocksIndex>,
+) {
   return fact.evidence.every((e) => {
-    const block = project.chapters
-      .find((ch) => ch.blocks.some((b) => b.id === e.blockId))
-      ?.blocks.find((b) => b.id === e.blockId);
+    const block = blocks
+      ? blocks.get(e.blockId)
+      : project.chapters
+          .find((ch) => ch.blocks.some((b) => b.id === e.blockId))
+          ?.blocks.find((b) => b.id === e.blockId);
     return (
       block?.text === e.anchorText &&
       block.text.slice(e.start, e.end) === e.quote
@@ -56,6 +108,7 @@ export async function analysisInput(
   project: Project,
   chapterId: string,
   blockId?: string,
+  fromBlockId?: string,
 ) {
   const chapter = project.chapters.find((ch) => ch.id === chapterId);
   if (!chapter) throw new Error("分析章节已不存在。");
@@ -63,8 +116,12 @@ export async function analysisInput(
     ? chapter.blocks.findIndex((b) => b.id === blockId)
     : chapter.blocks.length - 1;
   if (end < 0) throw new Error("请选择有效的截止段落。");
+  const start = fromBlockId
+    ? chapter.blocks.findIndex((b) => b.id === fromBlockId)
+    : 0;
+  if (start < 0 || start > end) throw new Error("请选择有效的起止段落。");
   const blocks = chapter.blocks
-    .slice(0, end + 1)
+    .slice(start, end + 1)
     .filter((b) => b.kind !== "scene-break" && b.text.trim());
   if (!blocks.length) throw new Error("此范围没有可分析的正文。");
   if (
@@ -80,7 +137,7 @@ export async function analysisInput(
   // No global identity names, aliases, future facts or negative spoiler instructions are included.
   const priorBoundary: ContentPosition = {
     chapterId,
-    blockId: chapter.blocks[0]?.id,
+    blockId: chapter.blocks[start]?.id,
     edge: "before",
   };
   const priorFacts = factsAt(project, priorBoundary);
@@ -121,6 +178,14 @@ export async function analysisInput(
     blocks,
     prompt,
     dependencies,
+    sourceHash: await sha256(
+      ENCODER.encode(
+        JSON.stringify({
+          chapter: chapter.title,
+          blocks: blocks.map((b) => ({ blockId: b.id, text: b.text })),
+        }),
+      ),
+    ),
     inputHash: await sha256(ENCODER.encode(JSON.stringify(content))),
   };
 }
@@ -130,19 +195,15 @@ export async function beginAnalysis(
   model: string,
   blockId?: string,
   repeatApproved = false,
+  options: { fromBlockId?: string; planId?: string } = {},
 ) {
-  if (
-    [...project.production.tasks, ...project.production.imageTasks].some(
-      (t) => t.status === "running",
-    )
-  )
-    throw new Error("已有分析正在运行。");
-  if (
-    project.production.tasks.length + project.production.imageTasks.length >=
-    project.production.requestLimit
-  )
-    throw new Error("已达到本书请求上限，请在制作设置中调整。");
-  const input = await analysisInput(project, chapterId, blockId);
+  assertCanRequest(project, options.planId);
+  const input = await analysisInput(
+    project,
+    chapterId,
+    blockId,
+    options.fromBlockId,
+  );
   const matches = project.production.tasks.filter(
     (t) => t.inputHash === input.inputHash && t.model === model,
   );
@@ -200,6 +261,8 @@ export function analysisCandidates(
     )
   )
     throw new Error("分析期间正文已改变，请重新分析当前范围。");
+  if (!analysisOrderCurrent(project, task))
+    throw new Error("分析期间正文顺序或阅读范围已改变，请重新分析。");
   const visibleDependencies = new Set(
     factsAt(project, task.boundary).map((f) => f.id),
   );

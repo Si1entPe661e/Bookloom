@@ -33,21 +33,8 @@ import {
 } from "lucide-react";
 import AccountDialog from "./components/AccountDialog";
 import AnalysisPanel from "./components/AnalysisPanel";
-import {
-  analysisCandidates,
-  analysisJsonSchema,
-  beginAnalysis,
-  completeAnalysis,
-  finishAnalysis,
-  recoverAnalysis,
-} from "./core/analysis";
-import {
-  cancelCodexAnalysis,
-  ModelError,
-  runCodexAnalysis,
-  runCodexImage,
-  type CodexConnection,
-} from "./platform/codex";
+import { beginAnalysis, recoverAnalysis } from "./core/analysis";
+import { cancelCodexAnalysis, type CodexConnection } from "./platform/codex";
 import Dialog from "./components/Dialog";
 import EpubPreview from "./components/EpubPreview";
 import ParagraphEditor from "./components/ParagraphEditor";
@@ -83,12 +70,25 @@ import { applyStylePack } from "./core/styles";
 import {
   beginImage,
   importCharacterReference,
-  completeImage,
-  finishImage,
   recoverImages,
   rebindCharacterReference,
   type ImageRequest,
 } from "./core/visuals";
+import {
+  executeAttempt,
+  imagePlanReadiness,
+  type PreparedAttempt,
+} from "./platform/production";
+import {
+  createPlan,
+  addImageToPlan,
+  startPlan,
+  beginPlanItem,
+  pausePlan,
+  recoverPlans,
+  refreshPlans,
+  retainPlansOnUndo,
+} from "./core/plans";
 import type { ContentPosition } from "./core/media-schema";
 import { imageDimensions } from "./core/media";
 import { assetAllowedAt } from "./core/media";
@@ -199,8 +199,9 @@ export default function App() {
     [],
   );
   const assignWorkspace = useCallback((next: Workspace) => {
-    workspaceRef.current = next;
-    setWorkspace(next);
+    const refreshed = { ...next, project: refreshPlans(next.project) };
+    workspaceRef.current = refreshed;
+    setWorkspace(refreshed);
     setSample(undefined);
   }, []);
   useEffect(() => {
@@ -211,7 +212,9 @@ export default function App() {
         if (draft) {
           assignWorkspace({
             ...draft,
-            project: recoverImages(recoverAnalysis(draft.project)),
+            project: recoverPlans(
+              recoverImages(recoverAnalysis(draft.project)),
+            ),
           });
           setChapterId(draft.project.chapters[0].id);
           setDraftStatus("草稿已恢复");
@@ -300,6 +303,7 @@ export default function App() {
           ...previous.production,
           tasks: current.project.production.tasks,
           imageTasks: current.project.production.imageTasks,
+          plans: retainPlansOnUndo(previous, current.project),
         },
         updatedAt: new Date().toISOString(),
         revisions: [
@@ -313,10 +317,48 @@ export default function App() {
       setChapterId(previous.chapters[0].id);
   }, [history, assignWorkspace, chapterId]);
 
-  async function analyseChapter(
-    model: string,
-    blockId: string,
-    repeat: boolean,
+  function persistAttempt(w: Workspace) {
+    draftQueue.current = draftQueue.current
+      .catch(() => {})
+      .then(() => saveDraft(w));
+    return draftQueue.current;
+  }
+  function performAttempt(initial: Workspace, attempt: PreparedAttempt) {
+    return executeAttempt(initial, attempt, {
+      get: () => workspaceRef.current,
+      set: assignWorkspace,
+      persist: persistAttempt,
+      registered: (task) => {
+        activeAnalysis.current = {
+          taskId: task.id,
+          requestId: task.requestId,
+          cancel: false,
+        };
+      },
+      cancelled: () => activeAnalysis.current?.cancel || false,
+      verified: (kind, model) =>
+        setConnection((c) =>
+          c
+            ? {
+                ...c,
+                ...(kind === "analysis"
+                  ? {
+                      verifiedTextModels: [
+                        ...new Set([...(c.verifiedTextModels || []), model]),
+                      ],
+                    }
+                  : {
+                      verifiedImageModels: [
+                        ...new Set([...(c.verifiedImageModels || []), model]),
+                      ],
+                    }),
+              }
+            : c,
+        ),
+    });
+  }
+  async function singleAttempt(
+    prepare: (w: Workspace) => Promise<PreparedAttempt>,
   ) {
     if (
       analysisStarting.current ||
@@ -327,75 +369,127 @@ export default function App() {
     analysisStarting.current = true;
     setAnalysisRunning(true);
     const initial = workspaceRef.current;
-    let taskId: string | undefined;
     try {
-      const started = await beginAnalysis(
+      const outcome = await performAttempt(initial, await prepare(initial));
+      notify(outcome.message, !outcome.ok);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "制作未完成。", true);
+    } finally {
+      activeAnalysis.current = null;
+      analysisStarting.current = false;
+      setAnalysisRunning(false);
+    }
+  }
+  async function analyseChapter(
+    model: string,
+    blockId: string,
+    repeat: boolean,
+  ) {
+    await singleAttempt(async (initial) => ({
+      kind: "analysis",
+      ...(await beginAnalysis(
         initial.project,
         chapterId,
         model,
         blockId,
         repeat,
-      );
-      if (workspaceRef.current !== initial)
-        throw new Error("范围已改变，请重新选择分析位置。");
-      taskId = started.task.id;
-      activeAnalysis.current = {
-        taskId,
-        requestId: started.task.requestId,
-        cancel: false,
-      };
-      const reserved = { ...initial, project: started.project };
-      assignWorkspace(reserved);
-      // Persist the reservation before submission; an interrupted app never silently repeats a request.
-      draftQueue.current = draftQueue.current
-        .catch(() => {})
-        .then(() => saveDraft(reserved));
-      await draftQueue.current;
-      if (activeAnalysis.current.cancel)
-        throw new ModelError("cancelled", "已取消分析。");
-      const result = await runCodexAnalysis(
-        started.task.requestId,
-        model,
-        started.input.prompt,
-        analysisJsonSchema,
-      );
-      const current = workspaceRef.current;
-      if (!current || current.project.id !== initial.project.id)
-        throw new Error("书籍已改变，本次结果未覆盖当前项目。");
-      const candidates = analysisCandidates(
-        current.project,
-        started.task,
-        result.output,
-      );
+      )),
+    }));
+  }
+  async function runPlan(id: string) {
+    if (
+      analysisStarting.current ||
+      !workspaceRef.current ||
+      connection?.accountType !== "chatgpt"
+    )
+      return;
+    analysisStarting.current = true;
+    setAnalysisRunning(true);
+    try {
       assignWorkspace({
-        ...current,
-        project: completeAnalysis(current.project, taskId, candidates, result),
+        ...workspaceRef.current,
+        project: startPlan(workspaceRef.current.project, id),
       });
-      setConnection((c) =>
-        c
-          ? {
-              ...c,
-              verifiedTextModels: [
-                ...new Set([...(c.verifiedTextModels || []), model]),
-              ],
-            }
-          : c,
+      await persistAttempt(workspaceRef.current!);
+      for (;;) {
+        const initial: Workspace = workspaceRef.current!;
+        const plan = initial.project.production.plans.find((p) => p.id === id);
+        if (plan?.status !== "running") break;
+        if (
+          plan.runStartedAt &&
+          Date.now() - Date.parse(plan.runStartedAt) >=
+            plan.durationMinutes * 60000
+        ) {
+          assignWorkspace({
+            ...initial,
+            project: pausePlan(
+              initial.project,
+              id,
+              `本次执行已达到 ${plan.durationMinutes} 分钟上限，请核对后继续。`,
+            ),
+          });
+          await persistAttempt(workspaceRef.current!);
+          break;
+        }
+        const prepared = await beginPlanItem(initial, id);
+        if (prepared.kind === "cached" || prepared.kind === "stopped") {
+          if (workspaceRef.current !== initial)
+            throw new Error("计划准备期间项目已改变，请核对后继续。");
+          assignWorkspace({ ...initial, project: prepared.project });
+          await persistAttempt(workspaceRef.current!);
+          if (prepared.kind === "stopped") break;
+          continue;
+        }
+        const unavailable =
+          prepared.kind === "image" &&
+          imagePlanReadiness(
+            initial.project,
+            prepared.task.model,
+            connection.verifiedImageModels,
+          );
+        if (unavailable) {
+          if (workspaceRef.current !== initial)
+            throw new Error("制作范围已改变，请核对后继续。");
+          assignWorkspace({
+            ...initial,
+            project: pausePlan(initial.project, id, unavailable),
+          });
+          await persistAttempt(workspaceRef.current!);
+          break;
+        }
+        const outcome = await performAttempt(initial, prepared);
+        activeAnalysis.current = null;
+        if (!outcome.ok) throw new Error(outcome.message);
+      }
+      const final = workspaceRef.current?.project.production.plans.find(
+        (p) => p.id === id,
       );
-      notify(`已保存 ${candidates.length} 条设定候选，请核对正文依据。`);
+      notify(
+        final?.message ||
+          (final?.status === "completed"
+            ? "计划已完成。"
+            : final?.status === "review"
+              ? "制作已完成，请审阅候选。"
+              : "计划已暂停。"),
+      );
     } catch (error) {
-      const message = error instanceof Error ? error.message : "分析未完成。";
+      const message =
+        error instanceof Error ? error.message : "计划未完成，请核对记录。";
       const current = workspaceRef.current;
-      if (taskId && current?.project.id === initial.project.id) {
-        const status =
-          error instanceof ModelError && error.code === "unknown"
-            ? "unknown"
-            : error instanceof ModelError && error.code === "cancelled"
-              ? "cancelled"
-              : "failed";
+      if (
+        current?.project.production.plans.some(
+          (p) => p.id === id && p.approvedAt,
+        )
+      ) {
         assignWorkspace({
           ...current,
-          project: finishAnalysis(current.project, taskId, status, message),
+          project: pausePlan(current.project, id, message),
         });
+        try {
+          await persistAttempt(workspaceRef.current!);
+        } catch {
+          /* The completed result stays in memory for manual project saving. */
+        }
       }
       notify(message, true);
     } finally {
@@ -403,6 +497,29 @@ export default function App() {
       analysisStarting.current = false;
       setAnalysisRunning(false);
     }
+  }
+  async function queueImage(request: ImageRequest) {
+    const initial = workspaceRef.current;
+    if (!initial || analysisStarting.current)
+      throw new Error("请等待当前制作结束。");
+    let p = initial.project,
+      plan = [...p.production.plans]
+        .reverse()
+        .find((p) => p.status === "draft");
+    if (!plan) {
+      const created = createPlan(p);
+      p = created.project;
+      plan = created.plan;
+    }
+    const project = await addImageToPlan(
+      { ...initial, project: p },
+      plan.id,
+      request,
+    );
+    if (workspaceRef.current !== initial)
+      throw new Error("制作范围已改变，请重新选择。");
+    setHistory((previous) => [...previous.slice(-19), initial.project]);
+    assignWorkspace({ ...initial, project });
   }
   async function importReference(
     name: string,
@@ -453,99 +570,10 @@ export default function App() {
     });
   }
   async function generateImage(request: ImageRequest) {
-    if (
-      analysisStarting.current ||
-      !workspaceRef.current ||
-      connection?.accountType !== "chatgpt"
-    )
-      return;
-    analysisStarting.current = true;
-    setAnalysisRunning(true);
-    const initial = workspaceRef.current;
-    let taskId: string | undefined;
-    try {
-      const begun = await beginImage(initial, request);
-      if (workspaceRef.current !== initial)
-        throw new Error("制作范围已改变，请重新选择。");
-      taskId = begun.task.id;
-      activeAnalysis.current = {
-        taskId,
-        requestId: begun.task.requestId,
-        cancel: false,
-      };
-      const reserved = { ...initial, project: begun.project };
-      assignWorkspace(reserved);
-      draftQueue.current = draftQueue.current
-        .catch(() => {})
-        .then(() => saveDraft(reserved));
-      await draftQueue.current;
-      if (activeAnalysis.current.cancel)
-        throw new ModelError("cancelled", "已取消制作。");
-      const result = await runCodexImage(
-        begun.task.requestId,
-        request.model,
-        begun.input.prompt,
-        begun.input.references,
-      );
-      const dimensions = await imageDimensions(result.bytes);
-      const current = workspaceRef.current;
-      if (!current || current.project.id !== initial.project.id)
-        throw new Error("书籍已改变，本次图片未覆盖当前项目。");
-      let pending = current;
-      // Byte hashing can yield while another view edits the book. Reapply the
-      // returned bytes to the latest project; never repeat the provider call.
-      for (;;) {
-        const next = await completeImage(
-          pending,
-          taskId,
-          result.bytes,
-          dimensions,
-          result,
-        );
-        if (workspaceRef.current === pending) {
-          assignWorkspace(next);
-          break;
-        }
-        const latest = workspaceRef.current;
-        if (!latest || latest.project.id !== initial.project.id)
-          throw new Error("书籍已改变，本次图片未覆盖当前项目。");
-        pending = latest;
-      }
-      setConnection((c) =>
-        c
-          ? {
-              ...c,
-              verifiedImageModels: [
-                ...new Set([...(c.verifiedImageModels || []), request.model]),
-              ],
-            }
-          : c,
-      );
-      notify("已保存图片候选，请审阅后确认。");
-    } catch (error) {
-      const message =
-        error instanceof Error ? error.message : "图片制作未完成。";
-      const current = workspaceRef.current;
-      if (taskId && current?.project.id === initial.project.id)
-        assignWorkspace({
-          ...current,
-          project: finishImage(
-            current.project,
-            taskId,
-            error instanceof ModelError && error.code === "unknown"
-              ? "unknown"
-              : error instanceof ModelError && error.code === "cancelled"
-                ? "cancelled"
-                : "failed",
-            message,
-          ),
-        });
-      notify(message, true);
-    } finally {
-      activeAnalysis.current = null;
-      analysisStarting.current = false;
-      setAnalysisRunning(false);
-    }
+    await singleAttempt(async (initial) => ({
+      kind: "image",
+      ...(await beginImage(initial, request)),
+    }));
   }
   async function cancelAnalysis() {
     const task = activeAnalysis.current;
@@ -578,7 +606,7 @@ export default function App() {
   function installWorkspace(next: Workspace) {
     assignWorkspace({
       ...next,
-      project: recoverImages(recoverAnalysis(next.project)),
+      project: recoverPlans(recoverImages(recoverAnalysis(next.project))),
     });
     setChapterId(next.project.chapters[0].id);
     setHistory([]);
@@ -1115,6 +1143,14 @@ export default function App() {
                   chapter={chapter}
                   onImportReference={importReference}
                   onRebindReference={rebindReference}
+                  onPlanImage={queueImage}
+                  onRunPlan={(id) => {
+                    void runPlan(id);
+                  }}
+                  onPausePlan={(id) => applyProject((p) => pausePlan(p, id))}
+                  onPlanEvidence={(id) => {
+                    setChapterId(id);
+                  }}
                   onImage={(request) => {
                     void generateImage(request);
                   }}

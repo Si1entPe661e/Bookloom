@@ -38,6 +38,7 @@ export default function VisualPanel({
   connection,
   running,
   onImage,
+  onPlanImage,
   onImportReference,
   onRebindReference,
   onChange,
@@ -49,6 +50,7 @@ export default function VisualPanel({
   connection?: CodexConnection;
   running: boolean;
   onImage: (request: ImageRequest) => void;
+  onPlanImage: (request: ImageRequest) => Promise<void>;
   onImportReference: (
     name: string,
     bytes: Uint8Array,
@@ -584,6 +586,25 @@ export default function VisualPanel({
         >
           {running ? <LoaderCircle size={15} className="spin" /> : null}
           生成一张候选
+        </button>
+        <button
+          className="secondary-button"
+          disabled={
+            running || importing || !model || (kind === "reference" && !stateId)
+          }
+          onClick={async () => {
+            setImporting(true);
+            setError("");
+            try {
+              await onPlanImage(request);
+            } catch (e) {
+              setError(e instanceof Error ? e.message : "无法加入计划。");
+            } finally {
+              setImporting(false);
+            }
+          }}
+        >
+          加入制作计划
         </button>
         <button
           className="secondary-button"

@@ -24,7 +24,7 @@ const chapterSchema = z.object({
   blocks: z.array(blockSchema).max(200_000),
 });
 export const projectSchema = z.object({
-  schemaVersion: z.literal(5),
+  schemaVersion: z.literal(6),
   id: z.string().uuid(),
   title: z.string().max(500),
   author: z.string().max(500),
@@ -59,6 +59,7 @@ export const projectSchema = z.object({
     requestLimit: 10,
     tasks: [],
     imageTasks: [],
+    plans: [],
   }),
   chapters: z.array(chapterSchema).min(1).max(50_000),
   importWarnings: z.array(z.string()),
@@ -129,8 +130,11 @@ export function validateProject(input: unknown): Project {
       ? input.schemaVersion
       : undefined;
   const migrated =
-    version === 1 || version === 2 || version === 3 || version === 4
-      ? { ...(input as Record<string, unknown>), schemaVersion: 5 }
+    typeof version === "number" &&
+    Number.isInteger(version) &&
+    version >= 1 &&
+    version <= 5
+      ? { ...(input as Record<string, unknown>), schemaVersion: 6 }
       : input;
   const parsed = projectSchema.safeParse(migrated);
   if (!parsed.success) {
@@ -153,6 +157,10 @@ export function validateProject(input: unknown): Project {
     ...project.knowledge.artChoices.map((item) => item.id),
     ...project.knowledge.visualStates.map((item) => item.id),
     ...project.knowledge.identityChanges.map((item) => item.id),
+    ...project.production.plans.flatMap((plan) => [
+      plan.id,
+      ...plan.items.map((item) => item.id),
+    ]),
     ...project.production.imageTasks.flatMap((item) => [
       item.id,
       item.requestId,

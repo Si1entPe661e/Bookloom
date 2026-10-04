@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { positionSchema } from "./media-schema";
 import { imageTaskSchema, visualStateSchema } from "./visual-schema";
+import { planSchema } from "./plan-schema";
 
 export const evidenceSchema = z.object({
   blockId: z.string().uuid(),
@@ -119,9 +120,10 @@ export const taskSchema = z.object({
     .nullable(),
 });
 export const productionSchema = z.object({
-  requestLimit: z.number().int().min(1).max(200),
+  requestLimit: z.number().int().min(1).max(10_000),
   tasks: z.array(taskSchema).max(10_000),
   imageTasks: z.array(imageTaskSchema).max(10_000).default([]),
+  plans: z.array(planSchema).max(100).default([]),
 });
 export type KnowledgeFact = z.infer<typeof factSchema>;
 export type AnalysisTask = z.infer<typeof taskSchema>;
