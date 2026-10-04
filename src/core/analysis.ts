@@ -214,9 +214,8 @@ export function analysisCandidates(
     throw new Error("分析期间已确认设定发生变化，请核对后重新分析。");
   const allowed = new Set(task.blockIds);
   const entities = new Map<string, string>();
-  const visible = new Set(
-    factsAt(project, task.boundary).map((f) => f.entityId),
-  );
+  const visibleFacts = factsAt(project, task.boundary);
+  const visible = new Set(visibleFacts.map((f) => f.entityId));
   return parsed.data.facts.map((row) => {
     const evidence = row.evidence.map((e) => {
       const block = blocks.get(e.blockId)?.block;
@@ -252,7 +251,9 @@ export function analysisCandidates(
     const existing = project.knowledge.entities.filter(
       (e) =>
         visible.has(e.id) &&
-        e.name === row.subject &&
+        visibleFacts.some(
+          (f) => f.entityId === e.id && f.subject === row.subject,
+        ) &&
         e.kind === row.entityKind,
     );
     // A name match remains a candidate and must be checked by the reader; it never confirms an identity merge.
@@ -402,6 +403,7 @@ export function addArtChoice(
       version: 1,
       allowedFrom,
       confirmed: true,
+      history: [],
     }),
   );
 }

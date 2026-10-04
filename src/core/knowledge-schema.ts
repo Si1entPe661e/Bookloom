@@ -10,6 +10,34 @@ export const evidenceSchema = z.object({
   anchorText: z.string().max(2_000_000),
 });
 const review = z.enum(["candidate", "confirmed", "rejected", "needs-review"]);
+export const entitySchema = z.object({
+  id: z.string().uuid(),
+  kind: z.enum(["character", "place"]),
+  name: z.string().min(1).max(100),
+  firstSeen: positionSchema,
+  version: z.number().int().min(1).default(1),
+  aliases: z
+    .array(
+      z.object({
+        name: z.string().min(1).max(100),
+        revealedAt: positionSchema,
+      }),
+    )
+    .max(100)
+    .default([]),
+});
+const artChoiceDataSchema = z.object({
+  id: z.string().uuid(),
+  entityId: z.string().uuid().nullable(),
+  label: z.string().min(1).max(100),
+  value: z.string().min(1).max(1000),
+  version: z.number().int().min(1),
+  allowedFrom: positionSchema,
+  confirmed: z.boolean(),
+});
+export const artChoiceSchema = artChoiceDataSchema.extend({
+  history: z.array(artChoiceDataSchema).max(100).default([]),
+});
 export const factSchema = z.object({
   id: z.string().uuid(),
   entityId: z.string().uuid().nullable(),
@@ -36,39 +64,22 @@ export const factSchema = z.object({
   taskId: z.string().uuid().nullable(),
 });
 export const knowledgeSchema = z.object({
-  entities: z
-    .array(
-      z.object({
-        id: z.string().uuid(),
-        kind: z.enum(["character", "place"]),
-        name: z.string().min(1).max(100),
-        firstSeen: positionSchema,
-        version: z.number().int().min(1).default(1),
-        aliases: z
-          .array(
-            z.object({
-              name: z.string().min(1).max(100),
-              revealedAt: positionSchema,
-            }),
-          )
-          .max(100)
-          .default([]),
-      }),
-    )
-    .max(20_000)
-    .default([]),
+  entities: z.array(entitySchema).max(20_000).default([]),
   visualStates: z.array(visualStateSchema).max(20_000).default([]),
   facts: z.array(factSchema).max(100_000).default([]),
-  artChoices: z
+  artChoices: z.array(artChoiceSchema).max(20_000).default([]),
+  identityChanges: z
     .array(
       z.object({
         id: z.string().uuid(),
-        entityId: z.string().uuid().nullable(),
-        label: z.string().min(1).max(100),
-        value: z.string().min(1).max(1000),
-        version: z.number().int().min(1),
-        allowedFrom: positionSchema,
-        confirmed: z.boolean(),
+        kind: z.enum(["merge", "split"]),
+        sourceId: z.string().uuid(),
+        targetId: z.string().uuid(),
+        revealedAt: positionSchema,
+        at: z.string().datetime(),
+        entitiesBefore: z.array(entitySchema).min(1).max(2),
+        factIds: z.array(z.string().uuid()).max(100_000),
+        choiceIds: z.array(z.string().uuid()).max(20_000),
       }),
     )
     .max(20_000)

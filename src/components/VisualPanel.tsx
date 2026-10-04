@@ -22,6 +22,13 @@ import { saveFile, isTauri, pickDesktopFile } from "../platform/files";
 import type { CodexConnection } from "../platform/codex";
 import AssetImage from "./AssetImage";
 import Dialog from "./Dialog";
+import PositionSelect from "./PositionSelect";
+import IdentityDialog from "./IdentityDialog";
+import {
+  affectedImages,
+  entityNameAt,
+  updateArtChoice,
+} from "../core/identities";
 
 export default function VisualPanel({
   workspace,
@@ -75,6 +82,14 @@ export default function VisualPanel({
   const [caption, setCaption] = useState("");
   const [notes, setNotes] = useState("");
   const [error, setError] = useState("");
+  const [identityOpen, setIdentityOpen] = useState(false);
+  const [stateFrom, setStateFrom] = useState<ContentPosition>(boundary);
+  const [stateUntil, setStateUntil] = useState<ContentPosition | null>(null);
+  const [artEditing, setArtEditing] =
+    useState<Project["knowledge"]["artChoices"][number]>();
+  const [artFrom, setArtFrom] = useState<ContentPosition>(boundary);
+  const [editArtLabel, setEditArtLabel] = useState("");
+  const [editArtValue, setEditArtValue] = useState("");
   const at: ContentPosition =
     kind === "cover"
       ? {
@@ -89,9 +104,46 @@ export default function VisualPanel({
   );
   const states = statesAt(project, at, entityId);
   const entityFacts = facts.filter((f) => f.entityId === entityId);
+  const stateFacts = factsAt(project, stateFrom).filter(
+    (f) => f.entityId === entityId && f.certainty === "explicit",
+  );
+  const stateChoices = choicesAt(project, stateFrom, entityId).filter(
+    (c) => c.entityId === entityId,
+  );
   const art = choicesAt(project, at, entityId || undefined).filter(
     (c) => c.entityId === entityId,
   );
+  const editedFacts = project.knowledge.facts.filter(
+    (f) =>
+      stateFacts.some((v) => v.id === f.id) || selectedFacts.includes(f.id),
+  );
+  const editedChoices = project.knowledge.artChoices.filter(
+    (c) =>
+      stateChoices.some((v) => v.id === c.id) || selectedChoices.includes(c.id),
+  );
+  function stateUpdate(p: Project) {
+    return saveVisualState(
+      p,
+      {
+        entityId,
+        label,
+        storyTime: storyTime.trim() || null,
+        allowedFrom: stateFrom,
+        allowedUntil: stateUntil,
+        factIds: selectedFacts,
+        artChoiceIds: selectedChoices,
+      },
+      editing?.id,
+    );
+  }
+  let stateImpact: ReturnType<typeof affectedImages> = [];
+  if (editing !== undefined && label.trim()) {
+    try {
+      stateImpact = affectedImages(project, stateUpdate(project));
+    } catch {
+      /* Show validation when saving. */
+    }
+  }
   useEffect(() => {
     const next = entities.some((e) => e.id === entityId)
       ? entityId
@@ -231,6 +283,8 @@ export default function VisualPanel({
           .map((f) => f.id),
     );
     setSelectedChoices(state?.artChoiceIds || art.map((c) => c.id));
+    setStateFrom(state?.allowedFrom || at);
+    setStateUntil(state?.allowedUntil || null);
     setError("");
   }
   const toggle = (current: string[], id: string) =>
@@ -272,9 +326,7 @@ export default function VisualPanel({
                 )}
                 {entities.map((e) => (
                   <option key={e.id} value={e.id}>
-                    {entityFacts.find((f) => f.entityId === e.id)?.subject ||
-                      facts.find((f) => f.entityId === e.id)?.subject ||
-                      "人物"}
+                    {entityNameAt(project, e.id, at)}
                   </option>
                 ))}
               </select>
@@ -310,6 +362,13 @@ export default function VisualPanel({
             >
               <Pencil size={14} />
             </button>
+            <button
+              className="quiet-button"
+              disabled={!entityId || running}
+              onClick={() => setIdentityOpen(true)}
+            >
+              校正人物身份
+            </button>
           </div>
           <button
             className="quiet-button reference-import"
@@ -319,6 +378,36 @@ export default function VisualPanel({
             {importing ? "正在导入…" : "导入人物参考"}
           </button>
           <details className="visual-details">
+            <summary>人物状态与版本</summary>
+            {project.knowledge.visualStates
+              .filter(
+                (s) =>
+                  s.entityId === entityId &&
+                  (resolvePosition(project, s.allowedFrom)?.ordinal ??
+                    Infinity) <= (resolvePosition(project, at)?.ordinal ?? -1),
+              )
+              .map((s) => (
+                <div key={s.id} className="state-version-row">
+                  <span>
+                    {s.label} · v{s.version}
+                    {!s.confirmed
+                      ? " · 待确认"
+                      : !states.some((v) => v.id === s.id)
+                        ? " · 超出适用范围"
+                        : ""}
+                  </span>
+                  <button
+                    className="quiet-button"
+                    disabled={running}
+                    aria-label={`编辑状态 ${s.label}`}
+                    onClick={() => edit(s)}
+                  >
+                    修改
+                  </button>
+                </div>
+              ))}
+          </details>
+          <details className="visual-details">
             <summary>人物艺术选择与别名</summary>
             {entityFacts.map((f) => (
               <p key={f.id} className="muted">
@@ -326,8 +415,22 @@ export default function VisualPanel({
               </p>
             ))}
             {art.map((c) => (
-              <p key={c.id}>
+              <p key={c.id} className="art-choice-line">
                 艺术选择 · {c.label}：{c.value}
+                <button
+                  className="quiet-button"
+                  disabled={running}
+                  aria-label={`修改艺术选择 ${c.label}`}
+                  onClick={() => {
+                    setArtEditing(c);
+                    setArtFrom(c.allowedFrom);
+                    setEditArtLabel(c.label);
+                    setEditArtValue(c.value);
+                    setError("");
+                  }}
+                >
+                  <Pencil size={14} />
+                </button>
               </p>
             ))}
             <div className="visual-inline-fields">
@@ -594,6 +697,7 @@ export default function VisualPanel({
         <Dialog
           title={editing ? "修改人物状态" : "确认人物状态"}
           onClose={() => setEditing(undefined)}
+          wide
         >
           <div className="dialog-body">
             <label className="field-label">
@@ -616,12 +720,34 @@ export default function VisualPanel({
                 placeholder="未知"
               />
             </label>
-            <p className="muted">
-              从当前所选阅读位置开始使用。选择本状态适用的设定。
-            </p>
+            <label className="check-label">
+              <input
+                type="checkbox"
+                aria-label="限制状态最晚位置"
+                checked={stateUntil !== null}
+                onChange={(e) => setStateUntil(e.target.checked ? at : null)}
+              />
+              限定最晚使用位置
+            </label>
+            <div className={stateUntil ? "state-ranges" : ""}>
+              <PositionSelect
+                project={project}
+                label="最早使用位置"
+                value={stateFrom}
+                onChange={setStateFrom}
+              />
+              {stateUntil && (
+                <PositionSelect
+                  project={project}
+                  label="最晚使用位置"
+                  value={stateUntil}
+                  onChange={setStateUntil}
+                />
+              )}
+            </div>
             <fieldset className="state-evidence">
               <legend>已确认原文事实</legend>
-              {entityFacts.map((f) => (
+              {editedFacts.map((f) => (
                 <label className="check-label" key={f.id}>
                   <input
                     type="checkbox"
@@ -631,13 +757,16 @@ export default function VisualPanel({
                     }
                   />
                   {f.value}
+                  {!stateFacts.some((v) => v.id === f.id) && (
+                    <span className="muted"> · 此位置或人物不可用</span>
+                  )}
                 </label>
               ))}
             </fieldset>
             <fieldset className="state-evidence">
               <legend>已确认艺术选择</legend>
-              {art.length ? (
-                art.map((c) => (
+              {editedChoices.length ? (
+                editedChoices.map((c) => (
                   <label className="check-label" key={c.id}>
                     <input
                       type="checkbox"
@@ -647,12 +776,41 @@ export default function VisualPanel({
                       }
                     />
                     {c.label}：{c.value}
+                    {!stateChoices.some((v) => v.id === c.id) && (
+                      <span className="muted"> · 此位置或人物不可用</span>
+                    )}
                   </label>
                 ))
               ) : (
                 <p className="muted">可先保存人物的脸型、发色等艺术选择。</p>
               )}
             </fieldset>
+            {stateImpact.length > 0 && (
+              <details open>
+                <summary>{stateImpact.length} 张图片需要复查</summary>
+                <ul>
+                  {stateImpact.map((a) => (
+                    <li key={a.id}>{a.name}</li>
+                  ))}
+                </ul>
+              </details>
+            )}
+            {editing && editing.history.length > 0 && (
+              <details>
+                <summary>已保存 {editing.history.length} 个旧版本</summary>
+                <ul>
+                  {editing.history
+                    .slice()
+                    .reverse()
+                    .map((s) => (
+                      <li key={s.version}>
+                        v{s.version} · {s.label} ·{" "}
+                        {s.storyTime || "故事时间未知"}
+                      </li>
+                    ))}
+                </ul>
+              </details>
+            )}
             {error && <p role="alert">{error}</p>}
           </div>
           <footer className="dialog-actions">
@@ -666,27 +824,81 @@ export default function VisualPanel({
               className="primary-button"
               disabled={!label.trim()}
               onClick={() => {
-                if (
-                  change((p) =>
-                    saveVisualState(
-                      p,
-                      {
-                        entityId,
-                        label,
-                        storyTime: storyTime.trim() || null,
-                        allowedFrom: at,
-                        allowedUntil: editing?.allowedUntil || null,
-                        factIds: selectedFacts,
-                        artChoiceIds: selectedChoices,
-                      },
-                      editing?.id,
-                    ),
-                  )
-                )
-                  setEditing(undefined);
+                if (change(stateUpdate)) setEditing(undefined);
               }}
             >
               保存人物状态
+            </button>
+          </footer>
+        </Dialog>
+      )}
+      {identityOpen && (
+        <IdentityDialog
+          project={project}
+          entityId={entityId}
+          boundary={at}
+          onChange={onChange}
+          onClose={() => setIdentityOpen(false)}
+        />
+      )}
+      {artEditing && (
+        <Dialog title="修改艺术选择" onClose={() => setArtEditing(undefined)}>
+          <div className="dialog-body">
+            <label className="field-label">
+              名称
+              <input
+                aria-label="修改艺术选择名称"
+                value={editArtLabel}
+                maxLength={100}
+                onChange={(e) => setEditArtLabel(e.target.value)}
+              />
+            </label>
+            <label className="field-label">
+              内容
+              <input
+                aria-label="修改艺术选择内容"
+                value={editArtValue}
+                maxLength={1000}
+                onChange={(e) => setEditArtValue(e.target.value)}
+              />
+            </label>
+            <PositionSelect
+              project={project}
+              label="艺术选择最早位置"
+              value={artFrom}
+              onChange={setArtFrom}
+            />
+            <p className="muted">
+              旧版本与图片保留，依赖这一选择的素材需要复查。
+            </p>
+            {error && <p role="alert">{error}</p>}
+          </div>
+          <footer className="dialog-actions">
+            <button
+              className="secondary-button"
+              onClick={() => setArtEditing(undefined)}
+            >
+              返回
+            </button>
+            <button
+              className="primary-button"
+              disabled={!editArtLabel.trim() || !editArtValue.trim()}
+              onClick={() => {
+                if (
+                  change((p) =>
+                    updateArtChoice(
+                      p,
+                      artEditing.id,
+                      editArtLabel,
+                      editArtValue,
+                      artFrom,
+                    ),
+                  )
+                )
+                  setArtEditing(undefined);
+              }}
+            >
+              保存艺术选择修改
             </button>
           </footer>
         </Dialog>

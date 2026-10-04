@@ -4,7 +4,7 @@ const source =
   "第一章 初见\n林舟穿着灰色旧外套。\n林舟走进旧码头。\n第二章 回溯\n十年前，林舟曾是隐秘组织的首领。";
 async function desktopFixture(
   page: Page,
-  mode: "complete" | "unknown" = "complete",
+  mode: "complete" | "unknown" | "identities" = "complete",
 ) {
   await page.addInitScript(
     ({ mode }) => {
@@ -47,22 +47,35 @@ async function desktopFixture(
               turnId: "fixture-turn",
               usage: null,
               output: {
-                facts: [
-                  {
-                    subject: "林舟",
-                    entityKind: "character",
-                    kind: "state",
-                    value: "穿着灰色旧外套",
-                    certainty: "explicit",
-                    storyTime: null,
-                    evidence: [
-                      {
-                        blockId: content.blocks[0].blockId,
-                        quote: content.blocks[0].text,
-                      },
-                    ],
-                  },
-                ],
+                facts:
+                  mode === "identities"
+                    ? content.blocks.map(
+                        (b: { blockId: string; text: string }) => ({
+                          subject: "林舟",
+                          entityKind: "character",
+                          kind: "state",
+                          value: b.text,
+                          certainty: "explicit",
+                          storyTime: null,
+                          evidence: [{ blockId: b.blockId, quote: b.text }],
+                        }),
+                      )
+                    : [
+                        {
+                          subject: "林舟",
+                          entityKind: "character",
+                          kind: "state",
+                          value: "穿着灰色旧外套",
+                          certainty: "explicit",
+                          storyTime: null,
+                          evidence: [
+                            {
+                              blockId: content.blocks[0].blockId,
+                              quote: content.blocks[0].text,
+                            },
+                          ],
+                        },
+                      ],
               },
             };
           }
@@ -443,4 +456,122 @@ test("undoing a state edit preserves already returned image bytes and the charge
   await page.getByRole("tab", { name: "人物与插图", exact: true }).click();
   await expect(page.locator(".visual-result img")).toHaveCount(1);
   await expect(page.locator(".analysis-meta")).toContainText("2 / 10");
+});
+
+test("visual state bounds are editable and expire independently of story time", async ({
+  page,
+}, testInfo) => {
+  await prepareCharacter(page);
+  await page.getByLabel("修改人物状态").click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("人物状态故事时间").fill("十年前");
+  await dialog.getByLabel("限制状态最晚位置").check();
+  await dialog.getByLabel("最晚使用位置段落").selectOption({ index: 0 });
+  await page.setViewportSize({ width: 1200, height: 850 });
+  await page.screenshot({
+    path: testInfo.outputPath("visual-state-range.png"),
+    fullPage: true,
+  });
+  await dialog
+    .getByRole("button", { name: "保存人物状态", exact: true })
+    .click();
+  await expect(page.getByLabel("人物剧情状态")).toContainText("v2");
+  await page.getByLabel("分析截止位置").selectOption({ index: 1 });
+  await expect(page.getByLabel("人物剧情状态")).toHaveValue("");
+  await page.getByText("人物状态与版本", { exact: true }).click();
+  await expect(page.locator(".state-version-row")).toContainText(
+    "超出适用范围",
+  );
+  await page.getByLabel("编辑状态 初见的灰色外套").click();
+  await page
+    .getByRole("dialog")
+    .getByText("已保存 1 个旧版本", { exact: true })
+    .click();
+  await expect(page.getByRole("dialog")).toContainText("v1");
+});
+
+test("splitting mixed identity facts retains images for review, can repair the state and merge the identities again", async ({
+  page,
+}, testInfo) => {
+  await desktopFixture(page, "identities");
+  await importAndConnect(page);
+  await page.getByLabel("分析截止位置").selectOption({ index: 1 });
+  await page.getByRole("button", { name: "分析当前范围", exact: true }).click();
+  await expect(page.locator(".fact-row")).toHaveCount(2);
+  for (let i = 0; i < 2; i++)
+    await page
+      .locator(".fact-row")
+      .nth(i)
+      .getByRole("button", { name: "确认", exact: true })
+      .click();
+  await page.getByRole("tab", { name: "人物与插图", exact: true }).click();
+  await page.getByRole("button", { name: "确认人物状态", exact: true }).click();
+  await page.getByLabel("人物状态名称").fill("码头状态");
+  await page.getByRole("button", { name: "保存人物状态", exact: true }).click();
+  await page.getByRole("button", { name: "生成一张候选", exact: true }).click();
+  await reviewCandidate(page);
+  await page.getByRole("button", { name: "校正人物身份", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("人物校正方式").selectOption("split");
+  await dialog.getByLabel("拆分后人物名称").fill("林舟（码头）");
+  await dialog.getByRole("checkbox").nth(1).check();
+  await expect(dialog).toContainText("1 张图片需要复查");
+  await page.setViewportSize({ width: 1200, height: 850 });
+  await page.screenshot({
+    path: testInfo.outputPath("identity-correction.png"),
+    fullPage: true,
+  });
+  await dialog
+    .getByRole("button", { name: "确认人物校正", exact: true })
+    .click();
+  await expect(page.getByLabel("制作人物").locator("option")).toHaveCount(2);
+  await expect(page.locator(".visual-result img")).toHaveCount(1);
+  await expect(page.locator(".visual-result")).toContainText(
+    "设定变更，待复查",
+  );
+  await page.getByText("人物状态与版本", { exact: true }).click();
+  await expect(page.locator(".state-version-row")).toContainText("待确认");
+  await page.getByLabel("编辑状态 码头状态").click();
+  const state = page.getByRole("dialog");
+  await expect(state).toContainText("此位置或人物不可用");
+  await state.getByRole("checkbox").last().uncheck();
+  await state
+    .getByRole("button", { name: "保存人物状态", exact: true })
+    .click();
+  await expect(page.getByLabel("人物剧情状态")).toContainText("码头状态 · v3");
+  await page.getByLabel("制作人物").selectOption({ index: 1 });
+  await page.getByRole("button", { name: "校正人物身份", exact: true }).click();
+  await page
+    .getByRole("dialog")
+    .getByLabel("合并到人物")
+    .selectOption({ index: 1 });
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "确认人物校正", exact: true })
+    .click();
+  await expect(page.getByLabel("制作人物").locator("option")).toHaveCount(1);
+  await expect(page.getByText("草稿已保存", { exact: true })).toBeVisible();
+  await page.reload();
+  await page.getByRole("button", { name: "小说设定", exact: true }).click();
+  await page.getByRole("tab", { name: "人物与插图", exact: true }).click();
+  await expect(page.getByLabel("制作人物").locator("option")).toHaveCount(1);
+  await expect(page.locator(".visual-result img")).toHaveCount(1);
+});
+
+test("editing an artistic choice preserves the old candidate and requests a fresh review", async ({
+  page,
+}) => {
+  await prepareCharacter(page);
+  await page.getByRole("button", { name: "生成一张候选", exact: true }).click();
+  await reviewCandidate(page);
+  await page.getByLabel("修改艺术选择 脸型").click();
+  await page.getByLabel("修改艺术选择内容").fill("圆脸");
+  await page
+    .getByRole("button", { name: "保存艺术选择修改", exact: true })
+    .click();
+  await expect(page.locator(".visual-result img")).toHaveCount(1);
+  await expect(page.locator(".visual-result")).toContainText(
+    "设定变更，待复查",
+  );
+  await expect(page.locator(".art-choice-line")).toContainText("圆脸");
 });

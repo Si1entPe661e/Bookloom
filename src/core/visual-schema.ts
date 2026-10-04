@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { positionSchema } from "./media-schema";
 
-export const visualStateSchema = z.object({
+export const visualStateDataSchema = z.object({
   id: z.string().uuid(),
   entityId: z.string().uuid(),
   label: z.string().min(1).max(100),
@@ -12,6 +12,9 @@ export const visualStateSchema = z.object({
   artChoiceIds: z.array(z.string().uuid()).max(100),
   version: z.number().int().min(1),
   confirmed: z.boolean(),
+});
+export const visualStateSchema = visualStateDataSchema.extend({
+  history: z.array(visualStateDataSchema).max(100).default([]),
 });
 export const imageTaskSchema = z.object({
   id: z.string().uuid(),

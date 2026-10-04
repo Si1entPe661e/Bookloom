@@ -318,8 +318,8 @@ it("migrates v3 projects with empty image plans and rejects unknown schema versi
     production: { requestLimit: 10, tasks: w.project.production.tasks },
   };
   expect(validateProject(v3).production.imageTasks).toEqual([]);
-  expect(validateProject(v3).schemaVersion).toBe(4);
-  expect(() => validateProject({ ...w.project, schemaVersion: 5 })).toThrow(
+  expect(validateProject(v3).schemaVersion).toBe(5);
+  expect(() => validateProject({ ...w.project, schemaVersion: 6 })).toThrow(
     "版本",
   );
 });

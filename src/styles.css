@@ -998,7 +998,8 @@ svg {
   margin-bottom: 18px;
 }
 .field-label input,
-.field-label select {
+.field-label select,
+.position-select select {
   padding: 9px 10px;
   border: 1px solid #d4dce6;
   background: #fff;
@@ -2350,6 +2351,42 @@ svg {
   align-items: start;
   margin: 10px 0;
   line-height: 1.6;
+}
+.position-select {
+  border: 0;
+  padding: 12px 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 120px;
+  gap: 8px;
+}
+.position-select legend {
+  font-size: 12px;
+  color: var(--muted);
+}
+.position-select select {
+  min-width: 0;
+}
+.dialog-body .check-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+}
+.state-ranges {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+.position-select select:first-of-type {
+  grid-column: 1 / -1;
+}
+.state-version-row,
+.art-choice-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 0;
 }
 .visual-reference-list {
   display: flex;

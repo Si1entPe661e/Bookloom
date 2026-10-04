@@ -29,7 +29,9 @@ export function statesAt(
       s.confirmed &&
       (!entityId || s.entityId === entityId) &&
       ordinal(project, s.allowedFrom) <= end &&
-      (!s.allowedUntil || end <= ordinal(project, s.allowedUntil)),
+      (!s.allowedUntil ||
+        (!!resolvePosition(project, s.allowedUntil) &&
+          end <= ordinal(project, s.allowedUntil))),
   );
 }
 export function choicesAt(
@@ -48,7 +50,7 @@ export function choicesAt(
 }
 export function saveVisualState(
   project: Project,
-  input: Omit<VisualState, "id" | "version" | "confirmed">,
+  input: Omit<VisualState, "id" | "version" | "confirmed" | "history">,
   id?: string,
 ) {
   const entity = project.knowledge.entities.find(
@@ -77,10 +79,20 @@ export function saveVisualState(
   if (id && !existing) throw new Error("人物状态已不存在。");
   const state = visualStateSchema.parse({
     ...input,
+    label: input.label.trim(),
+    storyTime: input.storyTime?.trim() || null,
     id: id || newId(),
     version: existing ? existing.version + 1 : 1,
     confirmed: true,
+    history: existing
+      ? [...existing.history.slice(-99), { ...existing, history: undefined }]
+      : [],
   });
+  if (existing) {
+    const { version: _oldVersion, history: _oldHistory, ...current } = existing;
+    const { version: _newVersion, history: _newHistory, ...next } = state;
+    if (JSON.stringify(current) === JSON.stringify(next)) return project;
+  }
   return revise(project, existing ? "修改人物状态" : "确认人物状态", (d) => {
     if (existing)
       d.knowledge.visualStates[
