@@ -1,0 +1,39 @@
+name: Check Bookloom
+on: [push, pull_request]
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+      - run: npm run check
+      - run: npx playwright install chromium
+      - run: npm run test:e2e
+      - run: npm run desktop:build -- --no-bundle
+      - uses: actions/setup-java@v4
+        if: runner.os == 'macOS'
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Download independent EPUB validator
+        if: runner.os == 'macOS'
+        run: |
+          curl -L --fail https://github.com/w3c/epubcheck/releases/download/v5.4.0/epubcheck-5.4.0.zip -o "$RUNNER_TEMP/epubcheck.zip"
+          unzip -q "$RUNNER_TEMP/epubcheck.zip" -d "$RUNNER_TEMP/epubcheck"
+      - run: npm run fixtures
+        if: runner.os == 'macOS'
+      - run: npm run validate:epub -- "$RUNNER_TEMP/epubcheck/epubcheck-5.4.0/epubcheck.jar"
+        if: runner.os == 'macOS'

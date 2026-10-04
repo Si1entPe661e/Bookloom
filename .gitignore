@@ -1,0 +1,17 @@
+node_modules/
+dist/
+src-tauri/target/
+src-tauri/gen/
+test-results/
+playwright-report/
+.playwright-cli/
+output/playwright/
+output/epub-check/
+output/real-books/
+sample_projects/
+test_books/
+*.tsbuildinfo
+.DS_Store
+*.bookloom
+*.epub
+!tests/fixtures/*.epub

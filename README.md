@@ -1,0 +1,75 @@
+# Bookloom
+
+面向个人使用的小说制书工作室，目标平台为 macOS 和 Windows。产品方向见 [design/](design/README.md)。
+
+当前实现了 P1 的基础制书闭环：TXT／EPUB 正文导入、卷章识别与校正、逐段编辑、可恢复的空格清理、三种阅读模板、真实 EPUB 样章预览、自动草稿、可迁移项目文件和 EPUB 3 导出。
+
+## 运行
+
+需要 Node.js 22.12+（推荐 24）、Rust stable，以及 [Tauri 平台开发环境](https://v2.tauri.app/start/prerequisites/)。
+
+```sh
+npm ci
+npm run desktop:dev
+```
+
+浏览器开发与体验：
+
+```sh
+npm run dev
+```
+
+打开 `http://127.0.0.1:1420`。可导入小说，也可打开内置示例。文件在本机处理，没有模型请求。
+
+```sh
+npm run desktop:build       # 打包当前平台的桌面应用
+npm run build               # 检查 TypeScript 并构建前端
+npm run test                # 编码、结构、编辑、持久化、EPUB 回归测试
+npm run test:e2e            # 真实浏览器制书流程；本机使用 Chrome
+npm run test:books          # 使用本机 test_books/ 中的两本长篇验证导入与导出
+```
+
+浏览器回归测试在 CI 中使用 Chromium；本机未安装 Chrome 时可将 `playwright.config.ts` 的 channel 改为已安装的浏览器，或使用 Playwright 提供的 Chromium。
+
+## 使用
+
+1. 导入 TXT 或 EPUB。TXT 支持自动识别 UTF-8、带 BOM 的 UTF-16 和 GB18030，也可指定编码。
+2. 在章节列表查看结构。进入「正文编辑」可修改标题、所属卷、正文、顺序，或拆分、合并章节。空格清理先展示修改内容，确认后执行。
+3. 选择模板并调整排版。点击「制作样章」会生成当前章节的 EPUB，并在 EPUB.js 中打开。
+4. 保存 `.bookloom` 项目，或导出完整／指定章节范围的 EPUB。项目与成品分开保存。
+
+`⌘/Ctrl+S` 保存项目，`⌘/Ctrl+O` 打开项目。在正文输入框外，`⌘/Ctrl+Z` 撤销本次会话中的上一步编辑。原文对照和逐段恢复不依赖撤销栈。
+
+自动草稿保存在当前应用或浏览器的 IndexedDB，只保留当前一本书。切换书籍前可保存项目；迁移和备份使用 `.bookloom` 文件。
+
+## EPUB 校验
+
+应用在导出时检查书名、正文、乱码、章节数量、导航、XML 和清单资源。独立规范检查使用 [W3C EPUBCheck](https://github.com/w3c/epubcheck)，不把快速结构检查等同于完整规范检查。
+
+```sh
+npm run fixtures
+npm run validate:epub -- /absolute/path/to/epubcheck.jar
+```
+
+这会验证三种模板的全书和样章共六个文件，并把警告视为失败。EPUBCheck 需要 Java。临时验证结果位于 `output/epub-check/`。
+
+用户提供的长篇可以单独运行完整测试：
+
+```sh
+npm run test:books
+npm run validate:epub -- /absolute/path/to/epubcheck.jar output/real-books
+```
+
+测试检查 TXT 的每个非空原文行、EPUB 原目录与正文段落，并重新导入全书和样章核对内容。输出文件与统计位于 `output/real-books/`。输入目录可通过 `npm run test:books -- /path/to/test_books` 指定；普通测试和 CI 使用自建的精简回归数据，不依赖本地小说文件。
+
+`sample_projects/Sigil/` 保存 EPUB 编辑经验参考。产品重点是快速制作精排书，参考范围和处理思路见 [参考项目与真实书籍验证](design/09-reference-and-real-book-tests.md)。这两个本地资料目录与测试成品不进入 Git 提交。
+
+## 当前边界
+
+- 当前完成 P1 的核心功能；macOS／Windows 双平台验收仍需继续。GitHub Actions 已配置两平台构建与浏览器回归，尚未在托管仓库执行。
+- EPUB 导入用于正文重新排版。原来的图片、媒体、交互与复杂版式不进入新成品；原始 EPUB 完整保存在项目中，并在导出前提示此限制。不支持 DRM 文件和固定版式的保真转换。
+- 当前没有接入订阅账户、Agent、生图、人物连续性、地图、关系图和风格包交换。这些能力属于后续 P2／P3，不在界面中展示虚构状态。
+- 首批目标是可重排 EPUB；尚未完成 Apple Books、Kindle 转换及其他实体阅读器的兼容性验收。
+- 单个原始文件上限 80 MB；项目上限 160 MB。项目数据和会话撤销当前主要驻留内存，大书的内存与导出耗时还需专项优化。
+
+实现结构与技术取舍见 [实施记录](design/08-implementation.md)。源代码采用 MIT 许可证；第三方依赖保留各自许可证。
