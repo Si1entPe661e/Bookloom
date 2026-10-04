@@ -1,14 +1,34 @@
 import JSZip from "jszip";
 import { newId, sha256, type Project } from "./model";
-import { bookCss, chapterHtml } from "./templates";
+import { bookCss, chapterHtml, designFor } from "./templates";
+import { assetAllowedAt, resolvePosition, validateAssets } from "./media";
 
 export interface ExportOptions {
   chapterIds?: string[];
+  assetBytes?: Record<string, Uint8Array>;
 }
 export interface ExportIssue {
   level: "error" | "warning";
   message: string;
   chapterId?: string;
+}
+
+export function exportMedia(project: Project, options: ExportOptions = {}) {
+  const chapterIds = new Set(
+    options.chapterIds || project.chapters.map((chapter) => chapter.id),
+  );
+  const illustrations = project.illustrations.filter((item) =>
+    chapterIds.has(
+      resolvePosition(project, item.position)?.chapterId ||
+        item.position.chapterId,
+    ),
+  );
+  const ids = new Set(illustrations.map((item) => item.assetId));
+  if (project.coverAssetId) ids.add(project.coverAssetId);
+  return {
+    illustrations,
+    assets: project.assets.filter((asset) => ids.has(asset.id)),
+  };
 }
 export function checkExport(
   project: Project,
@@ -65,6 +85,54 @@ export function checkExport(
       message,
     })),
   );
+  const media = exportMedia(project, options);
+  for (const asset of media.assets) {
+    if (asset.review !== "confirmed" || asset.knowledge === "unreviewed")
+      issues.push({
+        level: "error",
+        message: `图片「${asset.name}」尚未确认使用和剧情范围。`,
+      });
+    if (
+      asset.id === project.coverAssetId &&
+      !assetAllowedAt(project, asset, null)
+    )
+      issues.push({
+        level: "error",
+        message: "封面包含阅读前尚未揭示的信息，请更换封面或选择完整设定模式。",
+      });
+  }
+  if (
+    project.coverAssetId &&
+    !media.assets.some((asset) => asset.id === project.coverAssetId)
+  )
+    issues.push({ level: "error", message: "封面资源缺失。" });
+  for (const item of media.illustrations) {
+    const asset = project.assets.find((asset) => asset.id === item.assetId);
+    const location = resolvePosition(project, item.position);
+    if (!asset || !location)
+      issues.push({
+        level: "error",
+        message: "插图资源或插入位置缺失，请检查插图。",
+        chapterId: item.position.chapterId,
+      });
+    else {
+      if (!assetAllowedAt(project, asset, item.position))
+        issues.push({
+          level: "error",
+          message: "插图的位置早于其剧情范围，请移动图片或重新审阅。",
+          chapterId: location.chapterId,
+        });
+      if (
+        item.review !== "confirmed" ||
+        item.anchorText !== location.block?.text
+      )
+        issues.push({
+          level: "error",
+          message: "插图或其依据的正文需要复查，请确认后导出。",
+          chapterId: location.chapterId,
+        });
+    }
+  }
   return issues;
 }
 
@@ -77,6 +145,11 @@ export async function generateEpub(
   );
   if (errors.length)
     throw new Error(errors.map((issue) => issue.message).join("\n"));
+  const media = exportMedia(project, options);
+  await validateAssets(
+    { ...project, assets: media.assets, exports: [] },
+    options.assetBytes,
+  );
   const { default: imported } = await import("epub-gen-memory/bundle");
   // This UMD bundle exposes a nested default in browser bundlers, while Node unwraps it.
   const epub =
@@ -104,7 +177,7 @@ export async function generateEpub(
     },
     chapters.map((chapter) => ({
       title: chapter.title,
-      content: chapterHtml(chapter),
+      content: chapterHtml(chapter, designFor(project)),
     })),
   );
   // The upstream template inserts a copyright assertion even when none was supplied.
@@ -133,6 +206,93 @@ export async function generateEpub(
   for (const element of Array.from(opf.querySelector("metadata")!.children)) {
     if (!element.textContent?.trim()) element.remove();
   }
+  const directory = opfPath.slice(0, opfPath.lastIndexOf("/") + 1);
+  const imageHref = (id: string) =>
+    `images/bookloom-${id}.${project.assets.find((asset) => asset.id === id)!.mime === "image/png" ? "png" : "jpg"}`;
+  const manifest = opf.querySelector("manifest")!;
+  for (const asset of media.assets) {
+    const href = imageHref(asset.id);
+    zip.file(directory + href, options.assetBytes![asset.id]);
+    const item = opf.createElementNS("http://www.idpf.org/2007/opf", "item");
+    item.setAttribute("id", `bookloom-image-${asset.id}`);
+    item.setAttribute("href", href);
+    item.setAttribute("media-type", asset.mime);
+    if (asset.id === project.coverAssetId)
+      item.setAttribute("properties", "cover-image");
+    manifest.append(item);
+  }
+  const manifestItems = new Map(
+    Array.from(manifest.children, (item) => [item.getAttribute("id"), item]),
+  );
+  const contentItems = media.illustrations.length
+    ? [...opf.querySelectorAll("spine > itemref")]
+        .map((item) => manifestItems.get(item.getAttribute("idref"))!)
+        .filter(
+          (item) =>
+            !item.getAttribute("properties")?.split(" ").includes("nav"),
+        )
+    : [];
+  const illustrationsByChapter = new Map<string, typeof media.illustrations>();
+  for (const item of media.illustrations) {
+    const chapterId = resolvePosition(project, item.position)!.chapterId;
+    const list = illustrationsByChapter.get(chapterId) || [];
+    list.push(item);
+    illustrationsByChapter.set(chapterId, list);
+  }
+  for (let i = 0; i < chapters.length; i++) {
+    const illustrations = illustrationsByChapter.get(chapters[i].id) || [];
+    if (!illustrations.length) continue;
+    const path = directory + contentItems[i].getAttribute("href");
+    const document = new DOMParser().parseFromString(
+      await zip.file(path)!.async("string"),
+      "application/xhtml+xml",
+    );
+    const body = document.querySelector("body")!;
+    const previousAtAnchor = new Map<string, Element>();
+    for (const item of illustrations) {
+      const figure = document.createElementNS(
+        "http://www.w3.org/1999/xhtml",
+        "figure",
+      );
+      figure.setAttribute("id", `illustration-${item.id}`);
+      const image = document.createElementNS(
+        "http://www.w3.org/1999/xhtml",
+        "img",
+      );
+      image.setAttribute(
+        "src",
+        relativeHref(path, directory + imageHref(item.assetId)),
+      );
+      image.setAttribute("alt", item.alt || "插图");
+      figure.append(image);
+      if (item.caption) {
+        const caption = document.createElementNS(
+          "http://www.w3.org/1999/xhtml",
+          "figcaption",
+        );
+        caption.textContent = item.caption;
+        figure.append(caption);
+      }
+      if (item.position.blockId) {
+        const anchor = document.querySelector(
+          `[id="b-${item.position.blockId}"]`,
+        );
+        if (!anchor) throw new Error("插图位置未进入成品，请检查章节结构。");
+        const key = `${item.position.blockId}:${item.position.edge}`;
+        const previous = previousAtAnchor.get(key);
+        if (previous) previous.after(figure);
+        else if (item.position.edge === "before") anchor.before(figure);
+        else anchor.after(figure);
+        previousAtAnchor.set(key, figure);
+      } else if (item.position.edge === "before") {
+        const previous = previousAtAnchor.get("start");
+        if (previous) previous.after(figure);
+        else body.prepend(figure);
+        previousAtAnchor.set("start", figure);
+      } else body.append(figure);
+    }
+    zip.file(path, new XMLSerializer().serializeToString(document));
+  }
   zip.file(opfPath, new XMLSerializer().serializeToString(opf));
   zip.file("mimetype", "application/epub+zip", { compression: "STORE" });
   const bytes = await zip.generateAsync({
@@ -141,6 +301,16 @@ export async function generateEpub(
   });
   await validateEpub(bytes, chapters.length);
   return bytes;
+}
+
+function relativeHref(from: string, to: string) {
+  const base = from.split("/").slice(0, -1);
+  const destination = to.split("/");
+  while (base.length && destination.length && base[0] === destination[0]) {
+    base.shift();
+    destination.shift();
+  }
+  return "../".repeat(base.length) + destination.join("/");
 }
 
 // A fast structural check. EPUBCheck is still the independent release/CI validator.
@@ -205,8 +375,20 @@ export async function validateEpub(
     const href = item.getAttribute("href");
     const resource = href && zip.file(directory + decodeURIComponent(href));
     if (!resource) throw new Error(`EPUB 资源缺失：${href}`);
-    if (item.getAttribute("media-type") === "application/xhtml+xml")
-      parse(await resource.async("string"));
+    if (item.getAttribute("media-type") === "application/xhtml+xml") {
+      const document = parse(await resource.async("string"));
+      for (const image of document.querySelectorAll("img")) {
+        const url = new URL(
+          image.getAttribute("src") || "",
+          `https://bookloom.invalid/${directory + href}`,
+        );
+        if (
+          url.origin !== "https://bookloom.invalid" ||
+          !zip.file(decodeURIComponent(url.pathname.slice(1)))
+        )
+          throw new Error("EPUB 插图资源缺失。");
+      }
+    }
   }
 }
 
@@ -218,6 +400,7 @@ export async function exportSnapshot(
   const chapters = project.chapters.filter(
     (chapter) => !options.chapterIds || options.chapterIds.includes(chapter.id),
   );
+  const media = exportMedia(project, options);
   return {
     id: newId(),
     at: new Date().toISOString(),
@@ -227,8 +410,28 @@ export async function exportSnapshot(
     author: project.author,
     templateId: project.templateId,
     typography: { ...project.typography },
+    stylePack: project.stylePack
+      ? structuredClone(project.stylePack)
+      : undefined,
+    assetSnapshot: structuredClone(media.assets),
+    illustrationSnapshot: structuredClone(media.illustrations),
+    coverAssetId: project.coverAssetId,
+    spoilerMode: project.spoilerMode,
     contentHash: await sha256(
-      new TextEncoder().encode(JSON.stringify(chapters)),
+      new TextEncoder().encode(
+        JSON.stringify({
+          chapters,
+          typography: project.typography,
+          templateId: project.templateId,
+          spoilerMode: project.spoilerMode,
+          stylePack: project.stylePack,
+          assets: media.assets.map((asset) => ({
+            id: asset.id,
+            sha256: asset.sha256,
+          })),
+          illustrations: media.illustrations,
+        }),
+      ),
     ),
     contentSnapshot: structuredClone(chapters),
   };

@@ -17,6 +17,7 @@ import {
   FileText,
   FolderOpen,
   History,
+  Images,
   Info,
   LoaderCircle,
   PanelRightClose,
@@ -32,6 +33,10 @@ import {
 import Dialog from "./components/Dialog";
 import EpubPreview from "./components/EpubPreview";
 import ParagraphEditor from "./components/ParagraphEditor";
+import StylePanel from "./components/StylePanel";
+import MediaPanel from "./components/MediaPanel";
+import IllustratedChapterBody from "./components/IllustratedChapterBody";
+import AssetImage from "./components/AssetImage";
 import { importNovel } from "./core/import";
 import {
   applyCleaning,
@@ -55,7 +60,9 @@ import {
   serializeWorkspace,
 } from "./core/project";
 import { checkExport, exportSnapshot, generateEpub } from "./core/export";
-import { hasSourceIndent, templateFor, templates } from "./core/templates";
+import { designFor, fontFor, templateFor, templates } from "./core/templates";
+import { applyStylePack } from "./core/styles";
+import { assetAllowedAt } from "./core/media";
 import { isTauri, pickDesktopFile, saveFile } from "./platform/files";
 import { demoText } from "./demo";
 import "./styles.css";
@@ -82,7 +89,7 @@ export default function App() {
   const [view, setView] = useState<View>("reading");
   const [inspector, setInspector] = useState(window.innerWidth > 1100);
   const [inspectorTab, setInspectorTab] = useState<
-    "design" | "book" | "history"
+    "design" | "media" | "book" | "history"
   >("design");
   const [search, setSearch] = useState("");
   const [encoding, setEncoding] = useState("auto");
@@ -355,14 +362,17 @@ export default function App() {
   };
   async function makeSample() {
     (document.activeElement as HTMLElement | null)?.blur();
-    const current = workspaceRef.current?.project;
+    const current = workspaceRef.current;
     if (!current || !chapter) return;
     await run("正在制作样章…", async () => {
-      const bytes = await generateEpub(current, { chapterIds: [chapter.id] });
+      const bytes = await generateEpub(current.project, {
+        chapterIds: [chapter.id],
+        assetBytes: current.assetBytes,
+      });
       setSample(bytes);
       setView("epub");
-      if (current.importWarnings.length)
-        notify(current.importWarnings.join("\n"));
+      if (current.project.importWarnings.length)
+        notify(current.project.importWarnings.join("\n"));
     });
   }
   function showExport() {
@@ -376,7 +386,10 @@ export default function App() {
     const current = workspaceRef.current;
     if (!current || errors.length || (warnings.length && !warningsAccepted))
       return;
-    const options = { chapterIds: selectedChapterIds };
+    const options = {
+      chapterIds: selectedChapterIds,
+      assetBytes: current.assetBytes,
+    };
     await run("正在生成并校验 EPUB…", async () => {
       const name = `${fileName(current.project.title)}${options.chapterIds ? "（节选）" : ""}.epub`;
       const bytes = await generateEpub(current.project, options);
@@ -418,18 +431,27 @@ export default function App() {
       {feedback.message}
     </p>
   ) : null;
-  const bookStyle = project
-    ? ({
-        "--book-font": templateFor(project.templateId).font,
-        "--paper": templateFor(project.templateId).paper,
-        "--ink": templateFor(project.templateId).ink,
-        "--book-accent": templateFor(project.templateId).accent,
-        "--book-size": `${project.typography.fontSize}px`,
-        "--book-leading": project.typography.lineHeight,
-        "--paragraph-gap": `${project.typography.paragraphGap}em`,
-        "--book-indent": project.typography.indent ? "2em" : "0",
-      } as CSSProperties)
-    : {};
+  const design = project ? designFor(project) : undefined;
+  const cover = project?.assets.find(
+    (asset) => asset.id === project.coverAssetId,
+  );
+  const bookStyle =
+    project && design
+      ? ({
+          "--book-font": fontFor(design.fontFamily),
+          "--paper": design.paper,
+          "--ink": design.ink,
+          "--book-accent": design.accent,
+          "--heading-ratio": design.headingSize,
+          "--heading-space": `${design.headingSpace}em`,
+          "--heading-align": design.headingAlign,
+          "--image-width": `${design.imageWidth}%`,
+          "--book-size": `${project.typography.fontSize}px`,
+          "--book-leading": project.typography.lineHeight,
+          "--paragraph-gap": `${project.typography.paragraphGap}em`,
+          "--book-indent": project.typography.indent ? "2em" : "0",
+        } as CSSProperties)
+      : {};
 
   return (
     <div
@@ -554,7 +576,17 @@ export default function App() {
           <>
             <div className="book-identity">
               <div className={`mini-book ${project.templateId}`}>
-                <span>{project.title.slice(0, 6)}</span>
+                {cover &&
+                cover.review === "confirmed" &&
+                assetAllowedAt(project, cover, null) ? (
+                  <AssetImage
+                    asset={cover}
+                    bytes={workspace?.assetBytes?.[cover.id]}
+                    alt="书籍封面"
+                  />
+                ) : (
+                  <span>{project.title.slice(0, 6)}</span>
+                )}
               </div>
               <div>
                 <h1 title={project.title}>{project.title || "未命名书籍"}</h1>
@@ -772,20 +804,14 @@ export default function App() {
                   )}
                   <h2>{chapter.title}</h2>
                   <div className="chapter-ornament" aria-hidden="true">
-                    ✦
+                    {design?.ornament}
                   </div>
-                  {chapter.blocks.slice(0, visibleBlocks).map((block) =>
-                    block.kind === "heading" ? (
-                      <h3 key={block.id}>{block.text}</h3>
-                    ) : (
-                      <p
-                        key={block.id}
-                        className={`${block.kind} ${hasSourceIndent(block.text) ? "source-indent" : ""}`}
-                      >
-                        {block.text}
-                      </p>
-                    ),
-                  )}
+                  <IllustratedChapterBody
+                    project={project}
+                    chapter={chapter}
+                    assetBytes={workspace?.assetBytes}
+                    visibleBlocks={visibleBlocks}
+                  />
                   {!chapter.blocks.length && (
                     <p className="empty-text">
                       此章节没有正文，可与下一章合并。
@@ -1078,6 +1104,7 @@ export default function App() {
             {(
               [
                 ["design", Settings2, "排版"],
+                ["media", Images, "插图"],
                 ["book", Info, "书籍"],
                 ["history", History, "记录"],
               ] as const
@@ -1113,12 +1140,19 @@ export default function App() {
                     {templates.map((template) => (
                       <button
                         key={template.id}
-                        className={`template-choice ${template.id === project.templateId ? "selected" : ""}`}
-                        aria-pressed={template.id === project.templateId}
+                        className={`template-choice ${template.id === project.templateId && !project.stylePack ? "selected" : ""}`}
+                        aria-pressed={
+                          template.id === project.templateId &&
+                          !project.stylePack
+                        }
                         onClick={() => {
-                          if (template.id !== project.templateId)
+                          if (
+                            template.id !== project.templateId ||
+                            project.stylePack
+                          )
                             commit("更换阅读模板", (draft) => {
                               draft.templateId = template.id;
+                              draft.stylePack = undefined;
                             });
                         }}
                       >
@@ -1136,13 +1170,20 @@ export default function App() {
                           <strong>{template.name}</strong>
                           <small>{template.description}</small>
                         </span>
-                        {project.templateId === template.id && (
-                          <Check size={15} />
-                        )}
+                        {project.templateId === template.id &&
+                          !project.stylePack && <Check size={15} />}
                       </button>
                     ))}
                   </div>
                 </div>
+                <StylePanel
+                  project={project}
+                  busy={!!busy}
+                  run={run}
+                  onApply={(pack) =>
+                    applyProject((current) => applyStylePack(current, pack))
+                  }
+                />
                 <div className="inspector-section">
                   <h2>正文排版</h2>
                   <label className="range-label">
@@ -1226,6 +1267,25 @@ export default function App() {
                   </button>
                 </div>
               </fieldset>
+            ) : inspectorTab === "media" && workspace && chapter ? (
+              <MediaPanel
+                workspace={workspace}
+                chapter={chapter}
+                busy={!!busy}
+                run={run}
+                getWorkspace={() => workspaceRef.current!}
+                onChange={commit}
+                onProject={applyProject}
+                onWorkspace={(next) => {
+                  const current = workspaceRef.current;
+                  if (current)
+                    setHistory((previous) => [
+                      ...previous.slice(-19),
+                      current.project,
+                    ]);
+                  assignWorkspace(next);
+                }}
+              />
             ) : inspectorTab === "book" ? (
               <fieldset disabled={!!busy}>
                 <div className="inspector-section">
@@ -1369,7 +1429,11 @@ export default function App() {
                             <span>
                               {dateLabel(item.at)} · {item.chapterIds.length} 章
                             </span>
-                            <small>{templateFor(item.templateId).name}</small>
+                            <small>
+                              {item.stylePack
+                                ? `${item.stylePack.name} ${item.stylePack.version}`
+                                : templateFor(item.templateId).name}
+                            </small>
                           </li>
                         ))}
                     </ol>
@@ -1573,7 +1637,11 @@ export default function App() {
               <BookOpen size={25} strokeWidth={1.4} />
               <div>
                 <strong>{project.title || "未命名书籍"}</strong>
-                <span>{templateFor(project.templateId).name} · EPUB 3</span>
+                <span>
+                  {project.stylePack?.name ||
+                    templateFor(project.templateId).name}{" "}
+                  · EPUB 3
+                </span>
               </div>
             </div>
             <fieldset disabled={!!busy}>

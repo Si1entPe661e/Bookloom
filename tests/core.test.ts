@@ -181,7 +181,7 @@ describe("portable project persistence", () => {
     duplicate.chapters[1].id = duplicate.chapters[0].id;
     expect(() => validateProject(duplicate)).toThrow("重复");
     expect(() =>
-      validateProject({ ...workspace.project, schemaVersion: 2 }),
+      validateProject({ ...workspace.project, schemaVersion: 99 }),
     ).toThrow();
   });
 });

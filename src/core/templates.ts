@@ -1,4 +1,5 @@
 import type { Project, TemplateId, Typography } from "./model";
+import type { BookDesign } from "./style-schema";
 
 export const templates: {
   id: TemplateId;
@@ -47,16 +48,42 @@ export function templateFor(id: TemplateId) {
   return templates.find((template) => template.id === id)!;
 }
 // The editor and the generated EPUB share these rules. Typography is relative to reader font size.
-export function bookCss(project: Pick<Project, "templateId" | "typography">) {
+export function designFor(
+  project: Pick<Project, "templateId" | "stylePack">,
+): BookDesign {
   const template = templateFor(project.templateId);
+  return (
+    project.stylePack?.design || {
+      fontFamily: project.templateId === "modern" ? "sans" : "serif",
+      paper: template.paper,
+      ink: template.ink,
+      accent: template.accent,
+      headingSize: 1.5,
+      headingSpace: 2,
+      headingAlign: "center",
+      ornament: "✦",
+      imageWidth: 100,
+    }
+  );
+}
+export function fontFor(family: BookDesign["fontFamily"]) {
+  return family === "sans" ? templates[1].font : templates[0].font;
+}
+export function bookCss(
+  project: Pick<Project, "templateId" | "typography" | "stylePack">,
+) {
+  const design = designFor(project);
   const { fontSize, lineHeight, paragraphGap, indent } = project.typography;
-  return `body { font-family: ${template.font}; font-size: ${fontSize / 16}em; line-height: ${lineHeight}; color: ${template.ink}; background: ${template.paper}; margin: 5%; }
-    h1, h2 { font-weight: 500; line-height: 1.5; text-align: center; color: ${template.accent}; break-after: avoid; }
-    h1 { font-size: 1.5em; margin: 2em 0; } h2 { font-size: 1.15em; margin: 1.5em 0; }
+  return `body { font-family: ${fontFor(design.fontFamily)}; font-size: ${fontSize / 16}em; line-height: ${lineHeight}; color: ${design.ink}; background: ${design.paper}; margin: 5%; }
+    h1, h2 { font-weight: 500; line-height: 1.5; text-align: ${design.headingAlign}; color: ${design.accent}; break-after: avoid; }
+    h1 { font-size: ${design.headingSize}em; margin: ${design.headingSpace}em 0; } h2 { font-size: 1.15em; margin: 1.5em 0; }
     p { margin: 0 0 ${paragraphGap}em; text-indent: ${indent ? "2em" : "0"}; orphans: 2; widows: 2; overflow-wrap: break-word; white-space: pre-wrap; }
     p.source-indent { text-indent: 0; }
     .volume { text-align: center; text-indent: 0; font-size: .8em; margin: 2em 0 .5em; }
     .scene-break { text-align: center; text-indent: 0; letter-spacing: .3em; margin: 1.5em 0; }
+    figure { margin: 1.5em auto; width: ${design.imageWidth}%; break-inside: avoid; text-align: center; }
+    figure img { max-width: 100%; height: auto; } figcaption { font-size: .8em; line-height: 1.6; margin-top: .5em; }
+    .bookloom-ornament { text-align: center; color: ${design.accent}; font-size: .7em; margin-bottom: 2em; }
     nav ol { list-style: none; padding: 0; } nav a { color: inherit; text-decoration: none; }`;
 }
 export const escapeXml = (text: string) =>
@@ -73,9 +100,12 @@ export const escapeXml = (text: string) =>
   );
 export const hasSourceIndent = (text: string) =>
   /^(?:\u3000|[ \t]{2,})/.test(text);
-export function chapterHtml(chapter: Project["chapters"][number]) {
+export function chapterHtml(
+  chapter: Project["chapters"][number],
+  design?: BookDesign,
+) {
   return (
-    `${chapter.volume ? `<p class="volume">${escapeXml(chapter.volume)}</p>` : ""}<h1>${escapeXml(chapter.title)}</h1>` +
+    `${chapter.volume ? `<p class="volume">${escapeXml(chapter.volume)}</p>` : ""}<h1>${escapeXml(chapter.title)}</h1>${design?.ornament ? `<div class="bookloom-ornament" aria-hidden="true">${escapeXml(design.ornament)}</div>` : ""}` +
     chapter.blocks
       .map((block) => {
         const tag = block.kind === "heading" ? "h2" : "p";

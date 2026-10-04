@@ -6,10 +6,65 @@ import { applyCleaning } from "../src/core/edit";
 import { generateEpub } from "../src/core/export";
 import { templates } from "../src/core/templates";
 import { demoText } from "../src/demo";
+import { png } from "./fixtures/image";
+import { addImageAsset, attachIllustration } from "../src/core/media";
+import { applyStylePack, createStylePack } from "../src/core/styles";
 
 describe.skipIf(!process.env.BOOKLOOM_EPUB_OUTPUT)(
   "independent validator fixtures",
   () => {
+    it("generates a custom style with a cover and chapter illustrations", async () => {
+      const directory = process.env.BOOKLOOM_EPUB_OUTPUT!;
+      await mkdir(directory, { recursive: true });
+      let workspace = await importNovel(
+        "灯塔.txt",
+        new TextEncoder().encode(demoText),
+      );
+      workspace = await addImageAsset(
+        workspace,
+        "cover.png",
+        png,
+        { width: 1, height: 1 },
+        "cover",
+      );
+      workspace.project.assets[0].knowledge = "no-spoilers";
+      workspace.project.assets[0].review = "confirmed";
+      workspace = await addImageAsset(
+        workspace,
+        "scene.png",
+        png,
+        { width: 1, height: 1 },
+        "illustration",
+      );
+      workspace.project.assets[1].knowledge = "no-spoilers";
+      workspace.project.assets[1].review = "confirmed";
+      for (const chapter of workspace.project.chapters) {
+        workspace.project = attachIllustration(
+          workspace.project,
+          workspace.project.assets[1].id,
+          {
+            chapterId: chapter.id,
+            blockId: chapter.blocks[0].id,
+            edge: "after",
+          },
+        );
+        const illustration = workspace.project.illustrations.at(-1)!;
+        illustration.review = "confirmed";
+        illustration.caption = "海岸 <灯塔> & 来信";
+        illustration.alt = "测试插图";
+      }
+      const pack = createStylePack(workspace.project, "灯塔风格");
+      pack.design.ornament = "·";
+      workspace.project = applyStylePack(workspace.project, pack);
+      for (const scope of ["full", "sample"]) {
+        const bytes = await generateEpub(workspace.project, {
+          assetBytes: workspace.assetBytes,
+          chapterIds:
+            scope === "sample" ? [workspace.project.chapters[0].id] : undefined,
+        });
+        await writeFile(join(directory, `illustrated-${scope}.epub`), bytes);
+      }
+    });
     for (const template of templates) {
       it(`generates full book and sample using ${template.id}`, async () => {
         const directory = process.env.BOOKLOOM_EPUB_OUTPUT!;

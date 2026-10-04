@@ -1,6 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
 import JSZip from "jszip";
 import { demoText } from "../../src/demo";
+import { png } from "../fixtures/image";
 
 async function importDemo(page: Page) {
   await page.goto("/");
@@ -151,6 +152,24 @@ test("the book thumbnail stays readable and the narrow workspace does not overfl
     luminance(colors.background),
   );
   expect((light + 0.05) / (dark + 0.05)).toBeGreaterThanOrEqual(4.5);
+  await page.setViewportSize({ width: 1200, height: 920 });
+  const tabLabelLines = await page
+    .locator(".inspector-tabs button")
+    .evaluateAll((buttons) =>
+      buttons.flatMap((button) =>
+        Array.from(button.childNodes)
+          .filter(
+            (node) =>
+              node.nodeType === Node.TEXT_NODE && node.textContent?.trim(),
+          )
+          .map((node) => {
+            const range = document.createRange();
+            range.selectNodeContents(node);
+            return range.getClientRects().length;
+          }),
+      ),
+    );
+  expect(tabLabelLines).toEqual([1, 1, 1, 1]);
   await page.setViewportSize({ width: 390, height: 844 });
   expect(
     await page.evaluate(
@@ -164,4 +183,135 @@ test("the book thumbnail stays readable and the narrow workspace does not overfl
   await expect(
     page.getByRole("heading", { name: "第一章 潮声", exact: true }),
   ).toBeVisible();
+});
+
+test("a shared style previews, applies, survives recovery and returns to a built-in template", async ({
+  page,
+}, testInfo) => {
+  await importDemo(page);
+  await page.getByRole("button", { name: "书籍", exact: true }).click();
+  await page
+    .getByRole("textbox", { name: "书名", exact: true })
+    .fill("海岸与灯塔".repeat(30));
+  await page.getByRole("button", { name: "排版", exact: true }).click();
+  await page.getByRole("button", { name: "调整书页", exact: true }).click();
+  let dialog = page.getByRole("dialog");
+  expect(
+    (await dialog.getByLabel("风格包名称").inputValue()).length,
+  ).toBeLessThanOrEqual(100);
+  await dialog.getByLabel("风格包名称").fill("海岸书页");
+  await dialog.getByLabel("风格包纸色颜色").fill("#eaf2f6");
+  await dialog.getByLabel("风格包章名对齐").selectOption("start");
+  await dialog.getByLabel("风格包章首装饰").fill("·");
+  await dialog.getByRole("button", { name: "套用风格", exact: true }).click();
+  await expect(page.locator(".current-style")).toContainText("海岸书页");
+  expect(
+    await page
+      .locator(".book-page")
+      .evaluate((node) => getComputedStyle(node).backgroundColor),
+  ).toBe("rgb(234, 242, 246)");
+  expect(
+    await page
+      .locator(".book-page h2")
+      .evaluate((node) => getComputedStyle(node).textAlign),
+  ).toBe("start");
+  await page.getByRole("button", { name: "保存风格包", exact: true }).click();
+  dialog = page.getByRole("dialog");
+  const downloadPromise = page.waitForEvent("download");
+  await dialog.getByRole("button", { name: "保存风格包", exact: true }).click();
+  const path = testInfo.outputPath("coast.bookloom-style");
+  await (await downloadPromise).saveAs(path);
+  const { readFile } = await import("node:fs/promises");
+  const zip = await JSZip.loadAsync(await readFile(path));
+  expect(Object.keys(zip.files)).toEqual(["style.json"]);
+  expect(await zip.file("style.json")!.async("string")).not.toContain(
+    "林舟沿着旧码头",
+  );
+  await page.getByRole("button", { name: /经典书页/ }).click();
+  await expect(page.locator(".current-style")).toHaveCount(0);
+  await page.getByLabel("选择风格包文件").setInputFiles(path);
+  await expect(
+    page.getByRole("dialog").getByRole("heading", { name: "预览风格包" }),
+  ).toBeVisible();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "套用风格" })
+    .click();
+  await expect(page.getByText("草稿已保存", { exact: true })).toBeVisible();
+  await page.reload();
+  await expect(page.locator(".current-style")).toContainText("海岸书页");
+  await page.getByRole("button", { name: /清晰阅读/ }).click();
+  expect(
+    await page
+      .locator(".book-page")
+      .evaluate((node) => getComputedStyle(node).backgroundColor),
+  ).toBe("rgb(255, 255, 255)");
+});
+
+test("reviewed illustrations render in EPUB, persist with projects and require review after a source edit", async ({
+  page,
+}, testInfo) => {
+  await importDemo(page);
+  await page.getByRole("button", { name: "插图", exact: true }).click();
+  await page.getByRole("button", { name: "导入插图", exact: true }).click();
+  await page.getByLabel("选择图片文件").setInputFiles({
+    name: "海岸.png",
+    mimeType: "image/png",
+    buffer: Buffer.from(png),
+  });
+  const entry = page.locator(".media-entry").first();
+  await expect(entry.locator("img")).toBeVisible();
+  await expect(page.locator(".pending-illustration")).toHaveText("待审阅插图");
+  expect(
+    await page
+      .locator(".pending-illustration")
+      .evaluate((node) => getComputedStyle(node).fontSize),
+  ).toBe("12px");
+  await entry.getByLabel(/^图片剧情范围/).selectOption("no-spoilers");
+  await entry.getByLabel(/^插图图注/).fill("灯塔与海岸");
+  await entry.getByLabel(/^插图描述/).fill("海岸插图");
+  await entry.getByRole("button", { name: "确认使用图片" }).click();
+  await expect(page.locator(".book-illustration img")).toBeVisible();
+  await expect(page.locator(".book-illustration figcaption")).toHaveText(
+    "灯塔与海岸",
+  );
+  await page
+    .getByRole("main")
+    .getByRole("button", { name: "制作样章" })
+    .click();
+  const renderer = page.frameLocator(".epub-viewer iframe");
+  await expect(renderer.getByAltText("海岸插图")).toHaveCount(1);
+  await expect
+    .poll(() =>
+      renderer
+        .getByAltText("海岸插图")
+        .evaluate((node) => (node as HTMLImageElement).naturalWidth),
+    )
+    .toBe(1);
+  await page.getByRole("button", { name: "正文编辑", exact: true }).click();
+  await page
+    .getByRole("textbox", { name: "第 1 段", exact: true })
+    .fill("改写后的海岸段落。");
+  await page.getByRole("button", { name: "阅读预览", exact: true }).click();
+  await expect(entry.locator(".media-entry-heading")).toContainText("待审阅");
+  await expect(page.locator(".book-illustration")).toHaveCount(0);
+  await expect(page.locator(".pending-illustration")).toHaveCount(1);
+  await entry.getByRole("button", { name: "确认使用图片" }).click();
+  const downloadPromise = page.waitForEvent("download");
+  await page.getByRole("button", { name: "保存项目", exact: true }).click();
+  const path = testInfo.outputPath("images.bookloom");
+  await (await downloadPromise).saveAs(path);
+  const { readFile } = await import("node:fs/promises");
+  const zip = await JSZip.loadAsync(await readFile(path));
+  const manifest = JSON.parse(await zip.file("project.json")!.async("string"));
+  expect(manifest.assets).toHaveLength(1);
+  expect(
+    await zip.file(`assets/${manifest.assets[0].id}`)!.async("uint8array"),
+  ).toEqual(png);
+  await expect(page.getByText("草稿已保存", { exact: true })).toBeVisible();
+  await page.reload();
+  await expect(page.locator(".book-illustration figcaption")).toHaveText(
+    "灯塔与海岸",
+  );
+  await expect(page.locator(".book-illustration img")).toBeVisible();
 });

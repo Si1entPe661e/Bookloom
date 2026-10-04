@@ -38,6 +38,8 @@ EPUB 生成库的固定 EJS 模板需要动态编译，因此当前 Tauri CSP �
 
 ## 项目格式 v1
 
+本节记录 P1 初始格式；当前 v2 自动迁移此格式，并扩展风格、图片与素材快照，见 [风格包与图片实施记录](11-style-and-media-implementation.md)。
+
 `.bookloom` 是 ZIP 包：
 
 ```text

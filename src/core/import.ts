@@ -153,6 +153,12 @@ function extractBody(
     if (node.nodeType !== 1) return;
     const element = node as Element;
     const tag = element.localName.toLowerCase();
+    if (
+      tag === "div" &&
+      element.classList.contains("bookloom-ornament") &&
+      element.getAttribute("aria-hidden") === "true"
+    )
+      return;
     if (excluded.has(tag)) return;
     const id = element.getAttribute("id") || element.getAttribute("name");
     if (id && chapterIds.has(id)) {
@@ -425,7 +431,7 @@ export async function importNovel(
   return {
     sourceBytes: new Uint8Array(bytes),
     project: {
-      schemaVersion: 1,
+      schemaVersion: 2,
       id: newId(),
       title,
       author,
@@ -441,6 +447,9 @@ export async function importNovel(
       },
       templateId: "press",
       typography: { ...defaultTypography },
+      assets: [],
+      illustrations: [],
+      spoilerMode: "position",
       chapters,
       importWarnings: warnings,
       revisions: [],

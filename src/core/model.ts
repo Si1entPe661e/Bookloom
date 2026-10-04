@@ -1,12 +1,9 @@
 import { z } from "zod";
+import { typographySchema, stylePackSchema } from "./style-schema";
+import { assetSchema, illustrationSchema } from "./media-schema";
+export { typographySchema } from "./style-schema";
 
 export const templateIds = ["press", "modern", "night"] as const;
-export const typographySchema = z.object({
-  fontSize: z.number().min(14).max(26),
-  lineHeight: z.number().min(1.4).max(2.4),
-  paragraphGap: z.number().min(0).max(1.5),
-  indent: z.boolean(),
-});
 const blockSchema = z.object({
   id: z.string().uuid(),
   kind: z.enum(["paragraph", "scene-break", "heading"]),
@@ -26,7 +23,7 @@ const chapterSchema = z.object({
   blocks: z.array(blockSchema).max(200_000),
 });
 export const projectSchema = z.object({
-  schemaVersion: z.literal(1),
+  schemaVersion: z.literal(2),
   id: z.string().uuid(),
   title: z.string().max(500),
   author: z.string().max(500),
@@ -45,6 +42,11 @@ export const projectSchema = z.object({
   }),
   templateId: z.enum(templateIds),
   typography: typographySchema,
+  stylePack: stylePackSchema.optional(),
+  assets: z.array(assetSchema).max(2000).default([]),
+  illustrations: z.array(illustrationSchema).max(10_000).default([]),
+  coverAssetId: z.string().uuid().optional(),
+  spoilerMode: z.enum(["position", "full"]).default("position"),
   chapters: z.array(chapterSchema).min(1).max(50_000),
   importWarnings: z.array(z.string()),
   revisions: z.array(
@@ -64,6 +66,11 @@ export const projectSchema = z.object({
       author: z.string(),
       templateId: z.enum(templateIds),
       typography: typographySchema,
+      stylePack: stylePackSchema.optional(),
+      assetSnapshot: z.array(assetSchema).default([]),
+      illustrationSnapshot: z.array(illustrationSchema).default([]),
+      coverAssetId: z.string().uuid().optional(),
+      spoilerMode: z.enum(["position", "full"]).default("position"),
       contentHash: z.string(),
       contentSnapshot: z.array(chapterSchema),
     }),
@@ -77,6 +84,7 @@ export type TemplateId = Project["templateId"];
 export interface Workspace {
   project: Project;
   sourceBytes: Uint8Array;
+  assetBytes?: Record<string, Uint8Array>;
 }
 export const newId = () => crypto.randomUUID();
 export const countWords = (text: string) =>
@@ -103,7 +111,15 @@ export async function sha256(bytes: Uint8Array) {
   ).join("");
 }
 export function validateProject(input: unknown): Project {
-  const parsed = projectSchema.safeParse(input);
+  const version =
+    input && typeof input === "object" && "schemaVersion" in input
+      ? input.schemaVersion
+      : undefined;
+  const migrated =
+    version === 1
+      ? { ...(input as Record<string, unknown>), schemaVersion: 2 }
+      : input;
+  const parsed = projectSchema.safeParse(migrated);
   if (!parsed.success) {
     if (parsed.error.issues.some((issue) => issue.path[0] === "schemaVersion"))
       throw new Error(
@@ -116,6 +132,10 @@ export function validateProject(input: unknown): Project {
     chapter.id,
     ...chapter.blocks.map((block) => block.id),
   ]);
+  ids.push(
+    ...project.assets.map((asset) => asset.id),
+    ...project.illustrations.map((item) => item.id),
+  );
   if (new Set(ids).size !== ids.length)
     throw new Error("项目中存在重复内容位置，无法打开。");
   if (
@@ -125,5 +145,16 @@ export function validateProject(input: unknown): Project {
   ) {
     throw new Error("项目的原文位置无效。");
   }
+  if (
+    project.coverAssetId &&
+    !project.assets.some((asset) => asset.id === project.coverAssetId)
+  )
+    throw new Error("项目封面资源缺失。");
+  if (
+    project.illustrations.some(
+      (item) => !project.assets.some((asset) => asset.id === item.assetId),
+    )
+  )
+    throw new Error("项目插图资源缺失。");
   return project;
 }

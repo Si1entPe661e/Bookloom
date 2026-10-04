@@ -13,5 +13,6 @@ test_books/
 *.tsbuildinfo
 .DS_Store
 *.bookloom
+*.bookloom-style
 *.epub
 !tests/fixtures/*.epub
