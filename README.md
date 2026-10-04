@@ -42,7 +42,8 @@ npm run test:books          # 使用本机 test_books/ 中的两本长篇验证�
 6. 在「小说设定 → 人物与插图」确认剧情状态和艺术选择，导入、审阅人物主参考。可校正人物身份，设置状态阅读范围，修改艺术选择并保留旧版本；旧图可绑定当前状态重新审阅。可导出当前范围的制作提示词；订阅图片请求仍待真实能力验证。
 7. 在「小说设定 → 制作计划」选择章节范围、分析模型和请求／时间上限，确认预留后执行。可加入图片任务，暂停后续提交、核对未知结果或释放预留。已有有效成果直接复用；图片扩大制作前先确认样图。
 8. 在「书籍 → 原文更新」选择全书新版或追加文件，核对三方对照、章节匹配和手工修改。可创建增量分析草稿；原始文件和各版来源随项目保存。
-9. 点击「制作样章」生成当前章节的实际 EPUB，在 EPUB.js 中阅读。保存 `.bookloom` 项目，或导出完整／指定章节范围的 EPUB。
+9. 在「小说设定 → 地图与关系图」添加有原文依据的名称与连线，拖动或自动布局。核对后保存并插入正文，也可导出 SVG；地图中的画布位置是示意布局，地理坐标保持未知。
+10. 点击「制作样章」生成当前章节的实际 EPUB，在 EPUB.js 中阅读。保存 `.bookloom` 项目，或导出完整／指定章节范围的 EPUB。
 
 `⌘/Ctrl+S` 保存项目，`⌘/Ctrl+O` 打开项目。在正文输入框外，`⌘/Ctrl+Z` 撤销本次会话中的上一步编辑。原文对照和逐段恢复不依赖撤销栈。
 
@@ -74,8 +75,8 @@ npm run validate:epub -- /absolute/path/to/epubcheck.jar output/real-books
 
 - 当前完成 P1 的核心功能；macOS／Windows 双平台验收仍需继续。GitHub Actions 已配置两平台构建与浏览器回归，尚未在托管仓库执行。
 - EPUB 导入用于正文重新排版。原来的图片、媒体、交互与复杂版式不进入新成品；原始 EPUB 完整保存在项目中，并在导出前提示此限制。不支持 DRM 文件和固定版式的保真转换。
-- 已实现 Codex App Server 连接和章节分析审阅；ChatGPT 订阅的真实文本分析已验证。人物状态、导入参考与图片候选的制作流程已实现；真实生图尚未返回图片，连续性实测、地图和关系图继续开发。风格包素材打包和小说专属设定仍待实现；图片范围由用户标注，尚无模型语义审阅。
+- 已实现 Codex App Server 连接和章节分析审阅；ChatGPT 订阅的真实文本分析已验证。人物状态、导入参考与图片候选的制作流程已实现；真实生图尚未返回图片，连续性实测仍待进行。地图和关系图已支持有据的示意绘图；自动关系整理与艺术背景继续开发。风格包素材打包和小说专属设定仍待实现；图片范围由用户标注，尚无模型语义审阅。
 - 首批目标是可重排 EPUB；尚未完成 Apple Books、Kindle 转换及其他实体阅读器的兼容性验收。
 - 单个原始文件上限 80 MB；项目上限 160 MB。项目数据和会话撤销当前主要驻留内存，大书的内存与导出耗时还需专项优化。
 
-实现结构与技术取舍见 [基础实施记录](design/08-implementation.md)、[风格与图片实施记录](design/11-style-and-media-implementation.md)、[账户与分析实施记录](design/12-codex-and-analysis-implementation.md)、[人物与图片实施记录](design/13-character-and-image-implementation.md)、[人物校正与状态范围](design/14-identity-and-state-corrections.md) 、[制作计划](design/15-production-plans.md) 和 [原文更新](design/16-source-updates.md)。项目 v7 自动迁移 v1–v6 文件，每张图片上限 20 MB。源代码采用 MIT 许可证；第三方依赖保留各自许可证。
+实现结构与技术取舍见 [基础实施记录](design/08-implementation.md)、[风格与图片实施记录](design/11-style-and-media-implementation.md)、[账户与分析实施记录](design/12-codex-and-analysis-implementation.md)、[人物与图片实施记录](design/13-character-and-image-implementation.md)、[人物校正与状态范围](design/14-identity-and-state-corrections.md)、[制作计划](design/15-production-plans.md)、[原文更新](design/16-source-updates.md) 和 [地图与关系图](design/17-diagrams.md)。项目 v8 自动迁移 v1–v7 文件，每张图片上限 20 MB。源代码采用 MIT 许可证；第三方依赖保留各自许可证。

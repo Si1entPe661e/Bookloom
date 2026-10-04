@@ -304,9 +304,10 @@ export default function App() {
           ...current.project.assets.filter(
             (a) =>
               !previous.assets.some((old) => old.id === a.id) &&
-              current.project.production.imageTasks.some(
-                (t) => t.resultAssetId === a.id,
-              ),
+              (!!a.diagram ||
+                current.project.production.imageTasks.some(
+                  (t) => t.resultAssetId === a.id,
+                )),
           ),
         ],
         production: {
@@ -1220,6 +1221,26 @@ export default function App() {
               {view === "analysis" ? (
                 <AnalysisPanel
                   workspace={workspace!}
+                  onSaveDiagram={async (id, version, png) => {
+                    const initial = workspaceRef.current;
+                    if (
+                      !initial ||
+                      initial.project.diagrams.find((d) => d.id === id)
+                        ?.version !== version
+                    )
+                      throw new Error("图已变化，请重新核对后出图。");
+                    const { saveDiagramImage } =
+                      await import("./core/diagrams");
+                    const next = await saveDiagramImage(initial, id, png, true);
+                    if (workspaceRef.current !== initial)
+                      throw new Error("项目已变化，请重新核对后出图。");
+                    setHistory((history) => [
+                      ...history.slice(-19),
+                      initial.project,
+                    ]);
+                    assignWorkspace(next);
+                    notify("图已插入正文，可在插图面板调整位置。");
+                  }}
                   project={project}
                   chapter={chapter}
                   onImportReference={importReference}

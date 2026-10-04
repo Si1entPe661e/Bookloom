@@ -1,6 +1,7 @@
 import { newId, sha256, type Project, type Workspace } from "./model";
 import { revise } from "./edit";
 import { assertCanRequest } from "./budget";
+import { diagramAssetCurrent } from "./diagram-current";
 import { factsAt, factCurrent, knowledgeContext } from "./analysis";
 import {
   addImageAsset,
@@ -209,6 +210,7 @@ export function generatedAssetCurrent(
   asset: ImageAsset,
   context = knowledgeContext(project),
 ) {
+  if (!diagramAssetCurrent(project, asset, context)) return false;
   if (asset.reference) {
     const r = asset.reference;
     const entity = project.knowledge.entities.find((e) => e.id === r.entityId);
@@ -625,6 +627,7 @@ export function reviewGeneratedImage(
   });
 }
 export function generatedAssetReviewed(project: Project, asset: ImageAsset) {
+  if (asset.diagram && !asset.diagram.reviewedAt) return false;
   if (
     asset.reference &&
     (!asset.reference.reviewedAt ||

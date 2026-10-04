@@ -65,7 +65,7 @@ test("source comparison preserves an unblurred edit, archives each original and 
     await import("node:fs/promises").then((fs) => fs.readFile(path)),
   );
   const project = JSON.parse(await zip.file("project.json")!.async("string"));
-  expect(project.schemaVersion).toBe(7);
+  expect(project.schemaVersion).toBe(8);
   expect(project.sourceHistory).toHaveLength(1);
   expect(await zip.file("source/original")!.async("string")).toBe(raw);
   expect(

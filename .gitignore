@@ -17,3 +17,4 @@ test_books/
 *.bookloom-style
 *.epub
 !tests/fixtures/*.epub
+output/diagrams/

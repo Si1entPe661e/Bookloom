@@ -2663,3 +2663,140 @@ svg {
     padding: 4px 7px;
   }
 }
+
+.analysis-panel.analysis-diagrams {
+  max-width: 1380px;
+}
+.diagram-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 0 18px;
+}
+.diagram-toolbar select {
+  max-width: 260px;
+  min-height: 34px;
+}
+.diagram-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 245px;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  min-height: 540px;
+}
+.diagram-canvas {
+  position: relative;
+  height: 560px;
+  min-width: 0;
+  background: var(--diagram-paper);
+  color: var(--diagram-ink);
+}
+.diagram-canvas .react-flow__node-book {
+  background: var(--diagram-paper);
+  color: var(--diagram-ink);
+  border: 1.5px solid var(--diagram-accent);
+  border-radius: 3px;
+}
+.diagram-canvas .react-flow__node-book.selected {
+  box-shadow: 0 0 0 3px var(--accent);
+}
+.diagram-node-label {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  font-size: 21px;
+  line-height: 25px;
+}
+.diagram-edge-label {
+  height: 100%;
+  background: var(--diagram-paper);
+  color: var(--diagram-ink);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  font-size: 19px;
+  line-height: 22px;
+}
+.diagram-canvas .react-flow__handle {
+  background: var(--diagram-accent);
+  opacity: 0.25;
+}
+.diagram-canvas-empty {
+  position: absolute;
+  left: 50%;
+  top: 45%;
+  transform: translate(-50%, -50%);
+  color: var(--muted);
+  pointer-events: none;
+}
+.diagram-inspector {
+  padding: 20px 0 20px 20px;
+  border-left: 1px solid var(--border);
+  min-width: 0;
+  max-height: 560px;
+  overflow-y: auto;
+}
+.diagram-inspector .field-label {
+  margin-bottom: 13px;
+}
+.diagram-inspector input,
+.diagram-inspector select {
+  width: 100%;
+  min-width: 0;
+}
+.diagram-inspector details {
+  padding: 15px 0;
+  border-top: 1px solid var(--border);
+}
+.diagram-inspector summary {
+  cursor: pointer;
+  font-weight: 600;
+  margin-bottom: 14px;
+}
+.diagram-inspector blockquote {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 0 0 13px;
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--muted);
+  padding-left: 12px;
+  border-left: 2px solid var(--border);
+}
+.diagram-selection {
+  border-top: 1px solid var(--border);
+  padding-top: 15px;
+}
+.diagram-output {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 15px;
+  padding: 18px 0;
+}
+.diagram-output .check-label {
+  margin-right: auto;
+}
+@media (max-width: 1000px) {
+  .diagram-workspace {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .diagram-inspector {
+    border-left: none;
+    border-top: 1px solid var(--border);
+    padding-left: 0;
+    max-height: none;
+  }
+  .diagram-canvas {
+    height: 460px;
+  }
+}
+
+.diagram-node-label,
+.diagram-edge-label {
+  font-family: var(--diagram-font);
+}

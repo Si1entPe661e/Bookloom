@@ -439,7 +439,7 @@ export async function importNovel(
   return {
     sourceBytes: new Uint8Array(bytes),
     project: {
-      schemaVersion: 7,
+      schemaVersion: 8,
       id: newId(),
       title,
       author,
@@ -460,6 +460,7 @@ export async function importNovel(
       assets: [],
       illustrations: [],
       spoilerMode: "position",
+      diagrams: [],
       knowledge: {
         entities: [],
         visualStates: [],

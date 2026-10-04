@@ -20,9 +20,11 @@
     "format": "prettier --write src tests scripts *.json *.ts *.html src-tauri/*.json src-tauri/capabilities/*.json"
   },
   "dependencies": {
+    "@dagrejs/dagre": "^3.1.1",
     "@tauri-apps/api": "^2.12.1",
     "@tauri-apps/plugin-dialog": "^2.4.0",
     "@tauri-apps/plugin-fs": "^2.4.0",
+    "@xyflow/react": "^12.12.0",
     "diff": "^8.0.4",
     "epub-gen-memory": "^1.1.2",
     "epubjs": "^0.3.93",

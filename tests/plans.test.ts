@@ -286,7 +286,7 @@ it("updates changed source explicitly, preserves previous attempts through undo 
   const reopened = await openWorkspace(
     await serializeWorkspace({ ...w, project: p }),
   );
-  expect(reopened.project.schemaVersion).toBe(7);
+  expect(reopened.project.schemaVersion).toBe(8);
   expect(reopened.project.production.plans).toEqual(p.production.plans);
   expect(reopened.project.production.tasks).toHaveLength(1);
 });

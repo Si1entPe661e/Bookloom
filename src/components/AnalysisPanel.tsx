@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { Check, LoaderCircle, Pencil, X } from "lucide-react";
 import Dialog from "./Dialog";
 import {
@@ -17,6 +17,8 @@ import type { Project, Chapter, Workspace } from "../core/model";
 import type { KnowledgeFact } from "../core/knowledge-schema";
 import { usageLabel, type CodexConnection } from "../platform/codex";
 
+const DiagramPanel = lazy(() => import("./DiagramPanel"));
+
 const kindLabel = {
   identity: "身份",
   state: "状态",
@@ -33,6 +35,7 @@ const statusLabel = {
 };
 export default function AnalysisPanel({
   workspace,
+  onSaveDiagram,
   onImage,
   onPlanImage,
   onRunPlan,
@@ -64,6 +67,11 @@ export default function AnalysisPanel({
     earliest: import("../core/media-schema").ContentPosition,
   ) => Promise<void>;
   workspace: Workspace;
+  onSaveDiagram: (
+    id: string,
+    version: number,
+    png: { bytes: Uint8Array; width: number; height: number },
+  ) => Promise<void>;
   onImage: (request: ImageRequest) => void;
   onPlanImage: (request: ImageRequest) => Promise<void>;
   onRunPlan: (id: string) => void;
@@ -79,9 +87,9 @@ export default function AnalysisPanel({
   onChange: (change: (project: Project) => Project) => void;
   onEvidence: (blockId: string) => void;
 }) {
-  const [section, setSection] = useState<"facts" | "visuals" | "plans">(
-    "facts",
-  );
+  const [section, setSection] = useState<
+    "facts" | "visuals" | "plans" | "diagrams"
+  >("facts");
   const [reviewPosition, setReviewPosition] = useState<{
     chapterId: string;
     blockId?: string;
@@ -199,7 +207,9 @@ export default function AnalysisPanel({
     setSection(item.kind === "analysis" ? "facts" : "visuals");
   }
   return (
-    <section className="analysis-panel">
+    <section
+      className={`analysis-panel ${section === "diagrams" ? "analysis-diagrams" : ""}`}
+    >
       <div className="analysis-heading">
         <div>
           <p className="eyebrow">小说设定</p>
@@ -224,6 +234,13 @@ export default function AnalysisPanel({
           onClick={() => setSection("visuals")}
         >
           人物与插图
+        </button>
+        <button
+          role="tab"
+          aria-selected={section === "diagrams"}
+          onClick={() => setSection("diagrams")}
+        >
+          地图与关系图
         </button>
         <button
           role="tab"
@@ -256,22 +273,24 @@ export default function AnalysisPanel({
                 ))}
               </select>
             </label>
-            <label className="field-label">
-              {section === "facts" ? "分析模型" : "图片模型"}
-              <select
-                aria-label={section === "facts" ? "分析模型" : "图片模型"}
-                value={model}
-                disabled={running || !connection}
-                onChange={(e) => setModel(e.target.value)}
-              >
-                {!connection && <option value="">连接账户后选择</option>}
-                {connection?.models.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.name}
-                  </option>
-                ))}
-              </select>
-            </label>
+            {section !== "diagrams" && (
+              <label className="field-label">
+                {section === "facts" ? "分析模型" : "图片模型"}
+                <select
+                  aria-label={section === "facts" ? "分析模型" : "图片模型"}
+                  value={model}
+                  disabled={running || !connection}
+                  onChange={(e) => setModel(e.target.value)}
+                >
+                  {!connection && <option value="">连接账户后选择</option>}
+                  {connection?.models.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             {section === "facts" && (
               <button
                 className="primary-button"
@@ -293,75 +312,86 @@ export default function AnalysisPanel({
               </button>
             )}
           </div>
-          <div className="analysis-meta">
-            <span>
-              {project.production.tasks.length +
-                project.production.imageTasks.length}{" "}
-              / {project.production.requestLimit} 次制作尝试
-            </span>
-            <span>{usageLabel(connection)}</span>
-            <span>{confirmed} 条已确认</span>
-          </div>
-          <details className="analysis-settings">
-            <summary>制作设置与记录</summary>
-            <div className="analysis-settings-fields">
-              <label className="field-label">
-                本书制作尝试上限
-                <input
-                  aria-label="本书制作尝试上限"
-                  type="number"
-                  min="1"
-                  max="10000"
-                  value={project.production.requestLimit}
-                  disabled={running}
-                  onChange={(e) => {
-                    const limit = Number(e.target.value);
-                    if (Number.isInteger(limit) && limit >= 1 && limit <= 10000)
-                      onChange((p) => ({
-                        ...p,
-                        production: { ...p.production, requestLimit: limit },
-                      }));
-                  }}
-                />
-              </label>
-              {section === "facts" && (
-                <label className="check-label">
-                  <input
-                    type="checkbox"
-                    checked={repeat}
-                    disabled={running}
-                    onChange={(e) => setRepeat(e.target.checked)}
-                  />
-                  已核对记录，允许重复分析此范围
-                </label>
-              )}
-            </div>
-            <p className="muted">
-              每次操作最多提交一个请求。同一范围最多尝试 3
-              次；取消或结果未知的请求仍可能计入订阅用量。
-            </p>
-            {tasks.length ? (
-              <ol className="analysis-task-list">
-                {tasks.map((t) => (
-                  <li key={t.id}>
-                    <span>{statusLabel[t.status]}</span>
-                    <span>
-                      {project.chapters.find((c) => c.id === t.chapterId)
-                        ?.title || "章节已调整"}
-                    </span>
-                    <span>
-                      {t.usage?.totalTokens === null || !t.usage
-                        ? "用量未知"
-                        : `${t.usage.totalTokens.toLocaleString()} tokens`}
-                    </span>
-                    {t.message && <p>{t.message}</p>}
-                  </li>
-                ))}
-              </ol>
-            ) : (
-              <p className="muted">尚无分析记录。</p>
-            )}
-          </details>
+          {section !== "diagrams" && (
+            <>
+              <div className="analysis-meta">
+                <span>
+                  {project.production.tasks.length +
+                    project.production.imageTasks.length}{" "}
+                  / {project.production.requestLimit} 次制作尝试
+                </span>
+                <span>{usageLabel(connection)}</span>
+                <span>{confirmed} 条已确认</span>
+              </div>
+              <details className="analysis-settings">
+                <summary>制作设置与记录</summary>
+                <div className="analysis-settings-fields">
+                  <label className="field-label">
+                    本书制作尝试上限
+                    <input
+                      aria-label="本书制作尝试上限"
+                      type="number"
+                      min="1"
+                      max="10000"
+                      value={project.production.requestLimit}
+                      disabled={running}
+                      onChange={(e) => {
+                        const limit = Number(e.target.value);
+                        if (
+                          Number.isInteger(limit) &&
+                          limit >= 1 &&
+                          limit <= 10000
+                        )
+                          onChange((p) => ({
+                            ...p,
+                            production: {
+                              ...p.production,
+                              requestLimit: limit,
+                            },
+                          }));
+                      }}
+                    />
+                  </label>
+                  {section === "facts" && (
+                    <label className="check-label">
+                      <input
+                        type="checkbox"
+                        checked={repeat}
+                        disabled={running}
+                        onChange={(e) => setRepeat(e.target.checked)}
+                      />
+                      已核对记录，允许重复分析此范围
+                    </label>
+                  )}
+                </div>
+                <p className="muted">
+                  每次操作最多提交一个请求。同一范围最多尝试 3
+                  次；取消或结果未知的请求仍可能计入订阅用量。
+                </p>
+                {tasks.length ? (
+                  <ol className="analysis-task-list">
+                    {tasks.map((t) => (
+                      <li key={t.id}>
+                        <span>{statusLabel[t.status]}</span>
+                        <span>
+                          {project.chapters.find((c) => c.id === t.chapterId)
+                            ?.title || "章节已调整"}
+                        </span>
+                        <span>
+                          {t.usage?.totalTokens === null || !t.usage
+                            ? "用量未知"
+                            : `${t.usage.totalTokens.toLocaleString()} tokens`}
+                        </span>
+                        {t.message && <p>{t.message}</p>}
+                      </li>
+                    ))}
+                  </ol>
+                ) : (
+                  <p className="muted">尚无分析记录。</p>
+                )}
+              </details>
+            </>
+          )}
         </>
       )}
       {error && (
@@ -396,6 +426,16 @@ export default function AnalysisPanel({
           onCancel={onCancel}
           onReview={reviewItem}
         />
+      ) : section === "diagrams" ? (
+        <Suspense fallback={<p className="muted">正在打开图编辑器…</p>}>
+          <DiagramPanel
+            project={project}
+            boundary={boundary}
+            onChange={onChange}
+            onEvidence={onEvidence}
+            onSaveImage={onSaveDiagram}
+          />
+        </Suspense>
       ) : section === "visuals" ? (
         <VisualPanel
           workspace={workspace}

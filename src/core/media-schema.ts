@@ -26,6 +26,14 @@ export const assetSchema = z
     createdAt: z.string().datetime(),
     source: z.string().max(1000),
     license: z.string().max(1000),
+    diagram: z
+      .object({
+        id: z.string().uuid(),
+        version: z.number().int().min(1),
+        theme: z.string().max(1000),
+        reviewedAt: z.string().datetime().nullable(),
+      })
+      .optional(),
     reference: z
       .object({
         entityId: z.string().uuid(),

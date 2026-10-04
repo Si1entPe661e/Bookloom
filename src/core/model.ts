@@ -2,6 +2,7 @@ import { z } from "zod";
 import { typographySchema, stylePackSchema } from "./style-schema";
 import { assetSchema, illustrationSchema } from "./media-schema";
 import { knowledgeSchema, productionSchema } from "./knowledge-schema";
+import { diagramSchema } from "./diagram-schema";
 export { typographySchema } from "./style-schema";
 
 export const templateIds = ["press", "modern", "night"] as const;
@@ -50,7 +51,7 @@ export const sourceHistorySchema = z.object({
   }),
 });
 export const projectSchema = z.object({
-  schemaVersion: z.literal(7),
+  schemaVersion: z.literal(8),
   id: z.string().uuid(),
   title: z.string().max(500),
   author: z.string().max(500),
@@ -71,6 +72,7 @@ export const projectSchema = z.object({
   illustrations: z.array(illustrationSchema).max(10_000).default([]),
   coverAssetId: z.string().uuid().optional(),
   spoilerMode: z.enum(["position", "full"]).default("position"),
+  diagrams: z.array(diagramSchema).max(200).default([]),
   knowledge: knowledgeSchema.default({
     entities: [],
     visualStates: [],
@@ -175,8 +177,8 @@ export function validateProject(input: unknown): Project {
     typeof version === "number" &&
     Number.isInteger(version) &&
     version >= 1 &&
-    version <= 6
-      ? { ...(input as Record<string, unknown>), schemaVersion: 7 }
+    version <= 7
+      ? { ...(input as Record<string, unknown>), schemaVersion: 8 }
       : input;
   const parsed = projectSchema.safeParse(migrated);
   if (!parsed.success) {
@@ -187,6 +189,21 @@ export function validateProject(input: unknown): Project {
     throw new Error("项目数据不完整或格式无效，请检查项目文件或重新导入小说。");
   }
   const project = parsed.data;
+  for (const d of project.diagrams)
+    for (const data of [d, ...d.history]) {
+      const ids = new Set(data.nodes.map((n) => n.id));
+      if (
+        data.id !== d.id ||
+        data.kind !== d.kind ||
+        ids.size !== data.nodes.length ||
+        new Set(data.edges.map((e) => e.id)).size !== data.edges.length ||
+        data.edges.some(
+          (e) =>
+            e.source === e.target || !ids.has(e.source) || !ids.has(e.target),
+        )
+      )
+        throw new Error("图中存在重复节点或无效连线，无法打开。");
+    }
   if (
     project.sourceHeadId &&
     !project.sourceHistory.some((r) => r.id === project.sourceHeadId)
@@ -228,6 +245,11 @@ export function validateProject(input: unknown): Project {
     ...project.knowledge.visualStates.map((item) => item.id),
     ...project.knowledge.identityChanges.map((item) => item.id),
     ...project.sourceHistory.map((item) => item.id),
+    ...project.diagrams.flatMap((d) => [
+      d.id,
+      ...d.nodes.map((n) => n.id),
+      ...d.edges.map((e) => e.id),
+    ]),
     ...project.production.plans.flatMap((plan) => [
       plan.id,
       ...plan.items.map((item) => item.id),
