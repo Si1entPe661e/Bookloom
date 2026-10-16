@@ -107,6 +107,7 @@ export async function runCodexAnalysis(
   model: string,
   prompt: string,
   schema: unknown,
+  references: string[] = [],
 ) {
   const result = z
     .object({
@@ -115,7 +116,15 @@ export async function runCodexAnalysis(
       turnId: z.string(),
       usage: z.record(z.string(), z.unknown()).nullable(),
     })
-    .parse(await call("codex_analyse", { requestId, model, prompt, schema }));
+    .parse(
+      await call("codex_analyse", {
+        requestId,
+        model,
+        prompt,
+        schema,
+        references,
+      }),
+    );
   const numeric = (key: string) =>
     typeof result.usage?.[key] === "number" &&
     Number.isSafeInteger(result.usage[key]) &&

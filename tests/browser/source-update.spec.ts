@@ -1,3 +1,4 @@
+import { projectSchema } from "../../src/core/model";
 import { expect, test, type Page } from "@playwright/test";
 import JSZip from "jszip";
 
@@ -65,7 +66,7 @@ test("source comparison preserves an unblurred edit, archives each original and 
     await import("node:fs/promises").then((fs) => fs.readFile(path)),
   );
   const project = JSON.parse(await zip.file("project.json")!.async("string"));
-  expect(project.schemaVersion).toBe(8);
+  expect(project.schemaVersion).toBe(projectSchema.shape.schemaVersion.value);
   expect(project.sourceHistory).toHaveLength(1);
   expect(await zip.file("source/original")!.async("string")).toBe(raw);
   expect(
@@ -209,7 +210,7 @@ test("incremental analysis is drafted for changed chapters without submitting a 
   });
   await start(page);
   await page.getByRole("button", { name: "账户与模型", exact: true }).click();
-  await page.getByRole("button", { name: "连接 Codex", exact: true }).click();
+  await page.getByRole("button", { name: "连接 ChatGPT", exact: true }).click();
   await expect(
     page.getByText("已连接 ChatGPT 订阅账户。", { exact: true }),
   ).toBeVisible();
@@ -260,4 +261,12 @@ test("a new raw source version can be archived even when only line endings chang
       exact: true,
     }),
   ).toBeVisible();
+});
+
+// Existing workflow checks explicitly exercise the production workspace.
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem("bookloom-surface", "studio");
+    localStorage.setItem("bookloom-creation-editor", "true");
+  });
 });

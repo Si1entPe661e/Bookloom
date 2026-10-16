@@ -266,7 +266,7 @@ test("reviewed illustrations render in EPUB, persist with projects and require r
     await page
       .locator(".pending-illustration")
       .evaluate((node) => getComputedStyle(node).fontSize),
-  ).toBe("12px");
+  ).toBe("14px");
   await entry.getByLabel(/^图片剧情范围/).selectOption("no-spoilers");
   await entry.getByLabel(/^插图图注/).fill("灯塔与海岸");
   await entry.getByLabel(/^插图描述/).fill("海岸插图");
@@ -314,4 +314,12 @@ test("reviewed illustrations render in EPUB, persist with projects and require r
     "灯塔与海岸",
   );
   await expect(page.locator(".book-illustration img")).toBeVisible();
+});
+
+// Existing workflow checks explicitly exercise the production workspace.
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem("bookloom-surface", "studio");
+    localStorage.setItem("bookloom-creation-editor", "true");
+  });
 });

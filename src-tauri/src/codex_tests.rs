@@ -407,6 +407,67 @@ async fn rejects_invalid_references_before_submitting_a_model_request() {
 }
 
 #[tokio::test]
+async fn image_review_supplies_pixels_without_enabling_image_generation_or_host_tools() {
+    let fixture = Fixture::new("normal");
+    let state = CodexState::default();
+    connect(&state, Some(fixture.executable.clone()))
+        .await
+        .unwrap();
+    let image = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l9sAAAAASUVORK5CYII=";
+    analyse_with_images(
+        &state,
+        "review-request".into(),
+        "fixture-model".into(),
+        "Review this illustration against the supplied passage".into(),
+        json!({}),
+        vec![image.into()],
+    )
+    .await
+    .unwrap();
+    let calls = fixture.calls();
+    let thread = calls
+        .iter()
+        .find(|c| c["method"] == "thread/start")
+        .unwrap();
+    assert_eq!(
+        thread["params"]["config"]["features"]["image_generation"],
+        false
+    );
+    let turn = calls.iter().find(|c| c["method"] == "turn/start").unwrap();
+    assert_eq!(
+        turn["params"]["input"][1],
+        json!({"type":"image", "url":image})
+    );
+    assert!(calls
+        .iter()
+        .any(|c| c["id"] == 900 && c["error"]["code"] == -32601));
+    client(&state).await.unwrap().stop().await;
+}
+
+#[tokio::test]
+async fn image_review_rejects_file_urls_before_submitting() {
+    let fixture = Fixture::new("normal");
+    let state = CodexState::default();
+    connect(&state, Some(fixture.executable.clone()))
+        .await
+        .unwrap();
+    let error = analyse_with_images(
+        &state,
+        "review-request".into(),
+        "fixture-model".into(),
+        "Review".into(),
+        json!({}),
+        vec!["file:///private/credentials".into()],
+    )
+    .await
+    .err()
+    .unwrap();
+    assert_eq!(error.code, "invalidImage");
+    assert!(!fixture.calls().iter().any(|c| c["method"] == "turn/start"));
+    client(&state).await.unwrap().stop().await;
+}
+
+#[tokio::test]
 #[ignore = "User-authorized subscription verification; submits one image generation request"]
 async fn live_subscription_image() {
     let state = CodexState::default();

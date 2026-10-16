@@ -49,6 +49,12 @@ import StylePanel from "./components/StylePanel";
 import MediaPanel from "./components/MediaPanel";
 import IllustratedChapterBody from "./components/IllustratedChapterBody";
 import AssetImage from "./components/AssetImage";
+import Library from "./components/reader/Library";
+import Reader from "./components/reader/Reader";
+import Creation from "./components/Creation";
+import { runCreation, type CreationOptions } from "./platform/creation";
+import { recoverCreation, retainCreationOnUndo } from "./core/creation";
+import { openLibraryBook, saveLibraryBook } from "./core/library";
 import { importNovel } from "./core/import";
 import {
   applyCleaning,
@@ -69,6 +75,7 @@ import {
   loadDraft,
   openWorkspace,
   saveDraft,
+  clearDraft,
   serializeWorkspace,
 } from "./core/project";
 import { checkExport, exportSnapshot, generateEpub } from "./core/export";
@@ -102,6 +109,7 @@ import { assetAllowedAt } from "./core/media";
 import { isTauri, pickDesktopFile, saveFile } from "./platform/files";
 import { demoText } from "./demo";
 import "./styles.css";
+import "./reader.css";
 
 type View = "reading" | "editing" | "original" | "epub" | "analysis";
 type Modal = "clean" | "export" | "replace" | "split" | null;
@@ -118,9 +126,33 @@ const wordsLabel = (words: number) =>
     : `${words.toLocaleString("zh-CN")} 字`;
 
 export default function App() {
+  const [surface, setSurfaceState] = useState<"library" | "reader" | "studio">(
+    () => {
+      try {
+        const saved = localStorage.getItem("bookloom-surface");
+        return saved === "studio" || saved === "reader" ? saved : "library";
+      } catch {
+        return "library";
+      }
+    },
+  );
+  const [libraryRevision, setLibraryRevision] = useState(0);
+  const setSurface = (next: "library" | "reader" | "studio") => {
+    setSurfaceState(next);
+    try {
+      localStorage.setItem("bookloom-surface", next);
+    } catch {
+      /* The current view remains usable without persistence. */
+    }
+  };
   const [accountOpen, setAccountOpen] = useState(false);
   const [connection, setConnection] = useState<CodexConnection>();
   const [analysisRunning, setAnalysisRunning] = useState(false);
+  const [creationEditor, setCreationEditor] = useState(
+    () => localStorage.getItem("bookloom-creation-editor") === "true",
+  );
+  const [creationProgress, setCreationProgress] = useState("");
+  const creationPaused = useRef(false);
   const activeAnalysis = useRef<{
     taskId: string;
     requestId: string;
@@ -207,26 +239,51 @@ export default function App() {
     (message: string, error = false) => setFeedback({ message, error }),
     [],
   );
+  const readerError = useCallback(
+    (message: string) => notify(message, true),
+    [notify],
+  );
   const assignWorkspace = useCallback((next: Workspace) => {
     const refreshed = { ...next, project: refreshPlans(next.project) };
     workspaceRef.current = refreshed;
     setWorkspace(refreshed);
     setSample(undefined);
+    try {
+      localStorage.setItem("bookloom-active-book", next.project.id);
+    } catch {
+      /* The workspace still stays available in memory. */
+    }
   }, []);
   useEffect(() => {
     let active = true;
     loadDraft()
-      .then((draft) => {
+      .then(async (draft) => {
+        let activeId: string | null = null;
+        try {
+          activeId = localStorage.getItem("bookloom-active-book");
+        } catch {
+          /* Use the draft when preferences are unavailable. */
+        }
+        if (activeId && draft?.project.id !== activeId) {
+          try {
+            draft = await openLibraryBook(activeId);
+          } catch {
+            /* A removed or unavailable book falls back to the saved draft. */
+          }
+        }
         if (!active) return;
         if (draft) {
           assignWorkspace({
             ...draft,
             project: recoverPlans(
-              recoverImages(recoverAnalysis(draft.project)),
+              recoverCreation(recoverImages(recoverAnalysis(draft.project))),
             ),
           });
           setChapterId(draft.project.chapters[0].id);
           setDraftStatus("草稿已恢复");
+          void saveLibraryBook(draft)
+            .then(() => setLibraryRevision((n) => n + 1))
+            .catch(() => notify("书架保存失败，请保存项目文件。", true));
         }
       })
       .catch(() => {
@@ -248,7 +305,9 @@ export default function App() {
       draftQueue.current = draftQueue.current
         .catch(() => {})
         .then(() => saveDraft(workspace))
+        .then(() => saveLibraryBook(workspace))
         .then(() => {
+          setLibraryRevision((n) => n + 1);
           if (workspaceRef.current === workspace) setDraftStatus("草稿已保存");
         })
         .catch(() => {
@@ -292,7 +351,10 @@ export default function App() {
   const undo = useCallback(() => {
     if (!history.length || !workspaceRef.current) return;
     const current = workspaceRef.current;
-    const previous = history[history.length - 1];
+    const previous = retainCreationOnUndo(
+      history[history.length - 1],
+      current.project,
+    );
     assignWorkspace({
       ...current,
       project: {
@@ -316,6 +378,7 @@ export default function App() {
           imageTasks: current.project.production.imageTasks,
           plans: retainPlansOnUndo(previous, current.project),
         },
+        creation: current.project.creation,
         updatedAt: new Date().toISOString(),
         revisions: [
           ...current.project.revisions,
@@ -331,8 +394,90 @@ export default function App() {
   function persistAttempt(w: Workspace) {
     draftQueue.current = draftQueue.current
       .catch(() => {})
-      .then(() => saveDraft(w));
+      .then(() => saveDraft(w))
+      .then(() => saveLibraryBook(w));
     return draftQueue.current;
+  }
+  async function createIllustrations(options: CreationOptions) {
+    if (
+      analysisStarting.current ||
+      !workspaceRef.current ||
+      connection?.accountType !== "chatgpt"
+    )
+      return;
+    analysisStarting.current = true;
+    setAnalysisRunning(true);
+    creationPaused.current = false;
+    let cancelled = false;
+    try {
+      const w = workspaceRef.current;
+      const used =
+        w.project.production.tasks.length +
+        w.project.production.imageTasks.length +
+        w.project.creation.records.length;
+      assignWorkspace({
+        ...w,
+        project: {
+          ...w.project,
+          production: {
+            ...w.project.production,
+            requestLimit: Math.min(
+              10000,
+              Math.max(
+                w.project.production.requestLimit,
+                used + options.requestLimit,
+              ),
+            ),
+          },
+        },
+      });
+      await runCreation(options, {
+        get: () => workspaceRef.current,
+        set: assignWorkspace,
+        persist: persistAttempt,
+        registered: (record) => {
+          cancelled ||= activeAnalysis.current?.cancel || false;
+          activeAnalysis.current = {
+            taskId: record.id,
+            requestId: record.requestId,
+            cancel: cancelled,
+          };
+        },
+        cancelled: () =>
+          creationPaused.current ||
+          cancelled ||
+          activeAnalysis.current?.cancel ||
+          false,
+        progress: setCreationProgress,
+        verified: (kind, model) =>
+          setConnection((c) =>
+            c
+              ? {
+                  ...c,
+                  ...(kind === "text"
+                    ? {
+                        verifiedTextModels: [
+                          ...new Set([...(c.verifiedTextModels || []), model]),
+                        ],
+                      }
+                    : {
+                        verifiedImageModels: [
+                          ...new Set([...(c.verifiedImageModels || []), model]),
+                        ],
+                      }),
+                }
+              : c,
+          ),
+      });
+    } catch (error) {
+      setCreationProgress(
+        error instanceof Error ? error.message : "创作未完成。",
+      );
+    } finally {
+      activeAnalysis.current = null;
+      analysisStarting.current = false;
+      setAnalysisRunning(false);
+    }
   }
   function performAttempt(initial: Workspace, attempt: PreparedAttempt) {
     return executeAttempt(initial, attempt, {
@@ -617,7 +762,9 @@ export default function App() {
   function installWorkspace(next: Workspace) {
     assignWorkspace({
       ...next,
-      project: recoverPlans(recoverImages(recoverAnalysis(next.project))),
+      project: recoverPlans(
+        recoverCreation(recoverImages(recoverAnalysis(next.project))),
+      ),
     });
     setChapterId(next.project.chapters[0].id);
     setHistory([]);
@@ -626,6 +773,7 @@ export default function App() {
     setSearch("");
     setInspectorTab("design");
     setModal(null);
+    if (surface !== "studio") setSurface("reader");
   }
   async function prepareSourceUpdate(name: string, bytes: Uint8Array) {
     (document.activeElement as HTMLElement | null)?.blur();
@@ -680,20 +828,32 @@ export default function App() {
     );
   }
   async function acceptFile(name: string, bytes: Uint8Array) {
+    if (analysisStarting.current) {
+      notify("请等待或暂停制作后再切换书籍。", true);
+      return;
+    }
     await run(
       name.toLowerCase().endsWith(".bookloom")
         ? "正在打开项目…"
         : "正在导入小说…",
       async () => {
+        const previous = workspaceRef.current;
+        if (previous) {
+          await draftQueue.current.catch(() => {});
+          await saveLibraryBook(previous);
+        }
         const next = name.toLowerCase().endsWith(".bookloom")
           ? await openWorkspace(bytes)
           : await importNovel(name, bytes, encoding, setBusy);
+        await saveLibraryBook(next);
+        setLibraryRevision((n) => n + 1);
         installWorkspace(next);
-        notify(
-          name.toLowerCase().endsWith(".bookloom")
-            ? "项目已打开"
-            : `已导入 ${next.project.chapters.length} 个章节`,
-        );
+        if (surface === "studio")
+          notify(
+            name.toLowerCase().endsWith(".bookloom")
+              ? "项目已打开"
+              : `已导入 ${next.project.chapters.length} 个章节`,
+          );
       },
     );
   }
@@ -856,9 +1016,16 @@ export default function App() {
         } as CSSProperties)
       : {};
 
+  const isStudio = surface === "studio";
+  const isReader = surface === "reader" && !!workspace;
+
   return (
     <div
-      className={`studio ${inspector && project && view !== "analysis" ? "" : "inspector-hidden"}`}
+      className={
+        isStudio && (creationEditor || !workspace)
+          ? `studio ${inspector && project && view !== "analysis" ? "" : "inspector-hidden"}`
+          : "reading-app"
+      }
       onDragOver={(event) => {
         event.preventDefault();
         if (!busy) setDragging(true);
@@ -930,1016 +1097,714 @@ export default function App() {
               .catch(() => notify("无法读取文件。", true));
         }}
       />
-      <header className="app-header">
-        <a
-          className="brand"
-          href="#"
-          onClick={(event) => event.preventDefault()}
-          aria-label="Bookloom 工作室"
-        >
-          <span className="brand-mark">
-            <BookOpen size={20} strokeWidth={1.7} />
-          </span>
-          Bookloom
-        </a>
-        <div className="project-heading">
-          <span className="project-heading-label">制书工作室</span>
-          {project && (
-            <>
-              <span className="breadcrumb-slash">/</span>
-              <span className="project-heading-title">
-                {project.title || "未命名书籍"}
+      {isStudio && !creationEditor && workspace ? (
+        <Creation
+          workspace={workspace}
+          chapterId={chapterId}
+          onChapter={setChapterId}
+          connection={connection}
+          running={analysisRunning}
+          progress={creationProgress}
+          onRun={(options) => {
+            void createIllustrations(options);
+          }}
+          onPause={() => {
+            creationPaused.current = true;
+            void cancelAnalysis();
+          }}
+          onAccount={() => setAccountOpen(true)}
+          onLibrary={() => setSurface("library")}
+          onRead={() => setSurface("reader")}
+          onEdit={() => setCreationEditor(true)}
+          onSave={() => {
+            void saveProject();
+          }}
+          onExport={showExport}
+          onRetry={() =>
+            applyProject((p) => ({
+              ...p,
+              creation: {
+                records: p.creation.records.map((r) =>
+                  r.status === "unknown"
+                    ? {
+                        ...r,
+                        status: "cancelled",
+                        message: "已核对，允许重新请求。",
+                      }
+                    : r,
+                ),
+              },
+            }))
+          }
+        />
+      ) : isStudio ? (
+        <>
+          <header className="app-header">
+            <a
+              className="brand"
+              href="#"
+              onClick={(event) => event.preventDefault()}
+              aria-label="Bookloom 创作"
+            >
+              <span className="brand-mark">
+                <BookOpen size={20} strokeWidth={1.7} />
               </span>
-            </>
-          )}
-        </div>
-        <div className="header-actions">
-          <button
-            className="quiet-button"
-            aria-label="账户与模型"
-            onClick={() => setAccountOpen(true)}
-          >
-            <UserRound size={16} />
-            <span>账户与模型</span>
-          </button>
-          <button
-            className="quiet-button"
-            aria-label="打开项目"
-            disabled={!!busy || !loaded}
-            onClick={() =>
-              requestSwitch(() => {
-                void chooseFile("project");
-              })
-            }
-          >
-            <FolderOpen size={16} />
-            <span>打开项目</span>
-          </button>
-          {project && (
-            <>
+              Bookloom
+            </a>
+            <div className="project-heading">
               <button
                 className="quiet-button"
-                aria-label="保存项目"
-                disabled={!!busy}
+                onClick={() => setCreationEditor(false)}
+              >
+                创作
+              </button>
+              {project && (
+                <>
+                  <span className="breadcrumb-slash">/</span>
+                  <span className="project-heading-title">
+                    {project.title || "未命名书籍"}
+                  </span>
+                </>
+              )}
+            </div>
+            <div className="header-actions">
+              <button
+                className="quiet-button"
                 onClick={() => {
-                  void saveProject();
+                  setSurface("library");
+                  setLibraryRevision((n) => n + 1);
                 }}
               >
-                <Save size={16} />
-                <span>保存项目</span>
+                <BookOpen size={16} />
+                <span>书架</span>
               </button>
+              {project && (
+                <button
+                  className="quiet-button"
+                  aria-label="开始阅读"
+                  onClick={() => setSurface("reader")}
+                >
+                  <BookOpen size={16} />
+                  <span>开始阅读</span>
+                </button>
+              )}
               <button
-                className="primary-button"
-                disabled={!!busy}
-                onClick={showExport}
+                className="quiet-button"
+                aria-label="账户与模型"
+                onClick={() => setAccountOpen(true)}
               >
-                <Download size={16} />
-                导出 EPUB
+                <UserRound size={16} />
+                <span>账户与模型</span>
               </button>
-            </>
-          )}
-        </div>
-      </header>
-      <aside className="structure-panel">
-        {project ? (
-          <>
-            <div className="book-identity">
-              <div className={`mini-book ${project.templateId}`}>
-                {cover &&
-                cover.review === "confirmed" &&
-                assetAllowedAt(project, cover, null) ? (
-                  <AssetImage
-                    asset={cover}
-                    bytes={workspace?.assetBytes?.[cover.id]}
-                    alt="书籍封面"
-                  />
-                ) : (
-                  <span>{project.title.slice(0, 6)}</span>
-                )}
-              </div>
-              <div>
-                <h1 title={project.title}>{project.title || "未命名书籍"}</h1>
-                <p>{project.author || "作者待填写"}</p>
-                <span>
-                  {project.chapters.length} 章 · {wordsLabel(totalWords)}
-                </span>
-              </div>
-            </div>
-            <div className="structure-heading">
-              <h2>书籍结构</h2>
               <button
-                className="icon-button"
-                title="导入另一部小说"
-                aria-label="导入另一部小说"
-                disabled={!!busy}
+                className="quiet-button"
+                aria-label="打开项目"
+                disabled={!!busy || !loaded}
                 onClick={() =>
                   requestSwitch(() => {
-                    void chooseFile("novel");
+                    void chooseFile("project");
                   })
                 }
               >
-                <Plus size={17} />
+                <FolderOpen size={16} />
+                <span>打开项目</span>
               </button>
-            </div>
-            <label className="chapter-search">
-              <Search size={15} />
-              <input
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
-                placeholder="查找章节"
-                aria-label="查找章节"
-              />
-              {search && (
-                <button
-                  className="icon-button"
-                  aria-label="清除查找"
-                  onClick={() => setSearch("")}
-                >
-                  <X size={13} />
-                </button>
-              )}
-            </label>
-            <nav className="chapter-list" aria-label="书籍章节">
-              {filteredChapters.map((item, index) => (
-                <div key={item.id}>
-                  {item.volume &&
-                    (index === 0 ||
-                      filteredChapters[index - 1].volume !== item.volume) && (
-                      <div className="volume-heading">{item.volume}</div>
-                    )}
-                  <button
-                    className={`chapter-item ${chapter?.id === item.id ? "active" : ""}`}
-                    disabled={!!busy}
-                    onClick={() => selectChapter(item.id)}
-                    aria-current={chapter?.id === item.id ? "page" : undefined}
-                  >
-                    <span className="chapter-order">
-                      {chapterStats.get(item.id)?.order}
-                    </span>
-                    <span className="chapter-item-text">
-                      <strong>{item.title || "未命名章节"}</strong>
-                      <span>
-                        {wordsLabel(chapterStats.get(item.id)?.words ?? 0)}
-                      </span>
-                    </span>
-                    {!item.blocks.length && (
-                      <span title="正文为空" className="empty-chapter-dot" />
-                    )}
-                  </button>
-                </div>
-              ))}
-              {!filteredChapters.length && (
-                <p className="search-empty">没有找到章节</p>
-              )}
-            </nav>
-            <div className="structure-footer">
-              <FileText size={14} />
-              <span title={project.source.name}>{project.source.name}</span>
-              <button
-                className="icon-button"
-                title="查看书籍信息"
-                aria-label="查看书籍信息"
-                onClick={() => {
-                  setInspector(true);
-                  setInspectorTab("book");
-                }}
-              >
-                <Info size={15} />
-              </button>
-            </div>
-          </>
-        ) : (
-          <>
-            <div className="structure-heading empty-structure-heading">
-              <h2>书籍结构</h2>
-            </div>
-            <div className="structure-placeholder">
-              <FileText size={22} strokeWidth={1.3} />
-              <p>导入后，章节会显示在这里。</p>
-            </div>
-            <div className="sidebar-bottom">
-              <BookOpen size={15} />
-              <span>一本书，从这里开始。</span>
-            </div>
-          </>
-        )}
-      </aside>
-
-      <main className="workspace">
-        {project && chapter ? (
-          <>
-            <div className="workspace-toolbar">
-              <div className="view-tabs" aria-label="编辑视图">
-                {(
-                  [
-                    ["reading", "阅读预览"],
-                    ["editing", "正文编辑"],
-                    ["original", "原文对照"],
-                    ["analysis", "小说设定"],
-                  ] as const
-                ).map(([mode, label]) => (
-                  <button
-                    key={mode}
-                    className={view === mode ? "active" : ""}
-                    aria-pressed={view === mode}
-                    onClick={() => setView(mode)}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-              <div className="workspace-actions">
-                <button
-                  className="quiet-button sample-button"
-                  disabled={!!busy}
-                  onClick={() => {
-                    void makeSample();
-                  }}
-                >
-                  <BookOpen size={15} />
-                  制作样章
-                </button>
-                <button
-                  className="icon-button"
-                  title="撤销上一步"
-                  aria-label="撤销上一步"
-                  disabled={!history.length || !!busy}
-                  onClick={undo}
-                >
-                  <Undo2 size={16} />
-                </button>
-                <button
-                  className="icon-button"
-                  aria-label={inspector ? "隐藏设置" : "显示设置"}
-                  onClick={() => setInspector(!inspector)}
-                >
-                  {inspector ? (
-                    <PanelRightClose size={17} />
-                  ) : (
-                    <PanelRightOpen size={17} />
-                  )}
-                </button>
-              </div>
-            </div>
-            <div className="chapter-context">
-              <div>
-                <span>
-                  {view === "epub"
-                    ? "EPUB 样章"
-                    : `第 ${Math.max(chapterIndex, 0) + 1} / ${project.chapters.length} 章`}
-                </span>
-                <strong>{chapter.title}</strong>
-              </div>
-              <div className="chapter-navigation">
-                <button
-                  className="icon-button"
-                  aria-label="上一章"
-                  disabled={chapterIndex <= 0}
-                  onClick={() =>
-                    selectChapter(project.chapters[chapterIndex - 1].id)
-                  }
-                >
-                  <ChevronLeft size={17} />
-                </button>
-                <button
-                  className="icon-button"
-                  aria-label="下一章"
-                  disabled={chapterIndex >= project.chapters.length - 1}
-                  onClick={() =>
-                    selectChapter(project.chapters[chapterIndex + 1].id)
-                  }
-                >
-                  <ChevronRight size={17} />
-                </button>
-              </div>
-            </div>
-            <div
-              className={`workspace-scroll ${view}`}
-              ref={scrollRef}
-              style={bookStyle}
-            >
-              {view === "analysis" ? (
-                <AnalysisPanel
-                  workspace={workspace!}
-                  onSaveDiagram={async (id, version, png) => {
-                    const initial = workspaceRef.current;
-                    if (
-                      !initial ||
-                      initial.project.diagrams.find((d) => d.id === id)
-                        ?.version !== version
-                    )
-                      throw new Error("图已变化，请重新核对后出图。");
-                    const { saveDiagramImage } =
-                      await import("./core/diagrams");
-                    const next = await saveDiagramImage(initial, id, png, true);
-                    if (workspaceRef.current !== initial)
-                      throw new Error("项目已变化，请重新核对后出图。");
-                    setHistory((history) => [
-                      ...history.slice(-19),
-                      initial.project,
-                    ]);
-                    assignWorkspace(next);
-                    notify("图已插入正文，可在插图面板调整位置。");
-                  }}
-                  project={project}
-                  chapter={chapter}
-                  onImportReference={importReference}
-                  onRebindReference={rebindReference}
-                  onPlanImage={queueImage}
-                  onRunPlan={(id) => {
-                    void runPlan(id);
-                  }}
-                  onPausePlan={(id) => applyProject((p) => pausePlan(p, id))}
-                  onPlanEvidence={(id) => {
-                    setChapterId(id);
-                  }}
-                  onImage={(request) => {
-                    void generateImage(request);
-                  }}
-                  connection={connection}
-                  running={analysisRunning}
-                  onAccount={() => setAccountOpen(true)}
-                  onRun={(model, blockId, repeat) => {
-                    void analyseChapter(model, blockId, repeat);
-                  }}
-                  onCancel={() => {
-                    void cancelAnalysis();
-                  }}
-                  onChange={applyProject}
-                  onEvidence={(blockId) => {
-                    const sourceChapter = project.chapters.find((c) =>
-                      c.blocks.some((b) => b.id === blockId),
-                    );
-                    if (sourceChapter) {
-                      setChapterId(sourceChapter.id);
-                      setView("original");
-                    }
-                  }}
-                />
-              ) : view === "epub" && sample ? (
-                <EpubPreview
-                  bytes={sample}
-                  onError={(message) => {
-                    notify(message, true);
-                    setView("reading");
-                  }}
-                />
-              ) : view === "reading" ? (
-                <article className="book-page">
-                  <div className="page-running-head">{project.title}</div>
-                  {chapter.volume && (
-                    <p className="book-volume">{chapter.volume}</p>
-                  )}
-                  <h2>{chapter.title}</h2>
-                  <div className="chapter-ornament" aria-hidden="true">
-                    {design?.ornament}
-                  </div>
-                  <IllustratedChapterBody
-                    project={project}
-                    chapter={chapter}
-                    assetBytes={workspace?.assetBytes}
-                    visibleBlocks={visibleBlocks}
-                  />
-                  {!chapter.blocks.length && (
-                    <p className="empty-text">
-                      此章节没有正文，可与下一章合并。
-                    </p>
-                  )}
-                  {visibleBlocks < chapter.blocks.length && (
-                    <button
-                      className="load-more"
-                      onClick={() => setVisibleBlocks(visibleBlocks + 160)}
-                    >
-                      继续显示正文（剩余 {chapter.blocks.length - visibleBlocks}{" "}
-                      段）
-                    </button>
-                  )}
-                  <div className="page-end">
-                    · {Math.max(chapterIndex, 0) + 1} ·
-                  </div>
-                </article>
-              ) : view === "editing" ? (
-                <div className="text-editor">
-                  <div className="chapter-edit-heading">
-                    <label>
-                      章节标题
-                      <input
-                        key={chapter.id + ":title:" + chapter.title}
-                        defaultValue={chapter.title}
-                        aria-label="章节标题"
-                        maxLength={500}
-                        disabled={!!busy}
-                        onBlur={(event) => {
-                          if (event.target.value !== chapter.title)
-                            commit("修改章节标题", (draft) => {
-                              draft.chapters.find(
-                                (item) => item.id === chapter.id,
-                              )!.title = event.target.value;
-                            });
-                        }}
-                      />
-                    </label>
-                    <label>
-                      所属卷
-                      <input
-                        key={chapter.id + ":volume:" + chapter.volume}
-                        defaultValue={chapter.volume}
-                        placeholder="未分卷"
-                        aria-label="所属卷"
-                        maxLength={500}
-                        disabled={!!busy}
-                        onBlur={(event) => {
-                          if (event.target.value !== chapter.volume)
-                            commit("修改所属卷", (draft) => {
-                              draft.chapters.find(
-                                (item) => item.id === chapter.id,
-                              )!.volume = event.target.value;
-                            });
-                        }}
-                      />
-                    </label>
-                  </div>
-                  <div className="editor-tools">
-                    <button
-                      className="quiet-button"
-                      disabled={!!busy || chapterIndex <= 0}
-                      onClick={() =>
-                        applyProject((current) =>
-                          moveChapter(current, chapter.id, -1),
-                        )
-                      }
-                    >
-                      <ArrowUp size={14} />
-                      上移
-                    </button>
-                    <button
-                      className="quiet-button"
-                      disabled={
-                        !!busy || chapterIndex >= project.chapters.length - 1
-                      }
-                      onClick={() =>
-                        applyProject((current) =>
-                          moveChapter(current, chapter.id, 1),
-                        )
-                      }
-                    >
-                      <ArrowDown size={14} />
-                      下移
-                    </button>
-                    <button
-                      className="quiet-button"
-                      disabled={
-                        !!busy || chapterIndex >= project.chapters.length - 1
-                      }
-                      onClick={() =>
-                        applyProject((current) =>
-                          mergeNext(current, chapter.id),
-                        )
-                      }
-                    >
-                      合并下一章
-                    </button>
-                    <button
-                      className="quiet-button clean-button"
-                      disabled={!!busy}
-                      onClick={() => setModal("clean")}
-                    >
-                      清理空格
-                      {changes.length > 0 && <span>{changes.length}</span>}
-                    </button>
-                  </div>
-                  <p className="editor-hint">
-                    编辑正文；从段落旁的剪刀按钮拆分章节。
-                  </p>
-                  {chapter.blocks
-                    .slice(0, visibleBlocks)
-                    .map((block, index) => (
-                      <ParagraphEditor
-                        key={block.id}
-                        block={block}
-                        index={index}
-                        disabled={!!busy}
-                        onChange={(text) => changeBlock(block.id, text)}
-                        onSplit={() => {
-                          setSplitBlockId(block.id);
-                          setSplitTitle("新章节");
-                          setModal("split");
-                        }}
-                      />
-                    ))}
-                  {visibleBlocks < chapter.blocks.length && (
-                    <button
-                      className="load-more"
-                      onClick={() => setVisibleBlocks(visibleBlocks + 160)}
-                    >
-                      继续显示正文
-                    </button>
-                  )}
-                </div>
-              ) : (
-                <div className="source-comparison">
-                  <div className="comparison-heading">
-                    <span>导入原文</span>
-                    <span>当前正文</span>
-                  </div>
-                  {chapter.blocks
-                    .slice(0, visibleBlocks)
-                    .map((block, index) => (
-                      <div
-                        className={`comparison-row ${block.text !== block.sourceText ? "changed" : ""}`}
-                        key={block.id}
-                      >
-                        <div>
-                          <small>{index + 1}</small>
-                          <p>{block.sourceText}</p>
-                        </div>
-                        <div>
-                          <p>{block.text}</p>
-                          {block.text !== block.sourceText && (
-                            <button
-                              className="quiet-button"
-                              disabled={!!busy}
-                              onClick={() =>
-                                changeBlock(block.id, block.sourceText)
-                              }
-                            >
-                              恢复本段原文
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    ))}
-                  {visibleBlocks < chapter.blocks.length && (
-                    <button
-                      className="load-more"
-                      onClick={() => setVisibleBlocks(visibleBlocks + 160)}
-                    >
-                      继续显示正文
-                    </button>
-                  )}
-                  <p className="comparison-note">
-                    原始文件保存在项目中。EPUB
-                    原文按段落提取，原有排版可从原始文件查看。
-                  </p>
+              {project && (
+                <>
                   <button
                     className="quiet-button"
+                    aria-label="保存项目"
+                    disabled={!!busy}
                     onClick={() => {
-                      void run("正在导出原始文件…", async () => {
-                        await saveFile(
-                          project.source.name,
-                          workspace!.sourceBytes,
-                          project.source.format,
-                        );
-                      });
+                      void saveProject();
                     }}
                   >
-                    <Download size={14} />
-                    导出原始文件
+                    <Save size={16} />
+                    <span>保存项目</span>
                   </button>
-                </div>
+                  <button
+                    className="primary-button"
+                    disabled={!!busy}
+                    onClick={showExport}
+                  >
+                    <Download size={16} />
+                    导出 EPUB
+                  </button>
+                </>
               )}
             </div>
-            <footer className="workspace-footer">
-              <span>
-                {chapter.blocks.length} 段 ·{" "}
-                {wordsLabel(chapterStats.get(chapter.id)?.words ?? 0)}
-              </span>
-              <span
-                className={draftStatus.includes("失败") ? "status-error" : ""}
-                aria-live="polite"
-              >
-                {busy ? (
-                  <>
-                    <LoaderCircle size={13} className="spinner" />
-                    {busy}
-                  </>
-                ) : (
-                  <>
-                    <span className="status-dot" />
-                    {draftStatus}
-                  </>
-                )}
-              </span>
-            </footer>
-          </>
-        ) : (
-          <div className="welcome">
-            <div className="welcome-paper" aria-hidden="true">
-              <div className="welcome-paper-title">Bookloom</div>
-              <div className="welcome-paper-rule" />
-              <div className="welcome-paper-lines">
-                {Array.from({ length: 7 }, (_, index) => (
-                  <i key={index} />
-                ))}
-              </div>
-              <div className="welcome-paper-footer">✦</div>
-            </div>
-            <div className="welcome-content">
-              <span className="welcome-eyebrow">小说制书工作室</span>
-              <h1>从一部小说开始</h1>
-              <p>整理章节，选好排版，制作属于你的电子书。</p>
-              <button
-                className="primary-button import-button"
-                disabled={!!busy || !loaded}
-                onClick={() => {
-                  void chooseFile("novel");
-                }}
-              >
-                {busy ? (
-                  <LoaderCircle size={17} className="spinner" />
-                ) : (
-                  <Upload size={17} />
-                )}
-                导入小说
-              </button>
-              <span className="import-formats">
-                TXT / EPUB · 也可以拖入文件
-              </span>
-              <label className="encoding-select">
-                文本编码
-                <select
-                  value={encoding}
-                  onChange={(event) => setEncoding(event.target.value)}
-                >
-                  <option value="auto">自动识别</option>
-                  <option value="utf-8">UTF-8</option>
-                  <option value="gb18030">GB18030 / GBK</option>
-                  <option value="utf-16le">UTF-16 LE</option>
-                  <option value="utf-16be">UTF-16 BE</option>
-                </select>
-              </label>
-              <button
-                className="demo-button"
-                disabled={!!busy || !loaded}
-                onClick={() => {
-                  void acceptFile(
-                    "潮汐来信（示例）.txt",
-                    new TextEncoder().encode(demoText),
-                  );
-                }}
-              >
-                打开示例小说
-                <ChevronRight size={14} />
-              </button>
-            </div>
-          </div>
-        )}
-      </main>
-
-      {project && inspector && view !== "analysis" && (
-        <aside className="inspector">
-          <div className="inspector-tabs">
-            {(
-              [
-                ["design", Settings2, "排版"],
-                ["media", Images, "插图"],
-                ["book", Info, "书籍"],
-                ["history", History, "记录"],
-              ] as const
-            ).map(([tab, Icon, label]) => (
-              <button
-                key={tab}
-                className={inspectorTab === tab ? "active" : ""}
-                aria-pressed={inspectorTab === tab}
-                onClick={() => setInspectorTab(tab)}
-              >
-                <Icon size={15} />
-                {label}
-              </button>
-            ))}
-            <button
-              className="icon-button inspector-close"
-              aria-label="关闭设置"
-              onClick={() => setInspector(false)}
-            >
-              <X size={16} />
-            </button>
-          </div>
-          <div className="inspector-body">
-            {inspectorTab === "design" ? (
-              <fieldset disabled={!!busy}>
-                <div className="inspector-section">
-                  <h2>阅读模板</h2>
-                  <div
-                    className="template-list"
-                    role="group"
-                    aria-label="阅读模板"
+          </header>
+          <aside className="structure-panel">
+            {project ? (
+              <>
+                <div className="book-identity">
+                  <div className={`mini-book ${project.templateId}`}>
+                    {cover &&
+                    cover.review === "confirmed" &&
+                    assetAllowedAt(project, cover, null) ? (
+                      <AssetImage
+                        asset={cover}
+                        bytes={workspace?.assetBytes?.[cover.id]}
+                        alt="书籍封面"
+                      />
+                    ) : (
+                      <span>{project.title.slice(0, 6)}</span>
+                    )}
+                  </div>
+                  <div>
+                    <h1 title={project.title}>
+                      {project.title || "未命名书籍"}
+                    </h1>
+                    <p>{project.author || "作者待填写"}</p>
+                    <span>
+                      {project.chapters.length} 章 · {wordsLabel(totalWords)}
+                    </span>
+                  </div>
+                </div>
+                <div className="structure-heading">
+                  <h2>书籍结构</h2>
+                  <button
+                    className="icon-button"
+                    title="导入另一部小说"
+                    aria-label="导入另一部小说"
+                    disabled={!!busy}
+                    onClick={() =>
+                      requestSwitch(() => {
+                        void chooseFile("novel");
+                      })
+                    }
                   >
-                    {templates.map((template) => (
+                    <Plus size={17} />
+                  </button>
+                </div>
+                <label className="chapter-search">
+                  <Search size={15} />
+                  <input
+                    value={search}
+                    onChange={(event) => setSearch(event.target.value)}
+                    placeholder="查找章节"
+                    aria-label="查找章节"
+                  />
+                  {search && (
+                    <button
+                      className="icon-button"
+                      aria-label="清除查找"
+                      onClick={() => setSearch("")}
+                    >
+                      <X size={13} />
+                    </button>
+                  )}
+                </label>
+                <nav className="chapter-list" aria-label="书籍章节">
+                  {filteredChapters.map((item, index) => (
+                    <div key={item.id}>
+                      {item.volume &&
+                        (index === 0 ||
+                          filteredChapters[index - 1].volume !==
+                            item.volume) && (
+                          <div className="volume-heading">{item.volume}</div>
+                        )}
                       <button
-                        key={template.id}
-                        className={`template-choice ${template.id === project.templateId && !project.stylePack ? "selected" : ""}`}
-                        aria-pressed={
-                          template.id === project.templateId &&
-                          !project.stylePack
+                        className={`chapter-item ${chapter?.id === item.id ? "active" : ""}`}
+                        disabled={!!busy}
+                        onClick={() => selectChapter(item.id)}
+                        aria-current={
+                          chapter?.id === item.id ? "page" : undefined
                         }
-                        onClick={() => {
-                          if (
-                            template.id !== project.templateId ||
-                            project.stylePack
-                          )
-                            commit("更换阅读模板", (draft) => {
-                              draft.templateId = template.id;
-                              draft.stylePack = undefined;
-                            });
-                        }}
                       >
-                        <span
-                          className="template-swatch"
-                          style={{
-                            background: template.paper,
-                            color: template.ink,
-                            fontFamily: template.font,
-                          }}
-                        >
-                          文<span />
+                        <span className="chapter-order">
+                          {chapterStats.get(item.id)?.order}
                         </span>
-                        <span>
-                          <strong>{template.name}</strong>
-                          <small>{template.description}</small>
+                        <span className="chapter-item-text">
+                          <strong>{item.title || "未命名章节"}</strong>
+                          <span>
+                            {wordsLabel(chapterStats.get(item.id)?.words ?? 0)}
+                          </span>
                         </span>
-                        {project.templateId === template.id &&
-                          !project.stylePack && <Check size={15} />}
+                        {!item.blocks.length && (
+                          <span
+                            title="正文为空"
+                            className="empty-chapter-dot"
+                          />
+                        )}
+                      </button>
+                    </div>
+                  ))}
+                  {!filteredChapters.length && (
+                    <p className="search-empty">没有找到章节</p>
+                  )}
+                </nav>
+                <div className="structure-footer">
+                  <FileText size={14} />
+                  <span title={project.source.name}>{project.source.name}</span>
+                  <button
+                    className="icon-button"
+                    title="查看书籍信息"
+                    aria-label="查看书籍信息"
+                    onClick={() => {
+                      setInspector(true);
+                      setInspectorTab("book");
+                    }}
+                  >
+                    <Info size={15} />
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="structure-heading empty-structure-heading">
+                  <h2>书籍结构</h2>
+                </div>
+                <div className="structure-placeholder">
+                  <FileText size={22} strokeWidth={1.3} />
+                  <p>导入后，章节会显示在这里。</p>
+                </div>
+              </>
+            )}
+          </aside>
+
+          <main className="workspace">
+            {project && chapter ? (
+              <>
+                <div className="workspace-toolbar">
+                  <div className="view-tabs" aria-label="编辑视图">
+                    {(
+                      [
+                        ["reading", "阅读预览"],
+                        ["editing", "正文编辑"],
+                        ["original", "原文对照"],
+                        ["analysis", "小说设定"],
+                      ] as const
+                    ).map(([mode, label]) => (
+                      <button
+                        key={mode}
+                        className={view === mode ? "active" : ""}
+                        aria-pressed={view === mode}
+                        onClick={() => setView(mode)}
+                      >
+                        {label}
                       </button>
                     ))}
                   </div>
-                </div>
-                <StylePanel
-                  project={project}
-                  busy={!!busy}
-                  run={run}
-                  onApply={(pack) =>
-                    applyProject((current) => applyStylePack(current, pack))
-                  }
-                />
-                <div className="inspector-section">
-                  <h2>正文排版</h2>
-                  <label className="range-label">
-                    字号<span>{project.typography.fontSize} px</span>
-                    <input
-                      type="range"
-                      aria-label="字号"
-                      min="14"
-                      max="26"
-                      value={project.typography.fontSize}
-                      onChange={(event) =>
-                        commit("调整字号", (draft) => {
-                          draft.typography.fontSize = Number(
-                            event.target.value,
-                          );
-                        })
-                      }
-                    />
-                  </label>
-                  <label className="range-label">
-                    行距<span>{project.typography.lineHeight.toFixed(1)}</span>
-                    <input
-                      type="range"
-                      aria-label="行距"
-                      min="1.4"
-                      max="2.4"
-                      step="0.1"
-                      value={project.typography.lineHeight}
-                      onChange={(event) =>
-                        commit("调整行距", (draft) => {
-                          draft.typography.lineHeight = Number(
-                            event.target.value,
-                          );
-                        })
-                      }
-                    />
-                  </label>
-                  <label className="select-label">
-                    段落间距
-                    <select
-                      aria-label="段落间距"
-                      value={project.typography.paragraphGap}
-                      onChange={(event) =>
-                        commit("调整段落间距", (draft) => {
-                          draft.typography.paragraphGap = Number(
-                            event.target.value,
-                          );
-                        })
-                      }
-                    >
-                      <option value="0">紧凑</option>
-                      <option value="0.3">适中</option>
-                      <option value="0.6">舒展</option>
-                      <option value="1">宽松</option>
-                    </select>
-                  </label>
-                  <label className="checkbox-label">
-                    <input
-                      type="checkbox"
-                      checked={project.typography.indent}
-                      onChange={(event) =>
-                        commit("调整首行缩进", (draft) => {
-                          draft.typography.indent = event.target.checked;
-                        })
-                      }
-                    />
-                    首行缩进两字
-                  </label>
-                </div>
-                <div className="inspector-section sample-section">
-                  <h2>先看一章</h2>
-                  <p>将当前章节制作成 EPUB，检查实际阅读效果。</p>
-                  <button
-                    className="secondary-button"
-                    onClick={() => {
-                      void makeSample();
-                    }}
-                  >
-                    <BookOpen size={15} />
-                    制作样章
-                  </button>
-                </div>
-              </fieldset>
-            ) : inspectorTab === "media" && workspace && chapter ? (
-              <MediaPanel
-                workspace={workspace}
-                chapter={chapter}
-                busy={!!busy}
-                run={run}
-                getWorkspace={() => workspaceRef.current!}
-                onChange={commit}
-                onProject={applyProject}
-                onWorkspace={(next) => {
-                  const current = workspaceRef.current;
-                  if (current)
-                    setHistory((previous) => [
-                      ...previous.slice(-19),
-                      current.project,
-                    ]);
-                  assignWorkspace(next);
-                }}
-              />
-            ) : inspectorTab === "book" ? (
-              <fieldset disabled={!!busy}>
-                <div className="inspector-section">
-                  <h2>书籍信息</h2>
-                  <label className="field-label">
-                    书名
-                    <input
-                      key={project.id + ":title:" + project.title}
-                      aria-label="书名"
-                      defaultValue={project.title}
-                      maxLength={500}
-                      onBlur={(event) => {
-                        if (event.target.value !== project.title)
-                          commit("修改书名", (draft) => {
-                            draft.title = event.target.value;
-                          });
+                  <div className="workspace-actions">
+                    <button
+                      className="quiet-button sample-button"
+                      disabled={!!busy}
+                      onClick={() => {
+                        void makeSample();
                       }}
-                    />
-                  </label>
-                  <label className="field-label">
-                    作者
-                    <input
-                      key={project.id + ":author:" + project.author}
-                      aria-label="作者"
-                      defaultValue={project.author}
-                      placeholder="待填写"
-                      maxLength={500}
-                      onBlur={(event) => {
-                        if (event.target.value !== project.author)
-                          commit("修改作者", (draft) => {
-                            draft.author = event.target.value;
-                          });
-                      }}
-                    />
-                  </label>
-                  <label className="field-label">
-                    语言
-                    <select
-                      aria-label="语言"
-                      value={project.language}
-                      onChange={(event) =>
-                        commit("修改书籍语言", (draft) => {
-                          draft.language = event.target
-                            .value as Project["language"];
-                        })
-                      }
                     >
-                      <option value="zh-CN">简体中文</option>
-                      <option value="zh-TW">繁体中文</option>
-                      <option value="en">English</option>
-                      {!["zh-CN", "zh-TW", "en"].includes(project.language) && (
-                        <option value={project.language}>
-                          {project.language === "und"
-                            ? "语言待确认"
-                            : project.language}
-                        </option>
+                      <BookOpen size={15} />
+                      制作样章
+                    </button>
+                    <button
+                      className="icon-button"
+                      title="撤销上一步"
+                      aria-label="撤销上一步"
+                      disabled={!history.length || !!busy}
+                      onClick={undo}
+                    >
+                      <Undo2 size={16} />
+                    </button>
+                    <button
+                      className="icon-button"
+                      aria-label={inspector ? "隐藏设置" : "显示设置"}
+                      onClick={() => setInspector(!inspector)}
+                    >
+                      {inspector ? (
+                        <PanelRightClose size={17} />
+                      ) : (
+                        <PanelRightOpen size={17} />
                       )}
-                    </select>
-                  </label>
+                    </button>
+                  </div>
                 </div>
-                <div className="inspector-section">
-                  <h2>原始文件</h2>
-                  <dl className="source-details">
-                    <dt>文件</dt>
-                    <dd>{project.source.name}</dd>
-                    <dt>编码</dt>
-                    <dd>{project.source.encoding}</dd>
-                    <dt>大小</dt>
-                    <dd>{(project.source.byteLength / 1024).toFixed(1)} KB</dd>
-                    <dt>导入</dt>
-                    <dd>{dateLabel(project.createdAt)}</dd>
-                  </dl>
-                  <details className="fingerprint">
-                    <summary>来源指纹</summary>
-                    <code>{project.source.sha256}</code>
-                  </details>
-                  <button
-                    className="quiet-button original-download"
-                    onClick={() => {
-                      void run("正在导出原始文件…", async () => {
-                        await saveFile(
-                          project.source.name,
-                          workspace!.sourceBytes,
-                          project.source.format,
+                <div className="chapter-context">
+                  <div>
+                    <span>
+                      {view === "epub"
+                        ? "EPUB 样章"
+                        : `第 ${Math.max(chapterIndex, 0) + 1} / ${project.chapters.length} 章`}
+                    </span>
+                    <strong>{chapter.title}</strong>
+                  </div>
+                  <div className="chapter-navigation">
+                    <button
+                      className="icon-button"
+                      aria-label="上一章"
+                      disabled={chapterIndex <= 0}
+                      onClick={() =>
+                        selectChapter(project.chapters[chapterIndex - 1].id)
+                      }
+                    >
+                      <ChevronLeft size={17} />
+                    </button>
+                    <button
+                      className="icon-button"
+                      aria-label="下一章"
+                      disabled={chapterIndex >= project.chapters.length - 1}
+                      onClick={() =>
+                        selectChapter(project.chapters[chapterIndex + 1].id)
+                      }
+                    >
+                      <ChevronRight size={17} />
+                    </button>
+                  </div>
+                </div>
+                <div
+                  className={`workspace-scroll ${view}`}
+                  ref={scrollRef}
+                  style={bookStyle}
+                >
+                  {view === "analysis" ? (
+                    <AnalysisPanel
+                      workspace={workspace!}
+                      onSaveDiagram={async (id, version, png) => {
+                        const initial = workspaceRef.current;
+                        if (
+                          !initial ||
+                          initial.project.diagrams.find((d) => d.id === id)
+                            ?.version !== version
+                        )
+                          throw new Error("图已变化，请重新核对后出图。");
+                        const { saveDiagramImage } =
+                          await import("./core/diagrams");
+                        const next = await saveDiagramImage(
+                          initial,
+                          id,
+                          png,
+                          true,
                         );
-                      });
-                    }}
-                  >
-                    <Download size={14} />
-                    导出原始文件
-                  </button>
-                  {project.importWarnings.map((warning) => (
-                    <p className="import-warning" key={warning}>
-                      {warning}
-                    </p>
-                  ))}
-                </div>
-                <div className="inspector-section">
-                  <h2>原文更新</h2>
-                  <button
-                    className="secondary-button"
-                    disabled={!!busy || analysisRunning}
-                    onClick={() => void chooseSourceUpdate()}
-                  >
-                    <Upload size={14} />
-                    更新或追加小说
-                  </button>
-                  {!!project.sourceHistory.length && (
-                    <ol className="activity-list">
-                      {project.sourceHistory
-                        .slice()
-                        .reverse()
-                        .map((record) => (
-                          <li key={record.id}>
-                            <strong>{record.source.name}</strong>
-                            <span>
-                              {dateLabel(record.at)} ·{" "}
-                              {record.mode === "append"
-                                ? "局部追加"
-                                : "全书新版"}
-                              {record.id === project.sourceHeadId &&
-                                " · 当前对照来源"}
-                            </span>
-                            <small>
-                              新增 {record.summary.added} · 修改{" "}
-                              {record.summary.changed} · 删除{" "}
-                              {record.summary.removed}
-                            </small>
-                            <button
-                              className="quiet-button"
-                              aria-label={`导出来源版本 ${record.source.name}`}
-                              onClick={() =>
-                                void run("正在导出来源版本…", async () => {
-                                  const bytes =
-                                    record.source.sha256 ===
-                                    project.source.sha256
-                                      ? workspace!.sourceBytes
-                                      : workspace!.sourceFiles?.[
-                                          record.source.sha256
-                                        ];
-                                  if (!bytes)
-                                    throw new Error(
-                                      "来源版本文件缺失，请重新打开项目。",
-                                    );
-                                  await saveFile(
-                                    record.source.name,
-                                    bytes,
-                                    record.source.format,
-                                  );
-                                })
-                              }
-                            >
-                              <Download size={13} />
-                              导出此版原文
-                            </button>
-                          </li>
+                        if (workspaceRef.current !== initial)
+                          throw new Error("项目已变化，请重新核对后出图。");
+                        setHistory((history) => [
+                          ...history.slice(-19),
+                          initial.project,
+                        ]);
+                        assignWorkspace(next);
+                        notify("图已插入正文，可在插图面板调整位置。");
+                      }}
+                      project={project}
+                      chapter={chapter}
+                      onImportReference={importReference}
+                      onRebindReference={rebindReference}
+                      onPlanImage={queueImage}
+                      onRunPlan={(id) => {
+                        void runPlan(id);
+                      }}
+                      onPausePlan={(id) =>
+                        applyProject((p) => pausePlan(p, id))
+                      }
+                      onPlanEvidence={(id) => {
+                        setChapterId(id);
+                      }}
+                      onImage={(request) => {
+                        void generateImage(request);
+                      }}
+                      connection={connection}
+                      running={analysisRunning}
+                      onAccount={() => setAccountOpen(true)}
+                      onRun={(model, blockId, repeat) => {
+                        void analyseChapter(model, blockId, repeat);
+                      }}
+                      onCancel={() => {
+                        void cancelAnalysis();
+                      }}
+                      onChange={applyProject}
+                      onEvidence={(blockId) => {
+                        const sourceChapter = project.chapters.find((c) =>
+                          c.blocks.some((b) => b.id === blockId),
+                        );
+                        if (sourceChapter) {
+                          setChapterId(sourceChapter.id);
+                          setView("original");
+                        }
+                      }}
+                    />
+                  ) : view === "epub" && sample ? (
+                    <EpubPreview
+                      bytes={sample}
+                      onError={(message) => {
+                        notify(message, true);
+                        setView("reading");
+                      }}
+                    />
+                  ) : view === "reading" ? (
+                    <article className="book-page">
+                      <div className="page-running-head">{project.title}</div>
+                      {chapter.volume && (
+                        <p className="book-volume">{chapter.volume}</p>
+                      )}
+                      <h2>{chapter.title}</h2>
+                      <div className="chapter-ornament" aria-hidden="true">
+                        {design?.ornament}
+                      </div>
+                      <IllustratedChapterBody
+                        project={project}
+                        chapter={chapter}
+                        assetBytes={workspace?.assetBytes}
+                        visibleBlocks={visibleBlocks}
+                      />
+                      {!chapter.blocks.length && (
+                        <p className="empty-text">
+                          此章节没有正文，可与下一章合并。
+                        </p>
+                      )}
+                      {visibleBlocks < chapter.blocks.length && (
+                        <button
+                          className="load-more"
+                          onClick={() => setVisibleBlocks(visibleBlocks + 160)}
+                        >
+                          继续显示正文（剩余{" "}
+                          {chapter.blocks.length - visibleBlocks} 段）
+                        </button>
+                      )}
+                      <div className="page-end">
+                        · {Math.max(chapterIndex, 0) + 1} ·
+                      </div>
+                    </article>
+                  ) : view === "editing" ? (
+                    <div className="text-editor">
+                      <div className="chapter-edit-heading">
+                        <label>
+                          章节标题
+                          <input
+                            key={chapter.id + ":title:" + chapter.title}
+                            defaultValue={chapter.title}
+                            aria-label="章节标题"
+                            maxLength={500}
+                            disabled={!!busy}
+                            onBlur={(event) => {
+                              if (event.target.value !== chapter.title)
+                                commit("修改章节标题", (draft) => {
+                                  draft.chapters.find(
+                                    (item) => item.id === chapter.id,
+                                  )!.title = event.target.value;
+                                });
+                            }}
+                          />
+                        </label>
+                        <label>
+                          所属卷
+                          <input
+                            key={chapter.id + ":volume:" + chapter.volume}
+                            defaultValue={chapter.volume}
+                            placeholder="未分卷"
+                            aria-label="所属卷"
+                            maxLength={500}
+                            disabled={!!busy}
+                            onBlur={(event) => {
+                              if (event.target.value !== chapter.volume)
+                                commit("修改所属卷", (draft) => {
+                                  draft.chapters.find(
+                                    (item) => item.id === chapter.id,
+                                  )!.volume = event.target.value;
+                                });
+                            }}
+                          />
+                        </label>
+                      </div>
+                      <div className="editor-tools">
+                        <button
+                          className="quiet-button"
+                          disabled={!!busy || chapterIndex <= 0}
+                          onClick={() =>
+                            applyProject((current) =>
+                              moveChapter(current, chapter.id, -1),
+                            )
+                          }
+                        >
+                          <ArrowUp size={14} />
+                          上移
+                        </button>
+                        <button
+                          className="quiet-button"
+                          disabled={
+                            !!busy ||
+                            chapterIndex >= project.chapters.length - 1
+                          }
+                          onClick={() =>
+                            applyProject((current) =>
+                              moveChapter(current, chapter.id, 1),
+                            )
+                          }
+                        >
+                          <ArrowDown size={14} />
+                          下移
+                        </button>
+                        <button
+                          className="quiet-button"
+                          disabled={
+                            !!busy ||
+                            chapterIndex >= project.chapters.length - 1
+                          }
+                          onClick={() =>
+                            applyProject((current) =>
+                              mergeNext(current, chapter.id),
+                            )
+                          }
+                        >
+                          合并下一章
+                        </button>
+                        <button
+                          className="quiet-button clean-button"
+                          disabled={!!busy}
+                          onClick={() => setModal("clean")}
+                        >
+                          清理空格
+                          {changes.length > 0 && <span>{changes.length}</span>}
+                        </button>
+                      </div>
+                      <p className="editor-hint">
+                        编辑正文；从段落旁的剪刀按钮拆分章节。
+                      </p>
+                      {chapter.blocks
+                        .slice(0, visibleBlocks)
+                        .map((block, index) => (
+                          <ParagraphEditor
+                            key={block.id}
+                            block={block}
+                            index={index}
+                            disabled={!!busy}
+                            onChange={(text) => changeBlock(block.id, text)}
+                            onSplit={() => {
+                              setSplitBlockId(block.id);
+                              setSplitTitle("新章节");
+                              setModal("split");
+                            }}
+                          />
                         ))}
-                    </ol>
+                      {visibleBlocks < chapter.blocks.length && (
+                        <button
+                          className="load-more"
+                          onClick={() => setVisibleBlocks(visibleBlocks + 160)}
+                        >
+                          继续显示正文
+                        </button>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="source-comparison">
+                      <div className="comparison-heading">
+                        <span>导入原文</span>
+                        <span>当前正文</span>
+                      </div>
+                      {chapter.blocks
+                        .slice(0, visibleBlocks)
+                        .map((block, index) => (
+                          <div
+                            className={`comparison-row ${block.text !== block.sourceText ? "changed" : ""}`}
+                            key={block.id}
+                          >
+                            <div>
+                              <small>{index + 1}</small>
+                              <p>{block.sourceText}</p>
+                            </div>
+                            <div>
+                              <p>{block.text}</p>
+                              {block.text !== block.sourceText && (
+                                <button
+                                  className="quiet-button"
+                                  disabled={!!busy}
+                                  onClick={() =>
+                                    changeBlock(block.id, block.sourceText)
+                                  }
+                                >
+                                  恢复本段原文
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      {visibleBlocks < chapter.blocks.length && (
+                        <button
+                          className="load-more"
+                          onClick={() => setVisibleBlocks(visibleBlocks + 160)}
+                        >
+                          继续显示正文
+                        </button>
+                      )}
+                      <p className="comparison-note">
+                        原始文件保存在项目中。EPUB
+                        原文按段落提取，原有排版可从原始文件查看。
+                      </p>
+                      <button
+                        className="quiet-button"
+                        onClick={() => {
+                          void run("正在导出原始文件…", async () => {
+                            await saveFile(
+                              project.source.name,
+                              workspace!.sourceBytes,
+                              project.source.format,
+                            );
+                          });
+                        }}
+                      >
+                        <Download size={14} />
+                        导出原始文件
+                      </button>
+                    </div>
                   )}
                 </div>
-                <div className="inspector-section">
-                  <h2>导入另一部小说</h2>
-                  <label className="field-label">
-                    TXT 编码
+                <footer className="workspace-footer">
+                  <span>
+                    {chapter.blocks.length} 段 ·{" "}
+                    {wordsLabel(chapterStats.get(chapter.id)?.words ?? 0)}
+                  </span>
+                  <span
+                    className={
+                      draftStatus.includes("失败") ? "status-error" : ""
+                    }
+                    aria-live="polite"
+                  >
+                    {busy ? (
+                      <>
+                        <LoaderCircle size={13} className="spinner" />
+                        {busy}
+                      </>
+                    ) : (
+                      <>
+                        <span className="status-dot" />
+                        {draftStatus}
+                      </>
+                    )}
+                  </span>
+                </footer>
+              </>
+            ) : (
+              <div className="welcome">
+                <div className="welcome-paper" aria-hidden="true">
+                  <div className="welcome-paper-title">Bookloom</div>
+                  <div className="welcome-paper-rule" />
+                  <div className="welcome-paper-lines">
+                    {Array.from({ length: 7 }, (_, index) => (
+                      <i key={index} />
+                    ))}
+                  </div>
+                  <div className="welcome-paper-footer">✦</div>
+                </div>
+                <div className="welcome-content">
+                  <h1>创作</h1>
+                  <button
+                    className="primary-button import-button"
+                    disabled={!!busy || !loaded}
+                    onClick={() => {
+                      void chooseFile("novel");
+                    }}
+                  >
+                    {busy ? (
+                      <LoaderCircle size={17} className="spinner" />
+                    ) : (
+                      <Upload size={17} />
+                    )}
+                    导入小说
+                  </button>
+                  <span className="import-formats">
+                    TXT / EPUB · 也可以拖入文件
+                  </span>
+                  <label className="encoding-select">
+                    文本编码
                     <select
-                      aria-label="TXT 编码"
                       value={encoding}
                       onChange={(event) => setEncoding(event.target.value)}
                     >
@@ -1951,72 +1816,542 @@ export default function App() {
                     </select>
                   </label>
                   <button
-                    className="secondary-button"
-                    onClick={() =>
-                      requestSwitch(() => {
-                        void chooseFile("novel");
-                      })
-                    }
+                    className="demo-button"
+                    disabled={!!busy || !loaded}
+                    onClick={() => {
+                      void acceptFile(
+                        "潮汐来信（示例）.txt",
+                        new TextEncoder().encode(demoText),
+                      );
+                    }}
                   >
-                    <Upload size={14} />
-                    导入小说
+                    打开示例小说
+                    <ChevronRight size={14} />
                   </button>
                 </div>
-              </fieldset>
-            ) : (
-              <>
-                <div className="inspector-section">
-                  <h2>导出记录</h2>
-                  {!project.exports.length ? (
-                    <p className="inspector-empty">导出的版本会记录在这里。</p>
-                  ) : (
-                    <ol className="activity-list">
-                      {project.exports
-                        .slice()
-                        .reverse()
-                        .map((item) => (
-                          <li key={item.id}>
-                            <strong>{item.fileName}</strong>
-                            <span>
-                              {dateLabel(item.at)} · {item.chapterIds.length} 章
-                            </span>
-                            <small>
-                              {item.stylePack
-                                ? `${item.stylePack.name} ${item.stylePack.version}`
-                                : templateFor(item.templateId).name}
-                            </small>
-                          </li>
-                        ))}
-                    </ol>
-                  )}
-                </div>
-                <div className="inspector-section">
-                  <h2>编辑记录</h2>
-                  {!project.revisions.length ? (
-                    <p className="inspector-empty">尚未修改正文或排版。</p>
-                  ) : (
-                    <ol className="activity-list">
-                      {project.revisions
-                        .slice(-80)
-                        .reverse()
-                        .map((item) => (
-                          <li key={item.id}>
-                            <strong>{item.label}</strong>
-                            <span>{dateLabel(item.at)}</span>
-                          </li>
-                        ))}
-                    </ol>
-                  )}
-                </div>
-              </>
+              </div>
             )}
-          </div>
-          <div className="inspector-bottom">
-            {project.source.format.toUpperCase()} → EPUB 3
-          </div>
-        </aside>
+          </main>
+
+          {project && inspector && view !== "analysis" && (
+            <aside className="inspector">
+              <div className="inspector-tabs">
+                {(
+                  [
+                    ["design", Settings2, "排版"],
+                    ["media", Images, "插图"],
+                    ["book", Info, "书籍"],
+                    ["history", History, "记录"],
+                  ] as const
+                ).map(([tab, Icon, label]) => (
+                  <button
+                    key={tab}
+                    className={inspectorTab === tab ? "active" : ""}
+                    aria-pressed={inspectorTab === tab}
+                    onClick={() => setInspectorTab(tab)}
+                  >
+                    <Icon size={15} />
+                    {label}
+                  </button>
+                ))}
+                <button
+                  className="icon-button inspector-close"
+                  aria-label="关闭设置"
+                  onClick={() => setInspector(false)}
+                >
+                  <X size={16} />
+                </button>
+              </div>
+              <div className="inspector-body">
+                {inspectorTab === "design" ? (
+                  <fieldset disabled={!!busy}>
+                    <div className="inspector-section">
+                      <h2>阅读模板</h2>
+                      <div
+                        className="template-list"
+                        role="group"
+                        aria-label="阅读模板"
+                      >
+                        {templates.map((template) => (
+                          <button
+                            key={template.id}
+                            className={`template-choice ${template.id === project.templateId && !project.stylePack ? "selected" : ""}`}
+                            aria-pressed={
+                              template.id === project.templateId &&
+                              !project.stylePack
+                            }
+                            onClick={() => {
+                              if (
+                                template.id !== project.templateId ||
+                                project.stylePack
+                              )
+                                commit("更换阅读模板", (draft) => {
+                                  draft.templateId = template.id;
+                                  draft.stylePack = undefined;
+                                });
+                            }}
+                          >
+                            <span
+                              className="template-swatch"
+                              style={{
+                                background: template.paper,
+                                color: template.ink,
+                                fontFamily: template.font,
+                              }}
+                            >
+                              文<span />
+                            </span>
+                            <span>
+                              <strong>{template.name}</strong>
+                              <small>{template.description}</small>
+                            </span>
+                            {project.templateId === template.id &&
+                              !project.stylePack && <Check size={15} />}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <StylePanel
+                      project={project}
+                      busy={!!busy}
+                      run={run}
+                      onApply={(pack) =>
+                        applyProject((current) => applyStylePack(current, pack))
+                      }
+                    />
+                    <div className="inspector-section">
+                      <h2>正文排版</h2>
+                      <label className="range-label">
+                        字号<span>{project.typography.fontSize} px</span>
+                        <input
+                          type="range"
+                          aria-label="字号"
+                          min="14"
+                          max="26"
+                          value={project.typography.fontSize}
+                          onChange={(event) =>
+                            commit("调整字号", (draft) => {
+                              draft.typography.fontSize = Number(
+                                event.target.value,
+                              );
+                            })
+                          }
+                        />
+                      </label>
+                      <label className="range-label">
+                        行距
+                        <span>{project.typography.lineHeight.toFixed(1)}</span>
+                        <input
+                          type="range"
+                          aria-label="行距"
+                          min="1.4"
+                          max="2.4"
+                          step="0.1"
+                          value={project.typography.lineHeight}
+                          onChange={(event) =>
+                            commit("调整行距", (draft) => {
+                              draft.typography.lineHeight = Number(
+                                event.target.value,
+                              );
+                            })
+                          }
+                        />
+                      </label>
+                      <label className="select-label">
+                        段落间距
+                        <select
+                          aria-label="段落间距"
+                          value={project.typography.paragraphGap}
+                          onChange={(event) =>
+                            commit("调整段落间距", (draft) => {
+                              draft.typography.paragraphGap = Number(
+                                event.target.value,
+                              );
+                            })
+                          }
+                        >
+                          <option value="0">紧凑</option>
+                          <option value="0.3">适中</option>
+                          <option value="0.6">舒展</option>
+                          <option value="1">宽松</option>
+                        </select>
+                      </label>
+                      <label className="checkbox-label">
+                        <input
+                          type="checkbox"
+                          checked={project.typography.indent}
+                          onChange={(event) =>
+                            commit("调整首行缩进", (draft) => {
+                              draft.typography.indent = event.target.checked;
+                            })
+                          }
+                        />
+                        首行缩进两字
+                      </label>
+                    </div>
+                    <div className="inspector-section sample-section">
+                      <h2>先看一章</h2>
+                      <p>将当前章节制作成 EPUB，检查实际阅读效果。</p>
+                      <button
+                        className="secondary-button"
+                        onClick={() => {
+                          void makeSample();
+                        }}
+                      >
+                        <BookOpen size={15} />
+                        制作样章
+                      </button>
+                    </div>
+                  </fieldset>
+                ) : inspectorTab === "media" && workspace && chapter ? (
+                  <MediaPanel
+                    workspace={workspace}
+                    chapter={chapter}
+                    busy={!!busy}
+                    run={run}
+                    getWorkspace={() => workspaceRef.current!}
+                    onChange={commit}
+                    onProject={applyProject}
+                    onWorkspace={(next) => {
+                      const current = workspaceRef.current;
+                      if (current)
+                        setHistory((previous) => [
+                          ...previous.slice(-19),
+                          current.project,
+                        ]);
+                      assignWorkspace(next);
+                    }}
+                  />
+                ) : inspectorTab === "book" ? (
+                  <fieldset disabled={!!busy}>
+                    <div className="inspector-section">
+                      <h2>书籍信息</h2>
+                      <label className="field-label">
+                        书名
+                        <input
+                          key={project.id + ":title:" + project.title}
+                          aria-label="书名"
+                          defaultValue={project.title}
+                          maxLength={500}
+                          onBlur={(event) => {
+                            if (event.target.value !== project.title)
+                              commit("修改书名", (draft) => {
+                                draft.title = event.target.value;
+                              });
+                          }}
+                        />
+                      </label>
+                      <label className="field-label">
+                        作者
+                        <input
+                          key={project.id + ":author:" + project.author}
+                          aria-label="作者"
+                          defaultValue={project.author}
+                          placeholder="待填写"
+                          maxLength={500}
+                          onBlur={(event) => {
+                            if (event.target.value !== project.author)
+                              commit("修改作者", (draft) => {
+                                draft.author = event.target.value;
+                              });
+                          }}
+                        />
+                      </label>
+                      <label className="field-label">
+                        语言
+                        <select
+                          aria-label="语言"
+                          value={project.language}
+                          onChange={(event) =>
+                            commit("修改书籍语言", (draft) => {
+                              draft.language = event.target
+                                .value as Project["language"];
+                            })
+                          }
+                        >
+                          <option value="zh-CN">简体中文</option>
+                          <option value="zh-TW">繁体中文</option>
+                          <option value="en">English</option>
+                          {!["zh-CN", "zh-TW", "en"].includes(
+                            project.language,
+                          ) && (
+                            <option value={project.language}>
+                              {project.language === "und"
+                                ? "语言待确认"
+                                : project.language}
+                            </option>
+                          )}
+                        </select>
+                      </label>
+                    </div>
+                    <div className="inspector-section">
+                      <h2>原始文件</h2>
+                      <dl className="source-details">
+                        <dt>文件</dt>
+                        <dd>{project.source.name}</dd>
+                        <dt>编码</dt>
+                        <dd>{project.source.encoding}</dd>
+                        <dt>大小</dt>
+                        <dd>
+                          {(project.source.byteLength / 1024).toFixed(1)} KB
+                        </dd>
+                        <dt>导入</dt>
+                        <dd>{dateLabel(project.createdAt)}</dd>
+                      </dl>
+                      <details className="fingerprint">
+                        <summary>来源指纹</summary>
+                        <code>{project.source.sha256}</code>
+                      </details>
+                      <button
+                        className="quiet-button original-download"
+                        onClick={() => {
+                          void run("正在导出原始文件…", async () => {
+                            await saveFile(
+                              project.source.name,
+                              workspace!.sourceBytes,
+                              project.source.format,
+                            );
+                          });
+                        }}
+                      >
+                        <Download size={14} />
+                        导出原始文件
+                      </button>
+                      {project.importWarnings.map((warning) => (
+                        <p className="import-warning" key={warning}>
+                          {warning}
+                        </p>
+                      ))}
+                    </div>
+                    <div className="inspector-section">
+                      <h2>原文更新</h2>
+                      <button
+                        className="secondary-button"
+                        disabled={!!busy || analysisRunning}
+                        onClick={() => void chooseSourceUpdate()}
+                      >
+                        <Upload size={14} />
+                        更新或追加小说
+                      </button>
+                      {!!project.sourceHistory.length && (
+                        <ol className="activity-list">
+                          {project.sourceHistory
+                            .slice()
+                            .reverse()
+                            .map((record) => (
+                              <li key={record.id}>
+                                <strong>{record.source.name}</strong>
+                                <span>
+                                  {dateLabel(record.at)} ·{" "}
+                                  {record.mode === "append"
+                                    ? "局部追加"
+                                    : "全书新版"}
+                                  {record.id === project.sourceHeadId &&
+                                    " · 当前对照来源"}
+                                </span>
+                                <small>
+                                  新增 {record.summary.added} · 修改{" "}
+                                  {record.summary.changed} · 删除{" "}
+                                  {record.summary.removed}
+                                </small>
+                                <button
+                                  className="quiet-button"
+                                  aria-label={`导出来源版本 ${record.source.name}`}
+                                  onClick={() =>
+                                    void run("正在导出来源版本…", async () => {
+                                      const bytes =
+                                        record.source.sha256 ===
+                                        project.source.sha256
+                                          ? workspace!.sourceBytes
+                                          : workspace!.sourceFiles?.[
+                                              record.source.sha256
+                                            ];
+                                      if (!bytes)
+                                        throw new Error(
+                                          "来源版本文件缺失，请重新打开项目。",
+                                        );
+                                      await saveFile(
+                                        record.source.name,
+                                        bytes,
+                                        record.source.format,
+                                      );
+                                    })
+                                  }
+                                >
+                                  <Download size={13} />
+                                  导出此版原文
+                                </button>
+                              </li>
+                            ))}
+                        </ol>
+                      )}
+                    </div>
+                    <div className="inspector-section">
+                      <h2>导入另一部小说</h2>
+                      <label className="field-label">
+                        TXT 编码
+                        <select
+                          aria-label="TXT 编码"
+                          value={encoding}
+                          onChange={(event) => setEncoding(event.target.value)}
+                        >
+                          <option value="auto">自动识别</option>
+                          <option value="utf-8">UTF-8</option>
+                          <option value="gb18030">GB18030 / GBK</option>
+                          <option value="utf-16le">UTF-16 LE</option>
+                          <option value="utf-16be">UTF-16 BE</option>
+                        </select>
+                      </label>
+                      <button
+                        className="secondary-button"
+                        onClick={() =>
+                          requestSwitch(() => {
+                            void chooseFile("novel");
+                          })
+                        }
+                      >
+                        <Upload size={14} />
+                        导入小说
+                      </button>
+                    </div>
+                  </fieldset>
+                ) : (
+                  <>
+                    <div className="inspector-section">
+                      <h2>导出记录</h2>
+                      {!project.exports.length ? (
+                        <p className="inspector-empty">
+                          导出的版本会记录在这里。
+                        </p>
+                      ) : (
+                        <ol className="activity-list">
+                          {project.exports
+                            .slice()
+                            .reverse()
+                            .map((item) => (
+                              <li key={item.id}>
+                                <strong>{item.fileName}</strong>
+                                <span>
+                                  {dateLabel(item.at)} ·{" "}
+                                  {item.chapterIds.length} 章
+                                </span>
+                                <small>
+                                  {item.stylePack
+                                    ? `${item.stylePack.name} ${item.stylePack.version}`
+                                    : templateFor(item.templateId).name}
+                                </small>
+                              </li>
+                            ))}
+                        </ol>
+                      )}
+                    </div>
+                    <div className="inspector-section">
+                      <h2>编辑记录</h2>
+                      {!project.revisions.length ? (
+                        <p className="inspector-empty">尚未修改正文或排版。</p>
+                      ) : (
+                        <ol className="activity-list">
+                          {project.revisions
+                            .slice(-80)
+                            .reverse()
+                            .map((item) => (
+                              <li key={item.id}>
+                                <strong>{item.label}</strong>
+                                <span>{dateLabel(item.at)}</span>
+                              </li>
+                            ))}
+                        </ol>
+                      )}
+                    </div>
+                  </>
+                )}
+              </div>
+              <div className="inspector-bottom">
+                {project.source.format.toUpperCase()} → EPUB 3
+              </div>
+            </aside>
+          )}
+        </>
+      ) : isReader ? (
+        <Reader
+          key={workspace!.project.id}
+          workspace={workspace!}
+          initialChapterId={chapterId}
+          onLibrary={() => {
+            setSurface("library");
+            setLibraryRevision((n) => n + 1);
+          }}
+          onStudio={(id) => {
+            setChapterId(id);
+            setCreationEditor(false);
+            setSurface("studio");
+          }}
+          onError={readerError}
+        />
+      ) : (
+        <Library
+          currentId={project?.id}
+          revision={libraryRevision}
+          busy={busy}
+          loaded={loaded}
+          encoding={encoding}
+          onEncoding={setEncoding}
+          onImport={() => {
+            void chooseFile("novel");
+          }}
+          onOpenProject={() => {
+            void chooseFile("project");
+          }}
+          onDemo={() => {
+            void acceptFile(
+              "潮汐来信（示例）.txt",
+              new TextEncoder().encode(demoText),
+            );
+          }}
+          onError={readerError}
+          onOpen={(id) => {
+            if (project?.id === id) {
+              setSurface("reader");
+              return;
+            }
+            if (analysisStarting.current) {
+              notify("请暂停制作后再切换书籍。", true);
+              return;
+            }
+            void run("正在打开书籍…", async () => {
+              await draftQueue.current.catch(() => {});
+              if (workspaceRef.current)
+                await saveLibraryBook(workspaceRef.current);
+              installWorkspace(await openLibraryBook(id));
+            });
+          }}
+          onRemove={async (id) => {
+            if (
+              workspaceRef.current?.project.id === id &&
+              analysisStarting.current
+            )
+              throw new Error("请等待或暂停制作后再移除这本书。");
+            if (workspaceRef.current?.project.id === id) {
+              workspaceRef.current = undefined;
+              setWorkspace(undefined);
+              await draftQueue.current.catch(() => {});
+              await clearDraft();
+              try {
+                localStorage.removeItem("bookloom-active-book");
+              } catch {
+                /* Removal also works without preference storage. */
+              }
+            }
+          }}
+        />
       )}
 
+      {!isStudio && busy && (
+        <div className="reader-busy" role="status">
+          <LoaderCircle size={14} className="spinner" />
+          {busy}
+        </div>
+      )}
       {feedback && (
         <div
           className={`feedback ${feedback.error ? "error" : ""}`}

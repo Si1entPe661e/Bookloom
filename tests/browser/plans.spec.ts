@@ -99,7 +99,7 @@ async function setup(
 }
 async function connect(page: Page) {
   await page.getByRole("button", { name: "账户与模型", exact: true }).click();
-  await page.getByRole("button", { name: "连接 Codex", exact: true }).click();
+  await page.getByRole("button", { name: "连接 ChatGPT", exact: true }).click();
   await expect(
     page.getByText("已连接 ChatGPT 订阅账户。", { exact: true }),
   ).toBeVisible();
@@ -296,4 +296,43 @@ test("image plans wait for a verified sample and retain candidates for review", 
   await page.getByRole("button", { name: "继续计划", exact: true }).click();
   await expect(page.locator(".plan-heading")).toContainText("等待审阅");
   expect(await calls(page, "codex_generate")).toBe(2);
+});
+
+// Existing workflow checks explicitly exercise the production workspace.
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem("bookloom-surface", "studio");
+    localStorage.setItem("bookloom-creation-editor", "true");
+  });
+});
+
+test("the shelf retains a book with an in-flight production request until that request finishes", async ({
+  page,
+}) => {
+  await setup(page, "deferred");
+  await plan(page);
+  await page.getByRole("button", { name: "执行计划", exact: true }).click();
+  await expect.poll(() => calls(page)).toBe(1);
+  await page.getByRole("button", { name: "书架", exact: true }).click();
+  await page.getByRole("button", { name: "移除《雨舟》", exact: true }).click();
+  await page.getByRole("button", { name: "移除书籍", exact: true }).click();
+  await expect(page.getByRole("alert")).toContainText(
+    "请等待或暂停制作后再移除这本书。",
+  );
+  await expect(page.locator(".shelf-book")).toHaveCount(1);
+  await page.getByRole("button", { name: "取消", exact: true }).click();
+  await page.getByRole("button", { name: "阅读《雨舟》", exact: true }).click();
+  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await page.getByLabel("更多操作").click();
+  await page.getByRole("button", { name: "编辑", exact: true }).click();
+  await page.getByRole("button", { name: "小说设定", exact: true }).click();
+  await page.getByRole("tab", { name: "制作计划", exact: true }).click();
+  await page.getByRole("button", { name: "暂停后续任务", exact: true }).click();
+  await page.evaluate(() =>
+    (window as unknown as { finishBatch: () => void }).finishBatch(),
+  );
+  await expect(
+    page.getByRole("button", { name: "继续计划", exact: true }),
+  ).toBeEnabled();
+  expect(await calls(page)).toBe(1);
 });

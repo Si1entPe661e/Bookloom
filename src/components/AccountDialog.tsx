@@ -75,7 +75,7 @@ export default function AccountDialog({
     <Dialog title="账户与模型" onClose={onClose}>
       <div className="dialog-body account-body">
         <div className="account-heading">
-          <h3>ChatGPT / Codex</h3>
+          <h3>ChatGPT</h3>
           <span>
             {connection?.accountType === "chatgpt" ? "已登录" : "未登录"}
           </span>
@@ -84,7 +84,6 @@ export default function AccountDialog({
           <p>请在 Bookloom 桌面版连接订阅账户。</p>
         ) : (
           <>
-            <p>使用 Codex CLI 的官方登录，凭证由系统凭证存储管理。</p>
             <details>
               <summary>Codex 路径</summary>
               <label className="field-label">
@@ -104,7 +103,7 @@ export default function AccountDialog({
                 onClick={() => void connect()}
               >
                 {busy ? <LoaderCircle size={15} className="spin" /> : null}
-                {connection ? "刷新连接" : "连接 Codex"}
+                {connection ? "刷新连接" : "连接 ChatGPT"}
               </button>
               {connection && connection.accountType !== "chatgpt" && (
                 <button
@@ -136,7 +135,7 @@ export default function AccountDialog({
             <dd>
               {connection?.accountType === "chatgpt"
                 ? connection.verifiedTextModels?.length
-                  ? "已验证章节分析"
+                  ? "已验证文本分析"
                   : "可提交分析 · 首次使用待验证"
                 : "待连接"}
             </dd>
@@ -154,11 +153,6 @@ export default function AccountDialog({
             <dd>{usageLabel(connection)}</dd>
           </div>
         </dl>
-        {connection?.models.length ? (
-          <p className="muted">
-            已获取 {connection.models.length} 个模型。制作时选择使用的模型。
-          </p>
-        ) : null}
       </div>
       <footer className="dialog-actions">
         <button className="secondary-button" onClick={onClose}>

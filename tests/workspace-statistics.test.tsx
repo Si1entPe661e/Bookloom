@@ -12,9 +12,15 @@ vi.mock("../src/core/project", async (original) => ({
   saveDraft: vi.fn().mockResolvedValue(undefined),
 }));
 
+vi.mock("../src/core/library", () => ({
+  saveLibraryBook: vi.fn().mockResolvedValue(undefined),
+}));
+
 afterEach(() => vi.restoreAllMocks());
 
 it("keeps chapter word counts when only the view or inspector changes", async () => {
+  localStorage.setItem("bookloom-surface", "studio");
+  localStorage.setItem("bookloom-creation-editor", "true");
   const text = Array.from(
     { length: 30 },
     (_, i) =>
@@ -63,6 +69,9 @@ it("keeps chapter word counts when only the view or inspector changes", async ()
   } finally {
     await act(async () => root.unmount());
     container.remove();
+    localStorage.removeItem("bookloom-surface");
+    localStorage.removeItem("bookloom-creation-editor");
+    localStorage.removeItem("bookloom-active-book");
     if (scrollTo)
       Object.defineProperty(HTMLElement.prototype, "scrollTo", scrollTo);
     else Reflect.deleteProperty(HTMLElement.prototype, "scrollTo");

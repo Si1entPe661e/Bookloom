@@ -1,3 +1,4 @@
+import { projectSchema } from "../src/core/model";
 import { describe, expect, it } from "vitest";
 import { reviewFact } from "../src/core/analysis";
 import {
@@ -208,7 +209,9 @@ describe("grounded editable book diagrams", () => {
     saved.project.illustrations[0].review = "confirmed";
     saved.project.illustrations[0].caption = "同行的伙伴";
     const reopened = await openWorkspace(await serializeWorkspace(saved));
-    expect(reopened.project.schemaVersion).toBe(8);
+    expect(reopened.project.schemaVersion).toBe(
+      projectSchema.shape.schemaVersion.value,
+    );
     expect(reopened.project.diagrams).toEqual(saved.project.diagrams);
     expect(
       illustrationReady(reopened.project, reopened.project.illustrations[0]),

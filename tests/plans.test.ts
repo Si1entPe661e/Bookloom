@@ -1,3 +1,4 @@
+import { projectSchema } from "../src/core/model";
 import { expect, it } from "vitest";
 import { importNovel } from "../src/core/import";
 import {
@@ -286,7 +287,9 @@ it("updates changed source explicitly, preserves previous attempts through undo 
   const reopened = await openWorkspace(
     await serializeWorkspace({ ...w, project: p }),
   );
-  expect(reopened.project.schemaVersion).toBe(8);
+  expect(reopened.project.schemaVersion).toBe(
+    projectSchema.shape.schemaVersion.value,
+  );
   expect(reopened.project.production.plans).toEqual(p.production.plans);
   expect(reopened.project.production.tasks).toHaveLength(1);
 });

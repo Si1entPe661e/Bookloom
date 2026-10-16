@@ -1,6 +1,8 @@
 # Bookloom
 
-面向个人使用的小说制书工作室，目标平台为 macOS 和 Windows。产品方向见 [design/](design/README.md)。
+面向个人使用的小说阅读与创作工具，目标平台为 macOS 和 Windows。产品方向见 [design/](design/README.md)。
+
+阅读端参照 Readest，支持本地多书书架、单／双页和滚动阅读、目录与全文搜索、主题排版、进度恢复、书签、高亮和笔记导出。
 
 当前实现了基础制书闭环、本地风格包、人工带图样章、人物状态与参考审阅，以及 ChatGPT / Codex 连接、有原文依据的设定审阅与批量制作计划：TXT／EPUB 导入、正文编辑、模板与风格交换、图片审阅、暂停／恢复、新版原文比较与连载追加、真实 EPUB 预览、可迁移项目与 EPUB 3 导出。完整设计的落实状态见 [开发清单](design/10-delivery-checklist.md)。
 
@@ -19,7 +21,7 @@ npm run desktop:dev
 npm run dev
 ```
 
-打开 `http://127.0.0.1:1420`。可导入小说，也可打开内置示例。浏览器版用于本地制书；模型连接在桌面版的「账户与模型」中完成。
+打开 `http://127.0.0.1:1420`。可导入小说，也可打开内置示例。默认进入书架；阅读工具栏可进入「创作」。浏览器版支持本地阅读和制书；模型连接在桌面版完成。
 
 ```sh
 npm run desktop:build       # 打包当前平台的桌面应用
@@ -32,7 +34,19 @@ npm run test:books          # 使用本机 test_books/ 中的两本长篇验证�
 
 浏览器回归测试在 CI 中使用 Chromium；本机未安装 Chrome 时可将 `playwright.config.ts` 的 channel 改为已安装的浏览器，或使用 Playwright 提供的 Chromium。
 
-## 使用
+## 阅读
+
+导入 TXT／EPUB 即可阅读，书籍保存在本地书架。顶部打开目录、全文搜索、书签和「Aa」阅读设置，底部跳转进度；宽屏支持双页，窄屏自动单页。阅读设置即时预览，可切换四种主题、字体、字号、字重、行距、段距、正文宽度和翻页／滚动。界面使用本地 Inter＋Noto 中文黑体，阅读正文默认霞鹜文楷屏幕版 22px；字体已随应用打包。
+
+选中文字后可高亮或写笔记，侧栏集中查看书签与笔记，笔记可导出 Markdown。`←/→`、`PageUp/PageDown` 翻页，空格向后翻页，`Shift+空格` 向前翻页，`B` 加书签，`F` 专注阅读，`Esc` 退出专注，`⌘/Ctrl+F` 搜索全书。输入框中保留正常文本操作。
+
+书架和每本项目快照保存在当前安装或浏览器的 IndexedDB，阅读记录和阅读偏好保存在 localStorage，重启后可恢复。阅读记录暂不随 `.bookloom` 项目迁移；备份使用项目文件和单独的笔记导出。EPUB 仍按现有导入规则重新排版正文，原文件中的图片和复杂版式尚未保真接入。实现与检查见 [阅读器实施记录](design/18-reader-and-library.md)。
+
+## 创作
+
+在「创作」连接 ChatGPT，选择当前章节或全书，点击「生成插图」。程序先保存全书和部分的风格、人物与地理资料，再设计场景、生成图片并检查实际画面；通过后自动插入正文。已有有效记录直接复用。模型、插入位置、地图和请求上限放在「设置」中，未通过的图片可查看原因并重新生成。真实订阅生图尚未跑通，自动流程的端到端验证使用模拟返回；实现与边界见 [自动创作实施记录](design/19-automatic-creation.md)。
+
+原有编辑工具从「更多操作 → 编辑」打开：
 
 1. 导入 TXT 或 EPUB。TXT 支持自动识别 UTF-8、带 BOM 的 UTF-16 和 GB18030，也可指定编码。
 2. 在章节列表查看结构。进入「正文编辑」可修改标题、所属卷、正文、顺序，或拆分、合并章节。空格清理先展示修改内容，确认后执行。
@@ -47,7 +61,7 @@ npm run test:books          # 使用本机 test_books/ 中的两本长篇验证�
 
 `⌘/Ctrl+S` 保存项目，`⌘/Ctrl+O` 打开项目。在正文输入框外，`⌘/Ctrl+Z` 撤销本次会话中的上一步编辑。原文对照和逐段恢复不依赖撤销栈。
 
-自动草稿保存在当前应用或浏览器的 IndexedDB，只保留当前一本书。切换书籍前可保存项目；迁移和备份使用 `.bookloom` 文件。
+当前书籍自动保存草稿，切换书籍前会保留其书架快照。迁移和备份使用 `.bookloom` 文件。
 
 ## EPUB 校验
 
@@ -69,7 +83,7 @@ npm run validate:epub -- /absolute/path/to/epubcheck.jar output/real-books
 
 测试检查 TXT 的每个非空原文行、EPUB 原目录与正文段落，并重新导入全书和样章核对内容。输出文件与统计位于 `output/real-books/`。输入目录可通过 `npm run test:books -- /path/to/test_books` 指定；普通测试和 CI 使用自建的精简回归数据，不依赖本地小说文件。
 
-`sample_projects/Sigil/` 保存 EPUB 编辑经验参考。产品重点是快速制作精排书，参考范围和处理思路见 [参考项目与真实书籍验证](design/09-reference-and-real-book-tests.md)。这两个本地资料目录与测试成品不进入 Git 提交。
+`sample_projects/Readest/` 保存阅读器界面与交互参考，`sample_projects/Sigil/` 保存 EPUB 编辑经验参考。产品重点是快速制作精排书，参考范围和处理思路见 [参考项目与真实书籍验证](design/09-reference-and-real-book-tests.md)。这两个本地资料目录与测试成品不进入 Git 提交。
 
 ## 当前边界
 
@@ -79,4 +93,4 @@ npm run validate:epub -- /absolute/path/to/epubcheck.jar output/real-books
 - 首批目标是可重排 EPUB；尚未完成 Apple Books、Kindle 转换及其他实体阅读器的兼容性验收。
 - 单个原始文件上限 80 MB；项目上限 160 MB。项目数据和会话撤销当前主要驻留内存，大书的内存与导出耗时还需专项优化。
 
-实现结构与技术取舍见 [基础实施记录](design/08-implementation.md)、[风格与图片实施记录](design/11-style-and-media-implementation.md)、[账户与分析实施记录](design/12-codex-and-analysis-implementation.md)、[人物与图片实施记录](design/13-character-and-image-implementation.md)、[人物校正与状态范围](design/14-identity-and-state-corrections.md)、[制作计划](design/15-production-plans.md)、[原文更新](design/16-source-updates.md) 和 [地图与关系图](design/17-diagrams.md)。项目 v8 自动迁移 v1–v7 文件，每张图片上限 20 MB。源代码采用 MIT 许可证；第三方依赖保留各自许可证。
+实现结构与技术取舍见 [基础实施记录](design/08-implementation.md)、[风格与图片实施记录](design/11-style-and-media-implementation.md)、[账户与分析实施记录](design/12-codex-and-analysis-implementation.md)、[人物与图片实施记录](design/13-character-and-image-implementation.md)、[人物校正与状态范围](design/14-identity-and-state-corrections.md)、[制作计划](design/15-production-plans.md)、[原文更新](design/16-source-updates.md) 和 [地图与关系图](design/17-diagrams.md)。项目 v9 自动迁移 v1–v8 文件，每张图片上限 20 MB。源代码采用 MIT 许可证；第三方依赖保留各自许可证。

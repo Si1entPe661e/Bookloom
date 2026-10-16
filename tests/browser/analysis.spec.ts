@@ -113,7 +113,7 @@ async function importAndConnect(page: Page) {
     page.getByRole("heading", { name: "第一章 初见", exact: true }),
   ).toBeVisible();
   await page.getByRole("button", { name: "账户与模型", exact: true }).click();
-  await page.getByRole("button", { name: "连接 Codex", exact: true }).click();
+  await page.getByRole("button", { name: "连接 ChatGPT", exact: true }).click();
   await expect(
     page.getByText("已连接 ChatGPT 订阅账户。", { exact: true }),
   ).toBeVisible();
@@ -263,7 +263,7 @@ test("a failed login cancellation reports a safe error and releases the dialog c
   });
   await page.goto("/");
   await page.getByRole("button", { name: "账户与模型", exact: true }).click();
-  await page.getByRole("button", { name: "连接 Codex", exact: true }).click();
+  await page.getByRole("button", { name: "连接 ChatGPT", exact: true }).click();
   await page.getByRole("button", { name: "登录 ChatGPT", exact: true }).click();
   await page.getByRole("button", { name: "取消登录", exact: true }).click();
   await expect(
@@ -667,4 +667,12 @@ test("an imported reference remains reachable after its state moves to a split i
         ).fixtureCalls.filter((c) => c.command === "codex_generate").length,
     ),
   ).toBe(0);
+});
+
+// Existing workflow checks explicitly exercise the production workspace.
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem("bookloom-surface", "studio");
+    localStorage.setItem("bookloom-creation-editor", "true");
+  });
 });

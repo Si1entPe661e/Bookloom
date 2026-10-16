@@ -1,3 +1,4 @@
+import { projectSchema } from "../src/core/model";
 import { expect, it } from "vitest";
 import { importNovel } from "../src/core/import";
 import {
@@ -321,10 +322,15 @@ it("migrates v3 projects with empty image plans and rejects unknown schema versi
     production: { requestLimit: 10, tasks: w.project.production.tasks },
   };
   expect(validateProject(v3).production.imageTasks).toEqual([]);
-  expect(validateProject(v3).schemaVersion).toBe(8);
-  expect(() => validateProject({ ...w.project, schemaVersion: 9 })).toThrow(
-    "版本",
+  expect(validateProject(v3).schemaVersion).toBe(
+    projectSchema.shape.schemaVersion.value,
   );
+  expect(() =>
+    validateProject({
+      ...w.project,
+      schemaVersion: projectSchema.shape.schemaVersion.value + 1,
+    }),
+  ).toThrow("版本");
 });
 
 it("supports imported character references without spending a model attempt and invalidates their precise dependencies", async () => {

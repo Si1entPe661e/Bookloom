@@ -1,3 +1,4 @@
+import { projectSchema } from "../../src/core/model";
 import { expect, test, type Page } from "@playwright/test";
 import { diagramFixture } from "../fixtures/diagrams";
 import { serializeWorkspace } from "../../src/core/project";
@@ -100,7 +101,7 @@ test("relationship canvas draws grounded labels, persists dragged positions and 
     page.getByText("图已插入正文，可在插图面板调整位置。", { exact: true }),
   ).toBeVisible();
   const result = await saved(page, info.outputPath("diagram.bookloom"));
-  expect(result.p.schemaVersion).toBe(8);
+  expect(result.p.schemaVersion).toBe(projectSchema.shape.schemaVersion.value);
   expect(result.p.assets[0].role).toBe("relationship");
   const a = result.p.assets[0];
   expect(a.width).toBeGreaterThan(600);
@@ -234,4 +235,12 @@ test("keyboard node adjustments survive project save and reopen", async ({
   expect(reopened.p.diagrams[0].nodes[0].x).toBe(
     after.p.diagrams[0].nodes[0].x,
   );
+});
+
+// Existing workflow checks explicitly exercise the production workspace.
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem("bookloom-surface", "studio");
+    localStorage.setItem("bookloom-creation-editor", "true");
+  });
 });

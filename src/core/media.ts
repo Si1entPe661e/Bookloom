@@ -7,6 +7,7 @@ import {
 } from "./model";
 import { revise } from "./edit";
 import { generatedAssetCurrent, generatedAssetReviewed } from "./visuals";
+import { creationAssetCurrent } from "./creation-validity";
 import {
   assetSchema,
   type ContentPosition,
@@ -130,6 +131,7 @@ export function assetAllowedAt(
 ): boolean {
   if (
     asset.knowledge === "unreviewed" ||
+    !creationAssetCurrent(project, asset.id) ||
     !generatedAssetCurrent(project, asset) ||
     !generatedAssetReviewed(project, asset)
   )

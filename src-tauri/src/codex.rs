@@ -525,9 +525,6 @@ async fn run_inner(
             return Err(BridgeError::new("invalidImage", "参考图格式不一致。"));
         }
     }
-    if !generating && !references.is_empty() {
-        return Err(BridgeError::new("invalidInput", "文本分析不使用图片。"));
-    }
     if prompt.is_empty()
         || prompt.len() > 200_000
         || serde_json::to_vec(&schema)
@@ -794,6 +791,16 @@ pub async fn analyse(
     prompt: String,
     schema: Value,
 ) -> Result<AnalysisResult, BridgeError> {
+    analyse_with_images(state, request_id, model, prompt, schema, vec![]).await
+}
+pub async fn analyse_with_images(
+    state: &CodexState,
+    request_id: String,
+    model: String,
+    prompt: String,
+    schema: Value,
+    references: Vec<String>,
+) -> Result<AnalysisResult, BridgeError> {
     if request_id.len() > 100 || request_id.is_empty() || model.is_empty() || model.len() > 150 {
         return Err(BridgeError::new("invalidInput", "分析任务无效。"));
     }
@@ -807,7 +814,15 @@ pub async fn analyse(
         .lock()
         .await
         .insert(request_id.clone(), Job::default());
-    let result = run_inner(&client, &request_id, model, prompt, Some(schema), vec![]).await;
+    let result = run_inner(
+        &client,
+        &request_id,
+        model,
+        prompt,
+        Some(schema),
+        references,
+    )
+    .await;
     client.jobs.lock().await.remove(&request_id);
     let result = result?;
     let output = result

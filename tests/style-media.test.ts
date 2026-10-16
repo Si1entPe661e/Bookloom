@@ -1,3 +1,4 @@
+import { projectSchema } from "../src/core/model";
 import { describe, expect, it } from "vitest";
 import JSZip from "jszip";
 import { importNovel } from "../src/core/import";
@@ -151,7 +152,7 @@ describe("image assets and portable project v2", () => {
       ],
     };
     const project = validateProject(legacy);
-    expect(project.schemaVersion).toBe(8);
+    expect(project.schemaVersion).toBe(projectSchema.shape.schemaVersion.value);
     expect(project.assets).toEqual([]);
     expect(project.exports[0].assetSnapshot).toEqual([]);
     expect(project.chapters).toEqual(workspace.project.chapters);

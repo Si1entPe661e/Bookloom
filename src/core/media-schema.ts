@@ -26,6 +26,15 @@ export const assetSchema = z
     createdAt: z.string().datetime(),
     source: z.string().max(1000),
     license: z.string().max(1000),
+    creation: z
+      .object({
+        recordId: z.string().uuid(),
+        criticId: z.string().uuid().nullable(),
+      })
+      .optional(),
+    styleImport: z
+      .object({ id: z.string().uuid(), materialId: z.string().uuid() })
+      .optional(),
     diagram: z
       .object({
         id: z.string().uuid(),

@@ -3,7 +3,9 @@ import type { Project } from "./model";
 export class BudgetError extends Error {}
 
 export const requestCount = (p: Project) =>
-  p.production.tasks.length + p.production.imageTasks.length;
+  p.production.tasks.length +
+  p.production.imageTasks.length +
+  p.creation.records.length;
 export const reservedRequests = (p: Project, except?: string) =>
   p.production.plans
     .filter(
@@ -21,6 +23,7 @@ export function assertCanRequest(p: Project, planId?: string) {
     [...p.production.tasks, ...p.production.imageTasks].some(
       (t) => t.status === "running",
     ) ||
+    p.creation.records.some((r) => r.status === "running") ||
     p.production.plans.some(
       (plan) => plan.status === "running" && plan.id !== planId,
     )

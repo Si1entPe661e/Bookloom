@@ -3,6 +3,8 @@ import { typographySchema, stylePackSchema } from "./style-schema";
 import { assetSchema, illustrationSchema } from "./media-schema";
 import { knowledgeSchema, productionSchema } from "./knowledge-schema";
 import { diagramSchema } from "./diagram-schema";
+import { styleImportSchema } from "./style-bundle-schema";
+import { creationSchema } from "./creation-schema";
 export { typographySchema } from "./style-schema";
 
 export const templateIds = ["press", "modern", "night"] as const;
@@ -51,7 +53,7 @@ export const sourceHistorySchema = z.object({
   }),
 });
 export const projectSchema = z.object({
-  schemaVersion: z.literal(8),
+  schemaVersion: z.literal(9),
   id: z.string().uuid(),
   title: z.string().max(500),
   author: z.string().max(500),
@@ -68,11 +70,14 @@ export const projectSchema = z.object({
   templateId: z.enum(templateIds),
   typography: typographySchema,
   stylePack: stylePackSchema.optional(),
+  styleImports: z.array(styleImportSchema).max(100).default([]),
+  activeStyleImportId: z.string().uuid().optional(),
   assets: z.array(assetSchema).max(2000).default([]),
   illustrations: z.array(illustrationSchema).max(10_000).default([]),
   coverAssetId: z.string().uuid().optional(),
   spoilerMode: z.enum(["position", "full"]).default("position"),
   diagrams: z.array(diagramSchema).max(200).default([]),
+  creation: creationSchema.default({ records: [] }),
   knowledge: knowledgeSchema.default({
     entities: [],
     visualStates: [],
@@ -177,8 +182,8 @@ export function validateProject(input: unknown): Project {
     typeof version === "number" &&
     Number.isInteger(version) &&
     version >= 1 &&
-    version <= 7
-      ? { ...(input as Record<string, unknown>), schemaVersion: 8 }
+    version <= 8
+      ? { ...(input as Record<string, unknown>), schemaVersion: 9 }
       : input;
   const parsed = projectSchema.safeParse(migrated);
   if (!parsed.success) {
@@ -259,6 +264,7 @@ export function validateProject(input: unknown): Project {
       item.requestId,
     ]),
     ...project.production.tasks.flatMap((item) => [item.id, item.requestId]),
+    ...project.creation.records.flatMap((item) => [item.id, item.requestId]),
   );
   if (new Set(ids).size !== ids.length)
     throw new Error("项目中存在重复内容位置，无法打开。");

@@ -1,3 +1,4 @@
+import { projectSchema } from "../src/core/model";
 import { expect, it } from "vitest";
 import JSZip from "jszip";
 import { importNovel } from "../src/core/import";
@@ -231,7 +232,9 @@ it("preserves source versions, rejects missing or corrupt archived files, and le
   const next = applySourceComparison(preview, selections(preview)).workspace;
   const bytes = await serializeWorkspace(next),
     reopened = await openWorkspace(bytes);
-  expect(reopened.project.schemaVersion).toBe(8);
+  expect(reopened.project.schemaVersion).toBe(
+    projectSchema.shape.schemaVersion.value,
+  );
   expect(reopened.sourceBytes).toEqual(w.sourceBytes);
   expect(
     reopened.sourceFiles?.[preview.incoming.project.source.sha256],

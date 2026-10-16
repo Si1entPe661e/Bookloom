@@ -1,4 +1,4 @@
-import { Fragment } from "react";
+import { Fragment, type ReactNode } from "react";
 import type { Chapter, Project, Workspace } from "../core/model";
 import type { Illustration } from "../core/media-schema";
 import { chapterIllustrations, illustrationReady } from "../core/media";
@@ -10,11 +10,15 @@ export default function IllustratedChapterBody({
   chapter,
   assetBytes,
   visibleBlocks,
+  renderText,
+  reader = false,
 }: {
   project: Project;
   chapter: Chapter;
   assetBytes: Workspace["assetBytes"];
   visibleBlocks: number;
+  renderText?: (text: string, blockId: string) => ReactNode;
+  reader?: boolean;
 }) {
   const positions = new Map<string, Illustration[]>();
   for (const item of chapterIllustrations(project, chapter.id)) {
@@ -48,12 +52,15 @@ export default function IllustratedChapterBody({
         <Fragment key={block.id}>
           {figures(`${block.id}:before`)}
           {block.kind === "heading" ? (
-            <h3>{block.text}</h3>
+            <h3 data-reader-block={reader ? block.id : undefined}>
+              {renderText ? renderText(block.text, block.id) : block.text}
+            </h3>
           ) : (
             <p
+              data-reader-block={reader ? block.id : undefined}
               className={`${block.kind} ${hasSourceIndent(block.text) ? "source-indent" : ""}`}
             >
-              {block.text}
+              {renderText ? renderText(block.text, block.id) : block.text}
             </p>
           )}
           {figures(`${block.id}:after`)}

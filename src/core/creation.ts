@@ -1,0 +1,432 @@
+import { z } from "zod";
+import { newId, sha256, type Project } from "./model";
+import { illustrationReady, resolvePosition } from "./media";
+import type { ContentPosition } from "./media-schema";
+import { creationRecordCurrent } from "./creation-validity";
+import { assertCanRequest } from "./budget";
+import {
+  readingOutputSchema,
+  summaryOutputSchema,
+  sceneOutputSchema,
+  critiqueOutputSchema,
+  type CreationRecord,
+  type SourceSlice,
+  type ReadingOutput,
+} from "./creation-schema";
+
+export const CREATION_VERSION = 1;
+export const creationSchemas = {
+  read: readingOutputSchema,
+  section: summaryOutputSchema,
+  book: summaryOutputSchema,
+  context: summaryOutputSchema,
+  scene: sceneOutputSchema,
+  critic: critiqueOutputSchema,
+};
+export type Observation = ReadingOutput["observations"][number] & {
+  id: string;
+  recordId: string;
+};
+// Errors that affect every remaining position stop a whole-book run.
+export class CreationStop extends Error {}
+
+type PositionIndex = {
+  lengths: number[];
+  offsets: number[];
+  blocks: Map<string, { chapter: number; index: number }>;
+};
+// Keyed by the chapter array: record and asset updates reuse it, while text
+// edits replace it. Block counts are checked once per project object in case
+// of in-place changes.
+const positionIndexes = new WeakMap<Project["chapters"], PositionIndex>();
+const checkedProjects = new WeakMap<Project, PositionIndex>();
+function positionIndex(p: Project) {
+  const checked = checkedProjects.get(p);
+  if (checked && checked === positionIndexes.get(p.chapters)) return checked;
+  const cached = positionIndexes.get(p.chapters);
+  if (
+    cached &&
+    cached.lengths.length === p.chapters.length &&
+    cached.lengths.every((n, i) => n === p.chapters[i].blocks.length)
+  ) {
+    checkedProjects.set(p, cached);
+    return cached;
+  }
+  const index: PositionIndex = { lengths: [], offsets: [], blocks: new Map() };
+  let offset = 0;
+  p.chapters.forEach((chapter, c) => {
+    index.lengths.push(chapter.blocks.length);
+    index.offsets.push(offset);
+    chapter.blocks.forEach((block, i) => {
+      if (!index.blocks.has(block.id))
+        index.blocks.set(block.id, { chapter: c, index: i });
+    });
+    offset += chapter.blocks.length * 2 + 2;
+  });
+  positionIndexes.set(p.chapters, index);
+  checkedProjects.set(p, index);
+  return index;
+}
+// Same result as resolvePosition without scanning the book for each block.
+export function locatePosition(p: Project, position: ContentPosition) {
+  if (!position.blockId) return resolvePosition(p, position);
+  const index = positionIndex(p),
+    entry = index.blocks.get(position.blockId);
+  if (!entry) return undefined;
+  const chapter = p.chapters[entry.chapter],
+    block = chapter.blocks[entry.index];
+  if (block?.id !== position.blockId) return resolvePosition(p, position);
+  return {
+    chapterId: chapter.id,
+    block,
+    ordinal:
+      index.offsets[entry.chapter] +
+      entry.index * 2 +
+      (position.edge === "after" ? 1 : 0),
+  };
+}
+
+export function bookSlices(p: Project): SourceSlice[][] {
+  const chunks: SourceSlice[][] = [];
+  for (const chapter of p.chapters) {
+    let chunk: SourceSlice[] = [],
+      length = 0;
+    for (const block of chapter.blocks) {
+      for (let start = 0; start < block.text.length;) {
+        const available = 14000 - length;
+        let end = Math.min(block.text.length, start + available);
+        if (
+          end < block.text.length &&
+          /[\uD800-\uDBFF]/.test(block.text[end - 1])
+        )
+          end--;
+        if (end <= start) {
+          chunks.push(chunk);
+          chunk = [];
+          length = 0;
+          continue;
+        }
+        const text = block.text.slice(start, end);
+        chunk.push({
+          chapterId: chapter.id,
+          blockId: block.id,
+          start,
+          text,
+          blockLength: block.text.length,
+        });
+        length += text.length;
+        start = end;
+        if (length >= 13999) {
+          chunks.push(chunk);
+          chunk = [];
+          length = 0;
+        }
+      }
+    }
+    if (chunk.length) chunks.push(chunk);
+  }
+  return chunks;
+}
+export function scopeStructure(p: Project, boundary: ContentPosition) {
+  const location = locatePosition(p, boundary);
+  if (!location) throw new Error("插入位置已不存在。");
+  const chapterIndex = p.chapters.findIndex((c) => c.id === location.chapterId);
+  return p.chapters.slice(0, chapterIndex + 1).map((c) => ({
+    chapterId: c.id,
+    blockIds: c.blocks
+      .filter(
+        (b) =>
+          (locatePosition(p, { chapterId: c.id, blockId: b.id, edge: "after" })
+            ?.ordinal ?? Infinity) <= location.ordinal,
+      )
+      .map((b) => b.id),
+  }));
+}
+export function allObservations(p: Project): Observation[] {
+  const order = new Map(
+    p.chapters.flatMap((c) => c.blocks).map((b, i) => [b.id, i]),
+  );
+  const observations = p.creation.records
+    .filter((r) => r.role === "read" && creationRecordCurrent(p, r))
+    .flatMap((r) => {
+      const parsed = readingOutputSchema.safeParse(r.result);
+      return parsed.success
+        ? parsed.data.observations.map((o, i) => ({
+            ...o,
+            id: `${r.id}:${i}`,
+            recordId: r.id,
+          }))
+        : [];
+    });
+  const lastEvidence = (o: Observation) =>
+    [...o.evidence].sort(
+      (a, b) =>
+        (order.get(b.blockId) ?? 0) - (order.get(a.blockId) ?? 0) ||
+        b.start - a.start,
+    )[0];
+  return observations.sort((a, b) => {
+    const first = lastEvidence(a),
+      second = lastEvidence(b);
+    return (
+      (order.get(first.blockId) ?? 0) - (order.get(second.blockId) ?? 0) ||
+      first.start - second.start
+    );
+  });
+}
+export function appearanceAnchors(observations: Observation[]) {
+  const anchors = new Map<string, Observation>();
+  for (const o of observations)
+    if (o.category === "appearance" && !anchors.has(`${o.subject}:${o.key}`))
+      anchors.set(`${o.subject}:${o.key}`, o);
+  return [...anchors.values()];
+}
+export function observationsAt(
+  p: Project,
+  boundary: ContentPosition,
+): Observation[] {
+  const destination = locatePosition(p, boundary);
+  if (!destination) return [];
+  return allObservations(p).filter((o) =>
+    o.evidence.every((e) => {
+      const position = locatePosition(p, {
+        chapterId: boundary.chapterId,
+        blockId: e.blockId,
+        edge: "after",
+      });
+      return (
+        !!position?.block &&
+        position.ordinal <= destination.ordinal &&
+        position.block.text.slice(e.start, e.start + e.quote.length) === e.quote
+      );
+    }),
+  );
+}
+export function safeNotes(records: CreationRecord[], allowed: Observation[]) {
+  const ids = new Set(allowed.map((o) => o.id));
+  return records.flatMap((r) => {
+    const result = summaryOutputSchema.safeParse(r.result);
+    return result.success
+      ? result.data.notes.filter((n) => n.sourceIds.every((id) => ids.has(id)))
+      : [];
+  });
+}
+export function safeNotesAt(
+  p: Project,
+  records: CreationRecord[],
+  boundary: ContentPosition,
+  allowed = observationsAt(p, boundary),
+) {
+  const destination = locatePosition(p, boundary);
+  if (!destination) return [];
+  const checked = new Map<string, boolean>(),
+    byId = new Map(p.creation.records.map((r) => [r.id, r]));
+  const safe = (record: CreationRecord): boolean => {
+    const cached = checked.get(record.id);
+    if (cached !== undefined) return cached;
+    checked.set(record.id, false);
+    const valid =
+      creationRecordCurrent(p, record) &&
+      record.slices.every((s) => {
+        const at = locatePosition(p, {
+          chapterId: s.chapterId,
+          blockId: s.blockId,
+          edge: "after",
+        });
+        return !!at && at.ordinal <= destination.ordinal;
+      }) &&
+      record.dependencies.every((id) => {
+        const dependency = byId.get(id);
+        return !!dependency && safe(dependency);
+      });
+    checked.set(record.id, valid);
+    return valid;
+  };
+  return safeNotes(records.filter(safe), allowed);
+}
+export function validateCreationOutput(
+  role: Exclude<CreationRecord["role"], "paint">,
+  value: unknown,
+  slices: SourceSlice[],
+  allowed: Observation[],
+) {
+  const parsed = creationSchemas[role].safeParse(value);
+  if (!parsed.success) throw new Error("分析结果格式不完整，未采用本次结果。");
+  const result = parsed.data;
+  if (role === "read") {
+    const output = readingOutputSchema.parse(result);
+    for (const observation of output.observations)
+      for (const e of observation.evidence) {
+        if (
+          !slices.some(
+            (s) =>
+              s.blockId === e.blockId &&
+              e.start >= s.start &&
+              e.start + e.quote.length <= s.start + s.text.length &&
+              s.text.slice(
+                e.start - s.start,
+                e.start - s.start + e.quote.length,
+              ) === e.quote,
+          )
+        )
+          throw new Error("分析依据与原文不符，结果未采用。");
+      }
+    return output;
+  }
+  const ids = new Map(allowed.map((o) => [o.id, o]));
+  const assertIds = (refs: string[]) => {
+    if (refs.some((id) => !ids.has(id)))
+      throw new Error("结果引用了范围之外的信息，已停止制作。");
+  };
+  if ("notes" in result) result.notes.forEach((n) => assertIds(n.sourceIds));
+  if ("composition" in result) {
+    assertIds(result.sourceIds);
+    for (const c of result.characters) {
+      assertIds([...c.appearanceSourceIds, ...c.stateSourceIds]);
+      for (const id of c.appearanceSourceIds)
+        if (
+          ids.get(id)?.category !== "appearance" ||
+          ids.get(id)?.subject !== c.subject
+        )
+          throw new Error("人物外貌依据不一致，已停止制作。");
+      for (const id of c.stateSourceIds)
+        if (
+          ids.get(id)?.category !== "state" ||
+          ids.get(id)?.subject !== c.subject
+        )
+          throw new Error("人物状态依据不一致，已停止制作。");
+      const localStates = allowed.filter(
+        (o) =>
+          o.subject === c.subject &&
+          o.category === "state" &&
+          o.evidence.some((e) =>
+            slices.some(
+              (s) =>
+                s.blockId === e.blockId &&
+                e.start >= s.start &&
+                e.start + e.quote.length <= s.start + s.text.length,
+            ),
+          ),
+      );
+      if (localStates.some((o) => !c.stateSourceIds.includes(o.id)))
+        throw new Error("场景人物状态未完整引用，已停止制作。");
+    }
+  }
+  return result;
+}
+export async function creationKey(
+  role: CreationRecord["role"],
+  model: string,
+  data: unknown,
+) {
+  return sha256(
+    new TextEncoder().encode(
+      JSON.stringify({ version: CREATION_VERSION, role, model, data }),
+    ),
+  );
+}
+export function reserveCreation(
+  p: Project,
+  input: Omit<
+    CreationRecord,
+    | "id"
+    | "requestId"
+    | "status"
+    | "createdAt"
+    | "result"
+    | "message"
+    | "threadId"
+    | "turnId"
+    | "usage"
+  >,
+): CreationRecord {
+  const previous = p.creation.records.filter((r) => r.key === input.key);
+  if (previous.some((r) => r.status === "running" || r.status === "unknown"))
+    throw new CreationStop("有请求的结果尚未确认，请先核对记录后重试。");
+  if (previous.length >= 3)
+    throw new Error("此任务已尝试三次，请调整后再制作。");
+  assertCanRequest(p);
+  return {
+    ...input,
+    id: newId(),
+    requestId: newId(),
+    status: "running",
+    createdAt: new Date().toISOString(),
+    result: null,
+    message: "",
+    threadId: null,
+    turnId: null,
+    usage: null,
+  };
+}
+export function recoverCreation(p: Project): Project {
+  if (!p.creation.records.some((r) => r.status === "running")) return p;
+  return {
+    ...p,
+    creation: {
+      records: p.creation.records.map((r) =>
+        r.status === "running"
+          ? {
+              ...r,
+              status: "unknown",
+              message: "上次请求的结果未确认，请核对后重试。",
+            }
+          : r,
+      ),
+    },
+  };
+}
+export function retainCreationOnUndo(
+  previous: Project,
+  current: Project,
+): Project {
+  const restored: Project = {
+    ...previous,
+    creation: current.creation,
+    assets: [
+      ...previous.assets.map((a) =>
+        a.creation ? current.assets.find((item) => item.id === a.id) || a : a,
+      ),
+      ...current.assets.filter(
+        (a) => a.creation && !previous.assets.some((old) => old.id === a.id),
+      ),
+    ],
+    illustrations: [...previous.illustrations],
+  };
+  for (const item of current.illustrations) {
+    const asset = current.assets.find((a) => a.id === item.assetId);
+    if (
+      !asset?.creation ||
+      restored.illustrations.some((old) => old.id === item.id) ||
+      !illustrationReady(restored, item)
+    )
+      continue;
+    // A map and a scene illustration can share a position.
+    restored.illustrations = restored.illustrations.filter((old) => {
+      const oldAsset = restored.assets.find((a) => a.id === old.assetId);
+      return (
+        !oldAsset?.creation ||
+        oldAsset.role !== asset.role ||
+        JSON.stringify(old.position) !== JSON.stringify(item.position)
+      );
+    });
+    restored.illustrations.push(item);
+  }
+  return restored;
+}
+export function defaultReadingModel(
+  models: { id: string; isDefault: boolean }[],
+) {
+  // The account's advertised model list is authoritative; never invent a model
+  // or an unverified currency price for a subscription request.
+  return (
+    models.find((m) => /(?:luna|mini|nano)/i.test(m.id))?.id ||
+    models.find((m) => m.isDefault)?.id ||
+    models[0]?.id ||
+    ""
+  );
+}
+export function outputJsonSchema(
+  role: Exclude<CreationRecord["role"], "paint">,
+) {
+  return z.toJSONSchema(creationSchemas[role]);
+}

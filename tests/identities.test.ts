@@ -1,3 +1,4 @@
+import { projectSchema } from "../src/core/model";
 import { expect, it } from "vitest";
 import { importNovel } from "../src/core/import";
 import {
@@ -295,7 +296,7 @@ it("migrates v4 identities and state histories without changing IDs or reading a
   delete (knowledge.visualStates as Record<string, unknown>[])[0].history;
   delete (knowledge.artChoices as Record<string, unknown>[])[0].history;
   const migrated = validateProject(legacy);
-  expect(migrated.schemaVersion).toBe(8);
+  expect(migrated.schemaVersion).toBe(projectSchema.shape.schemaVersion.value);
   expect(migrated.knowledge.visualStates[0].id).toBe(state.id);
   expect(migrated.knowledge.visualStates[0].allowedFrom).toEqual(
     state.allowedFrom,

@@ -1,5 +1,5 @@
 import JSZip from "jszip";
-import { get, set } from "idb-keyval";
+import { del, get, set } from "idb-keyval";
 import {
   sha256,
   validateProject,
@@ -10,6 +10,9 @@ import { MAX_FILE_BYTES } from "./import";
 import { assertResourceSize, resourceAssets, validateAssets } from "./media";
 
 const DRAFT_KEY = "bookloom-workspace-v1";
+export async function clearDraft() {
+  await del(DRAFT_KEY);
+}
 export async function validateSourceFiles(workspace: Workspace) {
   for (const source of sourceFilesMetadata(workspace.project)) {
     const bytes =
