@@ -61,3 +61,7 @@ npm run validate:epub -- /absolute/path/to/epubcheck.jar output/real-books
 - macOS release 应用已更新打包；Windows、系统文件对话框和目标阅读器的验收仍待完成。
 
 完整测试验证可重排正文，原 EPUB 中的图片、字体、复杂装饰和交互仍只保留在项目原始文件中，尚未进入重新排版成品。通过 EPUBCheck 也不能代替目标阅读器实测。
+
+## Readest 阅读参考（2026-10-15）
+
+用户要求以 Readest 的设计和美学作为阅读前端的主要依据。仓库已克隆到 `sample_projects/Readest/`。本轮查看阅读截图、书架和阅读工具栏、目录／笔记／书签侧栏与排版设置，按相近布局实现本项目组件，继续复用既有解析与持久化依赖。阅读范围、数据存储与回归检查见 [阅读器与本地书架](18-reader-and-library.md)。

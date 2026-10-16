@@ -21,6 +21,7 @@
   },
   "dependencies": {
     "@dagrejs/dagre": "^3.1.1",
+    "@fontsource-variable/noto-sans-sc": "5.3.1",
     "@tauri-apps/api": "^2.12.1",
     "@tauri-apps/plugin-dialog": "^2.4.0",
     "@tauri-apps/plugin-fs": "^2.4.0",
@@ -31,6 +32,7 @@
     "idb-keyval": "^6.2.2",
     "jszip": "^3.10.1",
     "lucide-react": "^0.577.0",
+    "lxgw-wenkai-screen-web": "1.522.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "zod": "^4.3.6"

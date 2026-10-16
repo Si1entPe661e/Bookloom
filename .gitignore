@@ -18,3 +18,5 @@ test_books/
 *.epub
 !tests/fixtures/*.epub
 output/diagrams/
+
+.playwright-mcp/

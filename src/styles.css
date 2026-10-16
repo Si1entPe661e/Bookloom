@@ -1,15 +1,15 @@
 :root {
   --font-ui:
-    -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
-    "Microsoft YaHei", sans-serif;
-  font-family:
-    -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
-    "Microsoft YaHei", sans-serif;
+    "Inter", "Noto Sans SC Variable", -apple-system, BlinkMacSystemFont,
+    "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-family: var(--font-ui);
   color: #293443;
   background: #f5f6f8;
   font-synthesis: none;
-  font-size: 13px;
-  -webkit-font-smoothing: antialiased;
+  font-size: 16px;
+  font-weight: 400;
+  line-height: 1.5;
+  font-optical-sizing: auto;
   --accent: #4b627d;
   --accent-dark: #354e6d;
   --muted: #6c7787;
@@ -133,7 +133,7 @@ svg {
   gap: 9px;
   text-decoration: none;
   color: #34465c;
-  font-family: Georgia, "Times New Roman", serif;
+  font-family: var(--font-ui);
   font-size: 23px;
   font-weight: 500;
   letter-spacing: -0.8px;
@@ -151,7 +151,7 @@ svg {
   gap: 14px;
   min-width: 0;
   flex: 1;
-  font-size: 12px;
+  font-size: 14px;
 }
 .project-heading-label {
   white-space: nowrap;
@@ -182,7 +182,8 @@ svg {
   gap: 7px;
   border-radius: 6px;
   transition: background 0.12s;
-  font-size: 12px;
+  font-size: 14px;
+  font-weight: 500;
   white-space: nowrap;
 }
 .primary-button {
@@ -237,7 +238,7 @@ svg {
   min-width: 0;
 }
 .book-identity h1 {
-  font-size: 14px;
+  font-size: 16px;
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -245,12 +246,12 @@ svg {
   max-width: 146px;
 }
 .book-identity p {
-  font-size: 11px;
+  font-size: 13px;
   color: var(--muted);
   margin: 6px 0 7px;
 }
 .book-identity > div:last-child > span {
-  font-size: 10px;
+  font-size: 12px;
   color: var(--muted);
 }
 .mini-book {
@@ -275,8 +276,8 @@ svg {
   background: #303945;
 }
 .mini-book > span {
-  font-family: "Songti SC", SimSun, serif;
-  font-size: 10px;
+  font-family: "LXGW WenKai GB Screen", var(--font-ui);
+  font-size: 12px;
   letter-spacing: 1px;
   line-height: 1.6;
   writing-mode: vertical-rl;
@@ -289,7 +290,7 @@ svg {
   padding: 0 16px 8px 21px;
 }
 .structure-heading h2 {
-  font-size: 11px;
+  font-size: 13px;
   color: #667386;
   font-weight: 600;
   letter-spacing: 0.3px;
@@ -309,7 +310,7 @@ svg {
   width: 100%;
   background: none;
   border: 0;
-  font-size: 11px;
+  font-size: 13px;
   outline: none;
 }
 .chapter-search:focus-within {
@@ -327,7 +328,7 @@ svg {
 }
 .volume-heading {
   padding: 14px 11px 9px;
-  font-size: 10px;
+  font-size: 12px;
   color: #6b7788;
 }
 .chapter-item {
@@ -350,7 +351,7 @@ svg {
 }
 .chapter-order {
   color: #8693a4;
-  font-size: 10px;
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
   min-width: 17px;
   padding-top: 3px;
@@ -362,13 +363,13 @@ svg {
   gap: 6px;
 }
 .chapter-item strong {
-  font-size: 12px;
+  font-size: 14px;
   line-height: 1.5;
   font-weight: 500;
 }
 .chapter-item-text > span {
   color: #728093;
-  font-size: 10px;
+  font-size: 12px;
 }
 .empty-chapter-dot {
   width: 5px;
@@ -379,7 +380,7 @@ svg {
 }
 .search-empty {
   color: var(--muted);
-  font-size: 12px;
+  font-size: 14px;
   padding: 20px 12px;
 }
 .structure-footer {
@@ -389,7 +390,7 @@ svg {
   border-top: 1px solid var(--line);
   padding: 13px 15px;
   color: #748295;
-  font-size: 10px;
+  font-size: 12px;
 }
 .structure-footer > span {
   overflow: hidden;
@@ -403,7 +404,7 @@ svg {
 .structure-placeholder {
   color: #7c899b;
   margin: 36px 25px;
-  font-size: 11px;
+  font-size: 13px;
   line-height: 1.8;
 }
 .structure-placeholder p {
@@ -415,7 +416,7 @@ svg {
   border-top: 1px solid var(--line);
   padding: 18px 22px;
   color: #718095;
-  font-size: 10px;
+  font-size: 12px;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -444,7 +445,7 @@ svg {
   flex-shrink: 0;
 }
 .view-tabs button {
-  font-size: 12px;
+  font-size: 14px;
   padding: 0 1px;
   border-bottom: 2px solid transparent;
   color: #7a8595;
@@ -479,13 +480,13 @@ svg {
   min-width: 0;
 }
 .chapter-context span {
-  font-size: 10px;
+  font-size: 12px;
   color: #7b889b;
   white-space: nowrap;
 }
 .chapter-context strong {
   font-weight: 500;
-  font-size: 12px;
+  font-size: 14px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -515,7 +516,7 @@ svg {
 }
 .page-running-head {
   text-align: center;
-  font-size: 9px;
+  font-size: 12px;
   color: var(--book-accent);
   opacity: 0.75;
   letter-spacing: 1.2px;
@@ -523,7 +524,7 @@ svg {
   border-bottom: 1px solid #7d889122;
 }
 .book-volume {
-  font-size: 11px;
+  font-size: 13px;
   color: var(--book-accent);
   text-align: center;
   margin-top: 34px;
@@ -546,7 +547,7 @@ svg {
 }
 .chapter-ornament {
   color: var(--book-accent);
-  font-size: 11px;
+  font-size: 13px;
   text-align: center;
   margin: 19px 0 34px;
   opacity: 0.75;
@@ -581,16 +582,16 @@ svg {
   padding: 20px;
   margin: 24px 0;
   border-block: 1px solid #7d889133;
-  font: 12px var(--font-ui);
+  font: 14px/1.5 var(--font-ui);
 }
 .current-style {
-  font-size: 12px;
+  font-size: 14px;
   margin-bottom: 12px;
   overflow-wrap: anywhere;
 }
 .current-style span {
   color: var(--muted);
-  font-size: 10px;
+  font-size: 12px;
 }
 .inline-actions {
   display: flex;
@@ -693,7 +694,7 @@ svg {
 .asset-missing,
 .media-note {
   color: var(--muted);
-  font-size: 11px;
+  font-size: 13px;
 }
 .media-entry {
   padding: 18px 0;
@@ -704,7 +705,7 @@ svg {
   align-items: baseline;
   gap: 8px;
   margin-bottom: 16px;
-  font-size: 12px;
+  font-size: 14px;
 }
 .media-entry-heading strong {
   flex: 1;
@@ -713,7 +714,7 @@ svg {
   font-weight: 500;
 }
 .media-entry-heading span {
-  font-size: 10px;
+  font-size: 12px;
   color: var(--muted);
   white-space: nowrap;
 }
@@ -724,7 +725,7 @@ svg {
 }
 .media-provenance {
   margin-bottom: 16px;
-  font-size: 11px;
+  font-size: 13px;
 }
 .media-provenance summary {
   cursor: pointer;
@@ -733,7 +734,7 @@ svg {
 }
 .media-warning {
   color: #955325;
-  font-size: 11px;
+  font-size: 13px;
 }
 .remove-media {
   display: flex;
@@ -770,12 +771,12 @@ svg {
 .page-end {
   margin-top: 38px;
   text-align: center;
-  font-size: 10px;
+  font-size: 12px;
   opacity: 0.5;
   letter-spacing: 2px;
 }
 .empty-text {
-  font-size: 12px;
+  font-size: 14px;
   color: var(--book-accent);
   text-align: center;
   padding: 30px 0;
@@ -785,7 +786,7 @@ svg {
   padding: 12px 18px;
   border: 1px solid #d5dce5;
   border-radius: 5px;
-  font-size: 12px;
+  font-size: 14px;
   margin: 28px auto;
   background: #f2f4f7;
   color: #4c607a;
@@ -799,7 +800,7 @@ svg {
   padding: 0 24px;
   color: #718097;
   background: #fafbfd;
-  font-size: 10px;
+  font-size: 12px;
   gap: 12px;
 }
 .workspace-footer > span:last-child {
@@ -835,7 +836,7 @@ svg {
   display: flex;
   gap: 4px;
   white-space: nowrap;
-  font-size: 11px;
+  font-size: 14px;
   align-items: center;
   min-height: 54px;
   color: #768398;
@@ -858,7 +859,7 @@ svg {
   border-bottom: 1px solid var(--line);
 }
 .inspector-section h2 {
-  font-size: 11px;
+  font-size: 13px;
   color: #45566d;
   font-weight: 600;
   margin-bottom: 18px;
@@ -893,11 +894,11 @@ svg {
   gap: 6px;
 }
 .template-choice strong {
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 500;
 }
 .template-choice small {
-  font-size: 9px;
+  font-size: 12px;
   color: #748295;
   white-space: nowrap;
 }
@@ -912,7 +913,7 @@ svg {
   flex-direction: column;
   justify-content: center;
   align-items: center;
-  font-size: 13px;
+  font-size: 16px;
   padding: 5px;
   flex-shrink: 0;
   border-radius: 1px 2px 2px 1px;
@@ -928,13 +929,13 @@ svg {
 .range-label {
   display: grid;
   grid-template-columns: 1fr auto;
-  font-size: 11px;
+  font-size: 13px;
   margin-bottom: 23px;
   gap: 10px;
 }
 .range-label > span {
   color: #748295;
-  font-size: 10px;
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
 .range-label input {
@@ -949,7 +950,7 @@ svg {
   justify-content: space-between;
   align-items: center;
   gap: 12px;
-  font-size: 11px;
+  font-size: 13px;
   margin-bottom: 21px;
 }
 .select-label select {
@@ -958,13 +959,13 @@ svg {
   border-radius: 4px;
   padding: 6px 8px;
   background: #fff;
-  font-size: 11px;
+  font-size: 13px;
 }
 .checkbox-label {
   display: flex;
   align-items: flex-start;
   gap: 9px;
-  font-size: 11px;
+  font-size: 13px;
   line-height: 1.5;
   cursor: pointer;
 }
@@ -975,7 +976,7 @@ svg {
   margin-bottom: 11px;
 }
 .sample-section p {
-  font-size: 11px;
+  font-size: 13px;
   color: #748295;
   line-height: 1.8;
   margin-bottom: 17px;
@@ -987,13 +988,13 @@ svg {
   margin-top: auto;
   padding: 14px 22px;
   color: #8490a1;
-  font-size: 9px;
+  font-size: 12px;
   letter-spacing: 1px;
 }
 .field-label {
   display: flex;
   flex-direction: column;
-  font-size: 11px;
+  font-size: 13px;
   gap: 9px;
   margin-bottom: 18px;
 }
@@ -1005,7 +1006,7 @@ svg {
   background: #fff;
   border-radius: 5px;
   width: 100%;
-  font-size: 12px;
+  font-size: 14px;
 }
 .field-label:last-child {
   margin-bottom: 0;
@@ -1015,7 +1016,7 @@ svg {
   grid-template-columns: 35px minmax(0, 1fr);
   gap: 13px 14px;
   margin: 0;
-  font-size: 10px;
+  font-size: 12px;
   line-height: 1.7;
 }
 .source-details dt {
@@ -1027,7 +1028,7 @@ svg {
 }
 .fingerprint {
   margin-top: 17px;
-  font-size: 10px;
+  font-size: 12px;
   color: #728096;
 }
 .fingerprint summary {
@@ -1036,7 +1037,7 @@ svg {
 .fingerprint code {
   display: block;
   overflow-wrap: anywhere;
-  font-size: 9px;
+  font-size: 12px;
   margin-top: 10px;
   line-height: 1.8;
 }
@@ -1046,7 +1047,7 @@ svg {
 }
 .import-warning {
   margin-top: 15px;
-  font-size: 11px;
+  font-size: 13px;
   color: #8d6a3c;
   line-height: 1.8;
   padding-left: 9px;
@@ -1069,7 +1070,7 @@ svg {
 }
 .activity-list strong {
   display: block;
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 500;
   line-height: 1.8;
   overflow-wrap: anywhere;
@@ -1078,12 +1079,12 @@ svg {
 .activity-list small {
   display: block;
   color: #788699;
-  font-size: 10px;
+  font-size: 12px;
   line-height: 1.8;
   margin-top: 3px;
 }
 .inspector-empty {
-  font-size: 11px;
+  font-size: 13px;
   color: #7a879a;
   line-height: 1.8;
 }
@@ -1109,7 +1110,7 @@ svg {
   flex-shrink: 0;
 }
 .welcome-paper-title {
-  font-family: Georgia, serif;
+  font-family: var(--font-ui);
   font-size: 24px;
   color: #7d91ab;
   text-align: center;
@@ -1144,13 +1145,13 @@ svg {
   margin-top: 29px;
   color: #b1bfd1;
   text-align: center;
-  font-size: 11px;
+  font-size: 13px;
 }
 .welcome-content {
   max-width: 355px;
 }
 .welcome-eyebrow {
-  font-size: 11px;
+  font-size: 13px;
   color: #8793a5;
 }
 .welcome-content h1 {
@@ -1161,7 +1162,7 @@ svg {
   color: #34485f;
 }
 .welcome-content p {
-  font-size: 13px;
+  font-size: 16px;
   color: #78879b;
   line-height: 1.9;
   margin: 14px 0 30px;
@@ -1169,12 +1170,12 @@ svg {
 .import-button {
   min-height: 42px;
   min-width: 136px;
-  font-size: 13px;
+  font-size: 16px;
 }
 .import-formats {
   display: block;
   margin-top: 13px;
-  font-size: 10px;
+  font-size: 12px;
   color: #8a96a7;
 }
 .encoding-select {
@@ -1182,14 +1183,14 @@ svg {
   align-items: center;
   gap: 10px;
   color: #8591a2;
-  font-size: 10px;
+  font-size: 12px;
   margin-top: 22px;
 }
 .encoding-select select {
   background: transparent;
   border: 0;
   color: #64758a;
-  font-size: 10px;
+  font-size: 12px;
   cursor: pointer;
 }
 .demo-button {
@@ -1198,7 +1199,7 @@ svg {
   gap: 7px;
   margin: 27px 0 0;
   padding: 0;
-  font-size: 11px;
+  font-size: 13px;
   color: #677d98;
 }
 .demo-button:hover {
@@ -1221,14 +1222,14 @@ svg {
   flex-direction: column;
   gap: 9px;
   color: #798598;
-  font-size: 10px;
+  font-size: 12px;
 }
 .chapter-edit-heading input {
   border: 1px solid #d7dfe9;
   border-radius: 4px;
   background: #fff;
   padding: 9px 11px;
-  font-size: 13px;
+  font-size: 16px;
   color: #384b64;
   width: 100%;
 }
@@ -1242,19 +1243,19 @@ svg {
   flex-wrap: wrap;
 }
 .editor-tools .quiet-button {
-  font-size: 10px;
+  font-size: 12px;
 }
 .clean-button {
   margin-left: auto;
 }
 .clean-button > span {
-  font-size: 9px;
+  font-size: 12px;
   padding: 1px 4px;
   background: #e4eaf3;
   border-radius: 3px;
 }
 .editor-hint {
-  font-size: 10px;
+  font-size: 12px;
   color: #8994a5;
   margin: 12px 0 21px;
 }
@@ -1269,7 +1270,7 @@ svg {
   position: absolute;
   left: 0;
   top: 19px;
-  font-size: 9px;
+  font-size: 12px;
   color: #94a0b2;
 }
 .paragraph-editor textarea {
@@ -1279,10 +1280,10 @@ svg {
   resize: none;
   overflow: hidden;
   line-height: 1.9;
-  font-size: 15px;
+  font-size: 16px;
   min-height: 39px;
   padding: 4px;
-  font-family: "Songti SC", SimSun, serif;
+  font-family: "LXGW WenKai GB Screen", var(--font-ui);
 }
 .paragraph-editor.heading textarea {
   font-weight: 600;
@@ -1316,7 +1317,7 @@ svg {
 .comparison-heading {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  font-size: 11px;
+  font-size: 13px;
   color: #718099;
   padding-bottom: 14px;
   border-bottom: 1px solid var(--line);
@@ -1331,7 +1332,7 @@ svg {
   display: grid;
   grid-template-columns: 1fr 1fr;
   border-bottom: 1px solid #e8edf3;
-  font-size: 13px;
+  font-size: 16px;
   line-height: 1.9;
 }
 .comparison-row > div {
@@ -1348,7 +1349,7 @@ svg {
 }
 .comparison-row small {
   color: #97a3b4;
-  font-size: 8px;
+  font-size: 12px;
   display: block;
   margin-bottom: 5px;
 }
@@ -1356,13 +1357,13 @@ svg {
   background: #eef4f9;
 }
 .comparison-row .quiet-button {
-  font-size: 9px;
+  font-size: 12px;
   margin-top: 8px;
   margin-left: -8px;
 }
 .comparison-note {
   margin-top: 25px;
-  font-size: 10px;
+  font-size: 12px;
   color: #75869b;
   line-height: 1.8;
 }
@@ -1395,11 +1396,11 @@ svg {
   justify-content: space-between;
   border-top: 1px solid var(--line);
   padding: 8px 20px;
-  font-size: 11px;
+  font-size: 13px;
   color: #7c889a;
 }
 .epub-controls .quiet-button {
-  font-size: 11px;
+  font-size: 13px;
 }
 .dialog {
   width: 470px;
@@ -1428,12 +1429,12 @@ svg {
   border-bottom: 1px solid var(--line);
 }
 .dialog-header h2 {
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 600;
 }
 .dialog-body {
   padding: 24px;
-  font-size: 12px;
+  font-size: 14px;
   line-height: 1.9;
 }
 .dialog-body > p {
@@ -1453,7 +1454,7 @@ svg {
 }
 .muted {
   color: #76849a;
-  font-size: 11px;
+  font-size: 13px;
 }
 .clean-dialog-body {
   max-height: 60vh;
@@ -1467,14 +1468,14 @@ svg {
 .clean-change small {
   display: block;
   color: #8390a4;
-  font-size: 10px;
+  font-size: 12px;
   margin-bottom: 5px;
 }
 .clean-change del,
 .clean-change ins {
   display: block;
   text-decoration: none;
-  font-size: 12px;
+  font-size: 14px;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
@@ -1495,26 +1496,26 @@ svg {
 }
 .export-book strong {
   display: block;
-  font-size: 14px;
+  font-size: 16px;
   font-weight: 500;
 }
 .export-book span {
   display: block;
   color: #8090a5;
-  font-size: 10px;
+  font-size: 12px;
   margin-top: 5px;
 }
 .radio-label {
   display: flex;
   align-items: center;
   gap: 10px;
-  font-size: 12px;
+  font-size: 14px;
   margin: 14px 0;
   cursor: pointer;
 }
 .radio-label > span {
   color: #8190a4;
-  font-size: 10px;
+  font-size: 12px;
   margin-left: auto;
 }
 .export-range {
@@ -1529,13 +1530,13 @@ svg {
   width: 0;
   border: 1px solid #d5deea;
   border-radius: 4px;
-  font-size: 11px;
+  font-size: 13px;
   padding: 8px;
   background: #fff;
 }
 .export-range > span {
   color: #8090a4;
-  font-size: 10px;
+  font-size: 12px;
 }
 .export-checks {
   border-top: 1px solid var(--line);
@@ -1543,7 +1544,7 @@ svg {
   padding-top: 19px;
 }
 .export-checks h3 {
-  font-size: 12px;
+  font-size: 14px;
   font-weight: 600;
   margin-bottom: 12px;
 }
@@ -1552,18 +1553,18 @@ svg {
   align-items: center;
   gap: 8px;
   color: #507864;
-  font-size: 11px;
+  font-size: 13px;
 }
 .check-error {
   color: #9b5353;
-  font-size: 11px;
+  font-size: 13px;
   line-height: 1.8;
   margin: 7px 0;
 }
 .check-warning {
   color: #957346;
   line-height: 1.8;
-  font-size: 11px;
+  font-size: 13px;
   margin: 9px 0;
 }
 .accept-warnings {
@@ -1571,7 +1572,7 @@ svg {
 }
 .export-validation-note {
   margin-top: 15px;
-  font-size: 10px;
+  font-size: 12px;
 }
 .feedback {
   position: fixed;
@@ -1587,7 +1588,7 @@ svg {
   box-shadow: 0 4px 24px #273e5f12;
   border-radius: 7px;
   color: #4c6959;
-  font-size: 12px;
+  font-size: 14px;
   z-index: 200;
   max-width: min(640px, calc(100vw - 40px));
   line-height: 1.7;
@@ -1622,7 +1623,7 @@ svg {
   font-weight: 500;
 }
 .drop-overlay span {
-  font-size: 12px;
+  font-size: 14px;
   color: #7a8ba1;
 }
 .spinner {
@@ -1680,7 +1681,7 @@ svg {
     max-width: 125px;
   }
   .template-choice small {
-    font-size: 8px;
+    font-size: 12px;
   }
 }
 @media (max-width: 1100px) {
@@ -1783,7 +1784,7 @@ svg {
     height: 54px;
   }
   .book-identity > div:last-child > span {
-    font-size: 8px;
+    font-size: 12px;
   }
   .workspace-toolbar {
     padding: 0 12px;
@@ -1792,7 +1793,7 @@ svg {
     gap: 12px;
   }
   .view-tabs button {
-    font-size: 11px;
+    font-size: 13px;
   }
   .sample-button {
     display: none;
@@ -1844,7 +1845,7 @@ svg {
     padding: 7px;
   }
   .header-actions .primary-button {
-    font-size: 10px;
+    font-size: 12px;
     padding: 7px 9px;
     gap: 5px;
   }
@@ -1892,10 +1893,10 @@ svg {
     height: 65px;
   }
   .chapter-item strong {
-    font-size: 11px;
+    font-size: 13px;
   }
   .chapter-item-text > span {
-    font-size: 9px;
+    font-size: 12px;
   }
   .structure-footer {
     display: none;
@@ -1931,7 +1932,7 @@ svg {
     font-size: 24px;
   }
   .welcome-content p {
-    font-size: 12px;
+    font-size: 14px;
   }
   .workspace-toolbar {
     min-height: 47px;
@@ -1952,10 +1953,10 @@ svg {
     gap: 9px;
   }
   .chapter-context span {
-    font-size: 9px;
+    font-size: 12px;
   }
   .chapter-context strong {
-    font-size: 11px;
+    font-size: 13px;
   }
   .workspace-scroll {
     padding: 14px 12px 20px;
@@ -1973,7 +1974,7 @@ svg {
     margin-bottom: 24px;
   }
   .workspace-footer {
-    font-size: 9px;
+    font-size: 12px;
     padding: 0 13px;
   }
   .inspector {
@@ -1996,7 +1997,7 @@ svg {
     padding: 6px;
   }
   .comparison-row {
-    font-size: 11px;
+    font-size: 13px;
   }
   .comparison-row > div {
     padding: 13px 8px;
@@ -2015,7 +2016,7 @@ svg {
   }
   .feedback {
     bottom: 43px;
-    font-size: 11px;
+    font-size: 13px;
     width: max-content;
   }
   .dialog-header,
@@ -2040,7 +2041,7 @@ svg {
 }
 .dialog-error {
   padding: 14px 24px;
-  font-size: 12px;
+  font-size: 14px;
   color: #984d4d;
   background: #f9eeee;
   line-height: 1.8;
@@ -2125,7 +2126,7 @@ svg {
 }
 .eyebrow {
   color: var(--muted);
-  font-size: 12px;
+  font-size: 14px;
 }
 .analysis-controls {
   display: flex;
@@ -2149,7 +2150,7 @@ svg {
   gap: 8px 20px;
   color: var(--muted);
   padding: 14px 0;
-  font-size: 12px;
+  font-size: 14px;
 }
 .analysis-settings {
   border-bottom: 1px solid var(--line);
@@ -2180,7 +2181,7 @@ svg {
 .analysis-task-list li p {
   grid-column: 1 / -1;
   color: var(--muted);
-  font-size: 12px;
+  font-size: 14px;
 }
 .analysis-list-heading {
   display: flex;
@@ -2189,7 +2190,7 @@ svg {
   margin: 27px 0 4px;
 }
 .analysis-list-heading h3 {
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 600;
 }
 .analysis-list-heading span {
@@ -2216,7 +2217,7 @@ svg {
   margin-bottom: 10px;
 }
 .fact-title span {
-  font-size: 12px;
+  font-size: 14px;
   color: var(--muted);
 }
 .fact-title .fact-status {
@@ -2242,7 +2243,7 @@ svg {
   background: #f4f6f8;
 }
 .evidence-quote small {
-  font-size: 11px;
+  font-size: 13px;
   color: var(--muted);
   margin-top: 2px;
 }
@@ -2320,7 +2321,7 @@ svg {
 }
 .visual-details summary {
   cursor: pointer;
-  font-size: 13px;
+  font-size: 16px;
 }
 .visual-inline-fields {
   display: flex;
@@ -2343,7 +2344,7 @@ svg {
 }
 .state-evidence legend,
 .visual-reference-list legend {
-  font-size: 12px;
+  font-size: 14px;
   color: var(--muted);
 }
 .state-evidence .check-label {
@@ -2360,7 +2361,7 @@ svg {
   gap: 8px;
 }
 .position-select legend {
-  font-size: 12px;
+  font-size: 14px;
   color: var(--muted);
 }
 .position-select select {
@@ -2397,7 +2398,7 @@ svg {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 12px;
+  font-size: 14px;
 }
 .reference-option img {
   width: 68px;
@@ -2426,12 +2427,12 @@ svg {
 }
 .visual-result-info > span {
   display: block;
-  font-size: 12px;
+  font-size: 14px;
   color: var(--muted);
   margin-top: 7px;
 }
 .visual-result-info p {
-  font-size: 13px;
+  font-size: 16px;
 }
 .review-image {
   text-align: center;
@@ -2500,7 +2501,7 @@ svg {
 .plan-item-main > span {
   color: var(--muted);
   white-space: nowrap;
-  font-size: 12px;
+  font-size: 14px;
 }
 .plan-book-limit {
   max-width: 220px;
@@ -2511,7 +2512,7 @@ svg {
 }
 .plan-summary {
   gap: 20px;
-  font-size: 12px;
+  font-size: 14px;
   color: var(--muted);
   padding: 14px 0;
   border-bottom: 1px solid var(--line);
@@ -2526,8 +2527,8 @@ svg {
   border-bottom: 1px solid var(--line);
 }
 .plan-item-main strong {
-  font-size: 14px;
-  font-weight: 550;
+  font-size: 16px;
+  font-weight: 600;
 }
 .plan-item-meta {
   display: flex;
@@ -2535,11 +2536,11 @@ svg {
   gap: 18px;
   margin: 8px 0;
   color: var(--muted);
-  font-size: 12px;
+  font-size: 14px;
 }
 .plan-items p,
 .plan-message {
-  font-size: 13px;
+  font-size: 16px;
   line-height: 1.6;
 }
 .plan-execution {
@@ -2615,10 +2616,10 @@ svg {
 .source-conflict {
   color: #916738;
   margin-left: auto;
-  font-size: 11px;
+  font-size: 13px;
 }
 .source-update-texts pre {
-  font-family: var(--ui-font, system-ui);
+  font-family: var(--font-ui);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   min-width: 0;
@@ -2626,7 +2627,7 @@ svg {
   overflow: auto;
   margin: 0;
   padding: 4px 12px;
-  font-size: 12px;
+  font-size: 14px;
   line-height: 1.9;
   border-right: 1px solid var(--line);
 }
@@ -2636,7 +2637,7 @@ svg {
 }
 .source-update-summary {
   padding: 16px 0;
-  font-size: 12px;
+  font-size: 14px;
   color: #556981;
 }
 .source-plan-choice {
@@ -2659,7 +2660,7 @@ svg {
     width: 100%;
   }
   .source-update-texts pre {
-    font-size: 11px;
+    font-size: 13px;
     padding: 4px 7px;
   }
 }
@@ -2761,7 +2762,7 @@ svg {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   margin: 0 0 13px;
-  font-size: 13px;
+  font-size: 16px;
   line-height: 1.7;
   color: var(--muted);
   padding-left: 12px;
