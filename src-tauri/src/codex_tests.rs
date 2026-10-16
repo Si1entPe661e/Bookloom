@@ -201,6 +201,48 @@ async fn disconnection_after_submission_is_unknown_and_never_retried() {
 }
 
 #[tokio::test]
+async fn oversized_frame_stops_the_cli_and_reconnect_starts_a_new_one() {
+    let fixture = Fixture::new("oversized");
+    let state = CodexState::default();
+    connect(&state, Some(fixture.executable.clone()))
+        .await
+        .unwrap();
+    let first = client(&state).await.unwrap();
+    assert_eq!(
+        analyse(
+            &state,
+            "fixture-request".into(),
+            "fixture-model".into(),
+            "source".into(),
+            json!({})
+        )
+        .await
+        .err()
+        .unwrap()
+        .code,
+        "connectionFailed"
+    );
+    timeout(Duration::from_secs(5), async {
+        while matches!(first.child.lock().await.try_wait(), Ok(None)) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the CLI without a reader is stopped");
+    let reconnected = timeout(
+        Duration::from_secs(10),
+        connect(&state, Some(fixture.executable.clone())),
+    )
+    .await
+    .expect("reconnecting does not wait on the stopped client")
+    .unwrap();
+    assert_eq!(reconnected.account_type.as_deref(), Some("chatgpt"));
+    let second = client(&state).await.unwrap();
+    assert!(!Arc::ptr_eq(&first, &second));
+    second.stop().await;
+}
+
+#[tokio::test]
 #[ignore = "Requires locally installed Codex and the OS credential store; no model request"]
 async fn live_codex_connection() {
     let state = CodexState::default();

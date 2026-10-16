@@ -41,7 +41,11 @@ import {
 } from "./core/source-update";
 import AnalysisPanel from "./components/AnalysisPanel";
 import { beginAnalysis, recoverAnalysis } from "./core/analysis";
-import { cancelCodexAnalysis, type CodexConnection } from "./platform/codex";
+import {
+  cancelCodexAnalysis,
+  refreshConnection,
+  type CodexConnection,
+} from "./platform/codex";
 import Dialog from "./components/Dialog";
 import EpubPreview from "./components/EpubPreview";
 import ParagraphEditor from "./components/ParagraphEditor";
@@ -53,12 +57,13 @@ import Library from "./components/reader/Library";
 import Reader from "./components/reader/Reader";
 import Creation from "./components/Creation";
 import { runCreation, type CreationOptions } from "./platform/creation";
-import { recoverCreation, retainCreationOnUndo } from "./core/creation";
+import { recoverCreation } from "./core/creation";
 import { openLibraryBook, saveLibraryBook } from "./core/library";
 import { importNovel } from "./core/import";
 import {
   applyCleaning,
   cleaningChanges,
+  continuesChange,
   mergeNext,
   moveChapter,
   revise,
@@ -78,7 +83,12 @@ import {
   clearDraft,
   serializeWorkspace,
 } from "./core/project";
-import { checkExport, exportSnapshot, generateEpub } from "./core/export";
+import {
+  checkExport,
+  exportSnapshot,
+  generateEpub,
+  recordExport,
+} from "./core/export";
 import { designFor, fontFor, templateFor, templates } from "./core/templates";
 import { applyStylePack } from "./core/styles";
 import {
@@ -101,7 +111,7 @@ import {
   pausePlan,
   recoverPlans,
   refreshPlans,
-  retainPlansOnUndo,
+  undoProject,
 } from "./core/plans";
 import type { ContentPosition } from "./core/media-schema";
 import { imageDimensions } from "./core/media";
@@ -148,9 +158,13 @@ export default function App() {
   const [accountOpen, setAccountOpen] = useState(false);
   const [connection, setConnection] = useState<CodexConnection>();
   const [analysisRunning, setAnalysisRunning] = useState(false);
-  const [creationEditor, setCreationEditor] = useState(
-    () => localStorage.getItem("bookloom-creation-editor") === "true",
-  );
+  const [creationEditor, setCreationEditor] = useState(() => {
+    try {
+      return localStorage.getItem("bookloom-creation-editor") === "true";
+    } catch {
+      return false;
+    }
+  });
   const [creationProgress, setCreationProgress] = useState("");
   const creationPaused = useRef(false);
   const activeAnalysis = useRef<{
@@ -248,6 +262,7 @@ export default function App() {
     workspaceRef.current = refreshed;
     setWorkspace(refreshed);
     setSample(undefined);
+    setView((view) => (view === "epub" ? "reading" : view));
     try {
       localStorage.setItem("bookloom-active-book", next.project.id);
     } catch {
@@ -272,7 +287,15 @@ export default function App() {
           }
         }
         if (!active) return;
-        if (draft) {
+        // A book opened while the draft was loading stays open; the draft
+        // remains on the shelf.
+        const opened = workspaceRef.current;
+        if (draft && opened) {
+          if (draft.project.id !== opened.project.id)
+            void saveLibraryBook(draft)
+              .then(() => setLibraryRevision((n) => n + 1))
+              .catch(() => notify("书架保存失败，请保存项目文件。", true));
+        } else if (draft) {
           assignWorkspace({
             ...draft,
             project: recoverPlans(
@@ -320,6 +343,38 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [workspace, loaded, notify]);
   useEffect(() => {
+    if (!loaded) return;
+    // Paragraph text is committed on blur and saved after a delay. Commit and
+    // save it right away when the window is hidden or closed.
+    let refocus: HTMLElement | null = null;
+    const flush = () => {
+      (document.activeElement as HTMLElement | null)?.blur();
+      const current = workspaceRef.current;
+      if (current) void persistAttempt(current).catch(() => {});
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") {
+        const active = document.activeElement;
+        refocus =
+          active instanceof HTMLElement && active !== document.body
+            ? active
+            : null;
+        flush();
+      } else if (refocus?.isConnected) {
+        refocus.focus();
+        refocus = null;
+      }
+    };
+    window.addEventListener("pagehide", flush);
+    window.addEventListener("beforeunload", flush);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.removeEventListener("pagehide", flush);
+      window.removeEventListener("beforeunload", flush);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [loaded]);
+  useEffect(() => {
     scrollRef.current?.scrollTo(0, 0);
     setVisibleBlocks(160);
   }, [chapter?.id, view]);
@@ -329,10 +384,12 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [feedback]);
   const commit = useCallback(
-    (label: string, change: (draft: Project) => void) => {
+    (label: string, change: (draft: Project) => void, continuous = false) => {
       const current = workspaceRef.current;
       if (!current) return;
-      setHistory((previous) => [...previous.slice(-19), current.project]);
+      // Consecutive ticks of one slider drag share a single undo step.
+      if (!continuous || !continuesChange(current.project, label))
+        setHistory((previous) => [...previous.slice(-19), current.project]);
       assignWorkspace({
         ...current,
         project: revise(current.project, label, change),
@@ -351,41 +408,8 @@ export default function App() {
   const undo = useCallback(() => {
     if (!history.length || !workspaceRef.current) return;
     const current = workspaceRef.current;
-    const previous = retainCreationOnUndo(
-      history[history.length - 1],
-      current.project,
-    );
-    assignWorkspace({
-      ...current,
-      project: {
-        ...previous,
-        exports: current.project.exports,
-        sourceHistory: current.project.sourceHistory,
-        assets: [
-          ...previous.assets,
-          ...current.project.assets.filter(
-            (a) =>
-              !previous.assets.some((old) => old.id === a.id) &&
-              (!!a.diagram ||
-                current.project.production.imageTasks.some(
-                  (t) => t.resultAssetId === a.id,
-                )),
-          ),
-        ],
-        production: {
-          ...previous.production,
-          tasks: current.project.production.tasks,
-          imageTasks: current.project.production.imageTasks,
-          plans: retainPlansOnUndo(previous, current.project),
-        },
-        creation: current.project.creation,
-        updatedAt: new Date().toISOString(),
-        revisions: [
-          ...current.project.revisions,
-          { id: newId(), at: new Date().toISOString(), label: "撤销上一步" },
-        ],
-      },
-    });
+    const previous = undoProject(history[history.length - 1], current.project);
+    assignWorkspace({ ...current, project: previous });
     setHistory(history.slice(0, -1));
     if (!previous.chapters.some((item) => item.id === chapterId))
       setChapterId(previous.chapters[0].id);
@@ -410,27 +434,6 @@ export default function App() {
     creationPaused.current = false;
     let cancelled = false;
     try {
-      const w = workspaceRef.current;
-      const used =
-        w.project.production.tasks.length +
-        w.project.production.imageTasks.length +
-        w.project.creation.records.length;
-      assignWorkspace({
-        ...w,
-        project: {
-          ...w.project,
-          production: {
-            ...w.project.production,
-            requestLimit: Math.min(
-              10000,
-              Math.max(
-                w.project.production.requestLimit,
-                used + options.requestLimit,
-              ),
-            ),
-          },
-        },
-      });
       await runCreation(options, {
         get: () => workspaceRef.current,
         set: assignWorkspace,
@@ -768,6 +771,7 @@ export default function App() {
     });
     setChapterId(next.project.chapters[0].id);
     setHistory([]);
+    setCreationProgress("");
     setSourceUpdate(undefined);
     setView("reading");
     setSearch("");
@@ -907,6 +911,9 @@ export default function App() {
       }
       if (
         event.key.toLowerCase() === "z" &&
+        !event.shiftKey &&
+        surface === "studio" &&
+        !document.querySelector("dialog[open]") &&
         !(
           event.target instanceof HTMLInputElement ||
           event.target instanceof HTMLTextAreaElement
@@ -959,14 +966,9 @@ export default function App() {
       const saved = await saveFile(name, bytes, "epub");
       if (saved) {
         const snapshot = await exportSnapshot(current.project, name, options);
-        assignWorkspace({
-          ...current,
-          project: {
-            ...current.project,
-            updatedAt: snapshot.at,
-            exports: [...current.project.exports, snapshot],
-          },
-        });
+        // Results may have arrived while the file was written; keep them.
+        const recorded = recordExport(workspaceRef.current, current, snapshot);
+        if (recorded) assignWorkspace(recorded);
         setModal(null);
         notify(
           isTauri()
@@ -1919,11 +1921,15 @@ export default function App() {
                           max="26"
                           value={project.typography.fontSize}
                           onChange={(event) =>
-                            commit("调整字号", (draft) => {
-                              draft.typography.fontSize = Number(
-                                event.target.value,
-                              );
-                            })
+                            commit(
+                              "调整字号",
+                              (draft) => {
+                                draft.typography.fontSize = Number(
+                                  event.target.value,
+                                );
+                              },
+                              true,
+                            )
                           }
                         />
                       </label>
@@ -1938,11 +1944,15 @@ export default function App() {
                           step="0.1"
                           value={project.typography.lineHeight}
                           onChange={(event) =>
-                            commit("调整行距", (draft) => {
-                              draft.typography.lineHeight = Number(
-                                event.target.value,
-                              );
-                            })
+                            commit(
+                              "调整行距",
+                              (draft) => {
+                                draft.typography.lineHeight = Number(
+                                  event.target.value,
+                                );
+                              },
+                              true,
+                            )
                           }
                         />
                       </label>
@@ -2323,6 +2333,7 @@ export default function App() {
             if (workspaceRef.current?.project.id === id) {
               workspaceRef.current = undefined;
               setWorkspace(undefined);
+              setCreationProgress("");
               await draftQueue.current.catch(() => {});
               await clearDraft();
               try {
@@ -2367,7 +2378,9 @@ export default function App() {
       {accountOpen && (
         <AccountDialog
           connection={connection}
-          onConnection={setConnection}
+          onConnection={(next) =>
+            setConnection((previous) => refreshConnection(previous, next))
+          }
           onClose={() => setAccountOpen(false)}
         />
       )}

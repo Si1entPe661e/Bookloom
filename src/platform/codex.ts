@@ -88,6 +88,26 @@ async function call<T>(
     );
   }
 }
+// A refreshed connection keeps the models already verified for the same CLI and account type.
+export function refreshConnection(
+  previous: CodexConnection | undefined,
+  next: CodexConnection,
+): CodexConnection {
+  if (
+    previous?.executable !== next.executable ||
+    previous.accountType !== next.accountType
+  )
+    return next;
+  const merged = (a?: string[], b?: string[]) =>
+    a || b ? [...new Set([...(a || []), ...(b || [])])] : undefined;
+  const text = merged(previous.verifiedTextModels, next.verifiedTextModels);
+  const image = merged(previous.verifiedImageModels, next.verifiedImageModels);
+  return {
+    ...next,
+    ...(text && { verifiedTextModels: text }),
+    ...(image && { verifiedImageModels: image }),
+  };
+}
 export async function connectCodex(path?: string) {
   return connectionSchema.parse(
     await call("codex_connect", { path: path?.trim() || null }),

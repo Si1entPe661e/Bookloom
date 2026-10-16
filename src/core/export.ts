@@ -1,5 +1,5 @@
 import JSZip from "jszip";
-import { newId, sha256, type Project } from "./model";
+import { newId, sha256, type Project, type Workspace } from "./model";
 import { bookCss, chapterHtml, designFor } from "./templates";
 import { assetAllowedAt, resolvePosition, validateAssets } from "./media";
 
@@ -466,5 +466,21 @@ export async function exportSnapshot(
       ),
     ),
     contentSnapshot: structuredClone(chapters),
+  };
+}
+// Records a finished export on the workspace that is current after saving.
+export function recordExport(
+  latest: Workspace | undefined,
+  exported: Workspace,
+  snapshot: Project["exports"][number],
+): Workspace | undefined {
+  if (latest?.project.id !== exported.project.id) return undefined;
+  return {
+    ...latest,
+    project: {
+      ...latest.project,
+      updatedAt: snapshot.at,
+      exports: [...latest.project.exports, snapshot],
+    },
   };
 }

@@ -3,10 +3,11 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use std::{
     collections::{HashMap, HashSet},
-    path::PathBuf,
+    ffi::{OsStr, OsString},
+    path::{Path, PathBuf},
     process::Stdio,
     sync::{
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         Arc,
     },
 };
@@ -60,6 +61,8 @@ impl BridgeError {
 pub struct Client {
     stdin: Mutex<ChildStdin>,
     child: Mutex<Child>,
+    // False once the stdout reader has stopped; replies can no longer arrive.
+    alive: AtomicBool,
     pending: Mutex<HashMap<u64, Reply>>,
     events: Mutex<HashMap<String, mpsc::UnboundedSender<Value>>>,
     next_id: AtomicU64,
@@ -147,7 +150,78 @@ fn image_data(data: &str, limit: usize) -> Result<Vec<u8>, BridgeError> {
     Ok(bytes)
 }
 
-fn executable(requested: Option<String>) -> Result<String, BridgeError> {
+// npm installs a `codex.cmd` launcher on Windows.
+const WINDOWS_NAMES: &[&str] = &["codex.exe", "codex.cmd"];
+fn executable_names() -> &'static [&'static str] {
+    if cfg!(windows) {
+        WINDOWS_NAMES
+    } else {
+        &["codex"]
+    }
+}
+fn home_dir() -> Option<PathBuf> {
+    std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from)
+}
+fn version_key(dir: &Path) -> Vec<u64> {
+    dir.file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default()
+        .trim_start_matches('v')
+        .split('.')
+        .map(|part| part.parse().unwrap_or(0))
+        .collect()
+}
+/// PATH entries followed by common install folders. Apps opened from Finder
+/// receive only /usr/bin:/bin:/usr/sbin:/sbin.
+fn search_dirs(path: Option<&OsStr>, home: Option<&Path>) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = path
+        .map(|paths| std::env::split_paths(paths).collect())
+        .unwrap_or_default();
+    if let Some(home) = home {
+        for folder in [".local/bin", ".npm-global/bin", "AppData/Roaming/npm"] {
+            dirs.push(home.join(folder));
+        }
+        if !cfg!(windows) {
+            for folder in [".volta/bin", ".bun/bin"] {
+                dirs.push(home.join(folder));
+            }
+            let mut versions: Vec<PathBuf> = std::fs::read_dir(home.join(".nvm/versions/node"))
+                .map(|rows| {
+                    rows.filter_map(|row| row.ok().map(|row| row.path()))
+                        .collect()
+                })
+                .unwrap_or_default();
+            versions.sort_by_key(|dir| std::cmp::Reverse(version_key(dir)));
+            dirs.extend(versions.into_iter().map(|dir| dir.join("bin")));
+        }
+    }
+    if !cfg!(windows) {
+        dirs.extend(["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from));
+    }
+    let mut seen = HashSet::new();
+    dirs.retain(|dir| !dir.as_os_str().is_empty() && seen.insert(dir.clone()));
+    dirs
+}
+/// PATH for the CLI, starting with its own folder so an npm launcher
+/// (`#!/usr/bin/env node`) finds the Node installed beside it.
+fn child_path(executable: &Path, dirs: &[PathBuf]) -> Option<OsString> {
+    let parent = executable
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty());
+    std::env::join_paths(
+        parent.into_iter().chain(
+            dirs.iter()
+                .map(PathBuf::as_path)
+                .filter(|dir| Some(*dir) != parent),
+        ),
+    )
+    .ok()
+}
+fn locate(
+    requested: Option<String>,
+    dirs: &[PathBuf],
+    names: &[&str],
+) -> Result<String, BridgeError> {
     if let Some(path) = requested.filter(|path| !path.trim().is_empty()) {
         if PathBuf::from(&path).is_file() {
             return Ok(path);
@@ -157,18 +231,9 @@ fn executable(requested: Option<String>) -> Result<String, BridgeError> {
             "Codex 路径不存在，请重新选择可执行文件。",
         ));
     }
-    let name = if cfg!(windows) { "codex.exe" } else { "codex" };
-    if let Some(paths) = std::env::var_os("PATH") {
-        for root in std::env::split_paths(&paths) {
+    for root in dirs {
+        for name in names {
             let path = root.join(name);
-            if path.is_file() {
-                return Ok(path.to_string_lossy().into_owned());
-            }
-        }
-    }
-    if let Some(home) = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }) {
-        for folder in [".local/bin", ".npm-global/bin", "AppData/Roaming/npm"] {
-            let path = PathBuf::from(&home).join(folder).join(name);
             if path.is_file() {
                 return Ok(path.to_string_lossy().into_owned());
             }
@@ -178,6 +243,13 @@ fn executable(requested: Option<String>) -> Result<String, BridgeError> {
         "notInstalled",
         "未找到 Codex CLI，请安装后连接，或填写可执行文件路径。",
     ))
+}
+fn executable(requested: Option<String>) -> Result<String, BridgeError> {
+    locate(
+        requested,
+        &search_dirs(std::env::var_os("PATH").as_deref(), home_dir().as_deref()),
+        executable_names(),
+    )
 }
 
 impl Client {
@@ -219,6 +291,10 @@ impl Client {
         for key in ["OPENAI_API_KEY", "CODEX_API_KEY", "OPENAI_BASE_URL"] {
             command.env_remove(key);
         }
+        let dirs = search_dirs(std::env::var_os("PATH").as_deref(), home_dir().as_deref());
+        if let Some(value) = child_path(Path::new(&path), &dirs) {
+            command.env("PATH", value);
+        }
         #[cfg(windows)]
         command.creation_flags(0x08000000);
         let mut child = command.spawn().map_err(|_| {
@@ -229,6 +305,7 @@ impl Client {
         let client = Arc::new(Self {
             stdin: Mutex::new(stdin),
             child: Mutex::new(child),
+            alive: AtomicBool::new(true),
             pending: Mutex::new(HashMap::new()),
             events: Mutex::new(HashMap::new()),
             next_id: AtomicU64::new(1),
@@ -300,6 +377,9 @@ impl Client {
                 }
             }
             if let Some(client) = weak.upgrade() {
+                // An oversized frame leaves the CLI running without a reader; stop it.
+                client.alive.store(false, Ordering::SeqCst);
+                let _ = client.child.lock().await.start_kill();
                 for (_, reply) in client.pending.lock().await.drain() {
                     let _ = reply.send(Err(BridgeError::connection()));
                 }
@@ -325,6 +405,12 @@ impl Client {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (sender, receiver) = oneshot::channel();
         self.pending.lock().await.insert(id, sender);
+        // Checked after inserting, so a reader that stops concurrently either
+        // drains this reply or is seen here.
+        if !self.alive.load(Ordering::SeqCst) {
+            self.pending.lock().await.remove(&id);
+            return Err(BridgeError::connection());
+        }
         if let Err(error) = self
             .send(json!({"id": id, "method": method, "params": params}))
             .await
@@ -356,6 +442,9 @@ impl Client {
             )),
         }
     }
+    async fn usable(&self) -> bool {
+        self.alive.load(Ordering::SeqCst) && matches!(self.child.lock().await.try_wait(), Ok(None))
+    }
     async fn stop(&self) {
         let _ = self.child.lock().await.kill().await;
         let _ = std::fs::remove_dir_all(&self.directory);
@@ -378,7 +467,7 @@ pub async fn connect(
     let path = executable(requested)?;
     let mut current = state.0.lock().await;
     let reusable = if let Some(client) = current.as_ref() {
-        client.path == path && matches!(client.child.lock().await.try_wait(), Ok(None))
+        client.path == path && client.usable().await
     } else {
         false
     };
@@ -864,7 +953,7 @@ pub async fn generate(
     let worker_result = async {
         let mut stored = client.image_client.lock().await;
         let reusable = if let Some(worker) = stored.as_ref() {
-            matches!(worker.child.lock().await.try_wait(), Ok(None))
+            worker.usable().await
         } else {
             false
         };
@@ -960,6 +1049,68 @@ mod tests {
                 .code,
             "notInstalled"
         );
+    }
+    fn temp_home() -> PathBuf {
+        let home = std::env::temp_dir().join(format!(
+            "bookloom-home-test-{}-{}",
+            std::process::id(),
+            chrono_id()
+        ));
+        std::fs::create_dir_all(&home).unwrap();
+        home
+    }
+    #[test]
+    #[cfg(unix)]
+    fn finds_package_manager_installs_with_the_minimal_finder_path() {
+        let home = temp_home();
+        let old = home.join(".nvm/versions/node/v9.11.2/bin");
+        let new = home.join(".nvm/versions/node/v18.20.1/bin");
+        for dir in [&old, &new] {
+            std::fs::create_dir_all(dir).unwrap();
+            std::fs::write(dir.join("codex"), "").unwrap();
+        }
+        let dirs = search_dirs(
+            Some(OsStr::new("/usr/bin:/bin:/usr/sbin:/sbin")),
+            Some(&home),
+        );
+        assert_eq!(dirs[0], PathBuf::from("/usr/bin"));
+        for common in ["/opt/homebrew/bin", "/usr/local/bin"] {
+            assert!(
+                dirs.contains(&PathBuf::from(common)),
+                "{common} is searched"
+            );
+        }
+        assert_eq!(
+            locate(None, &dirs, &["codex"]).unwrap(),
+            new.join("codex").to_string_lossy()
+        );
+        // The child gets the same folders, starting with the one holding Codex,
+        // so an npm `#!/usr/bin/env node` launcher finds its Node.
+        let path = child_path(&new.join("codex"), &dirs).expect("child PATH");
+        let entries: Vec<PathBuf> = std::env::split_paths(&path).collect();
+        assert_eq!(entries[0], new);
+        assert!(entries.contains(&PathBuf::from("/opt/homebrew/bin")));
+        assert!(entries.contains(&PathBuf::from("/usr/bin")));
+        assert_eq!(entries.iter().filter(|e| **e == new).count(), 1);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+    #[test]
+    fn finds_windows_npm_command_shims() {
+        let home = temp_home();
+        let npm = home.join("AppData/Roaming/npm");
+        std::fs::create_dir_all(&npm).unwrap();
+        std::fs::write(npm.join("codex.cmd"), "").unwrap();
+        let dirs = search_dirs(None, Some(&home));
+        assert_eq!(
+            locate(None, &dirs, WINDOWS_NAMES).unwrap(),
+            npm.join("codex.cmd").to_string_lossy()
+        );
+        std::fs::write(npm.join("codex.exe"), "").unwrap();
+        assert_eq!(
+            locate(None, &dirs, WINDOWS_NAMES).unwrap(),
+            npm.join("codex.exe").to_string_lossy()
+        );
+        let _ = std::fs::remove_dir_all(&home);
     }
     #[test]
     fn final_answer_ignores_commentary_and_tool_items() {

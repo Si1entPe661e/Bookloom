@@ -11,6 +11,7 @@ import {
   requestCount,
   reservedRequests,
 } from "./budget";
+import { retainCreationOnUndo } from "./creation";
 import { revise } from "./edit";
 import { assetAllowedAt, resolvePosition } from "./media";
 import { newId, type Project, type Workspace } from "./model";
@@ -717,6 +718,60 @@ export function retainPlansOnUndo(previous: Project, current: Project) {
     ...previous.production.plans.filter((plan) => !ids.has(plan.id)),
     ...retained,
   ];
+}
+// Restores the snapshot taken before the last edit while keeping results that
+// arrived without their own undo step: requests, analysis candidates, returned
+// images, diagrams and imported character references.
+export function undoProject(snapshot: Project, current: Project): Project {
+  const previous = retainCreationOnUndo(snapshot, current);
+  const at = new Date().toISOString();
+  const completed = new Set(
+    previous.production.tasks
+      .filter((t) => t.status === "completed")
+      .map((t) => t.id),
+  );
+  const facts = current.knowledge.facts.filter(
+    (f) =>
+      f.taskId &&
+      !completed.has(f.taskId) &&
+      !previous.knowledge.facts.some((old) => old.id === f.id),
+  );
+  const entities = current.knowledge.entities.filter(
+    (e) =>
+      facts.some((f) => f.entityId === e.id) &&
+      !previous.knowledge.entities.some((old) => old.id === e.id),
+  );
+  return {
+    ...previous,
+    exports: current.exports,
+    sourceHistory: current.sourceHistory,
+    assets: [
+      ...previous.assets,
+      ...current.assets.filter(
+        (a) =>
+          !previous.assets.some((old) => old.id === a.id) &&
+          (!!a.diagram ||
+            !!a.reference ||
+            current.production.imageTasks.some(
+              (t) => t.resultAssetId === a.id,
+            )),
+      ),
+    ],
+    knowledge: {
+      ...previous.knowledge,
+      entities: [...previous.knowledge.entities, ...entities],
+      facts: [...previous.knowledge.facts, ...facts],
+    },
+    production: {
+      ...previous.production,
+      tasks: current.production.tasks,
+      imageTasks: current.production.imageTasks,
+      plans: retainPlansOnUndo(previous, current),
+    },
+    creation: current.creation,
+    updatedAt: at,
+    revisions: [...current.revisions, { id: newId(), at, label: "撤销上一步" }],
+  };
 }
 export function planUsage(p: Project, plan: ProductionPlan) {
   const ids = new Set(plan.items.flatMap((i) => i.attemptIds));

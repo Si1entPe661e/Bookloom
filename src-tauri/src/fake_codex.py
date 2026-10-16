@@ -3,7 +3,10 @@ import base64, json, pathlib, sys
 logged = False
 calls = pathlib.Path(__file__).with_suffix('.calls')
 def emit(value):
-    print(json.dumps(value), flush=True)
+    try:
+        print(json.dumps(value), flush=True)
+    except BrokenPipeError:
+        pass  # Keep running like a CLI whose reader has gone away.
 def notification(method, params):
     emit({'method': method, 'params': params})
 def completed(status='completed'):
@@ -37,6 +40,9 @@ for line in sys.stdin:
         logged = MODE != "login-fail"
         result = {'loginId':'fixture-login','authUrl':'https://auth.openai.com/fixture'}
     elif method == 'config/read':
+        if MODE == 'oversized':
+            emit({'id':request['id'],'result':{'padding':'x' * (33 * 1024 * 1024)}})
+            continue
         result = {'config':{'mcp_servers':{'fixture':{'command':'never-execute'}}}}
     elif method == 'thread/start':
         assert params['modelProvider'] == 'openai' and params['allowProviderModelFallback'] is False
