@@ -1,6 +1,6 @@
 import { newId, sha256, type Project, type Workspace } from "./model";
 import { revise } from "./edit";
-import { assertCanRequest } from "./budget";
+import { assertCanRequest, RepeatAttemptError } from "./budget";
 import { diagramAssetCurrent } from "./diagram-current";
 import { factsAt, factCurrent, knowledgeContext } from "./analysis";
 import {
@@ -50,6 +50,24 @@ export function choicesAt(
       ordinal(project, c.allowedFrom) <= end,
   );
 }
+// Before a merge is revealed, the merged character's facts stay apart from the target's.
+export function mergedFactsHidden(
+  project: Project,
+  entityId: string,
+  at: ContentPosition,
+) {
+  const end = ordinal(project, at);
+  return new Set(
+    project.knowledge.identityChanges
+      .filter(
+        (c) =>
+          c.kind === "merge" &&
+          c.targetId === entityId &&
+          end < ordinal(project, c.revealedAt),
+      )
+      .flatMap((c) => c.factIds),
+  );
+}
 export function saveVisualState(
   project: Project,
   input: Omit<VisualState, "id" | "version" | "confirmed" | "history">,
@@ -67,8 +85,12 @@ export function saveVisualState(
           ordinal(project, input.allowedFrom)))
   )
     throw new Error("人物状态的适用范围无效。");
+  const hidden = mergedFactsHidden(project, entity.id, input.allowedFrom);
   const allowedFacts = factsAt(project, input.allowedFrom).filter(
-    (f) => f.entityId === entity.id && f.certainty === "explicit",
+    (f) =>
+      f.entityId === entity.id &&
+      f.certainty === "explicit" &&
+      !hidden.has(f.id),
   );
   const allowedChoices = choicesAt(project, input.allowedFrom, entity.id);
   if (
@@ -306,8 +328,11 @@ export async function imageInput(workspace: Workspace, request: ImageRequest) {
     (request.stateId && (!state || !entity || state.entityId !== entity.id))
   )
     throw new Error("所选人物状态不适用于此位置。");
+  const hidden = entity
+    ? mergedFactsHidden(p, entity.id, request.boundary)
+    : new Set<string>();
   const visible = factsAt(p, request.boundary).filter(
-    (f) => f.certainty === "explicit",
+    (f) => f.certainty === "explicit" && !hidden.has(f.id),
   );
   const facts = state
     ? visible.filter((f) => state.factIds.includes(f.id))
@@ -459,12 +484,14 @@ export async function beginImage(
     (t) => t.inputHash === input.inputHash,
   );
   if (matches.length >= 3)
-    throw new Error("同样输入已尝试 3 次，请复查设定或调整构图。");
+    throw new RepeatAttemptError("同样输入已尝试 3 次，请复查设定或调整构图。");
   if (
     !request.repeatApproved &&
     matches.some((t) => t.status === "completed" || t.status === "unknown")
   )
-    throw new Error("同样输入已有成果或结果未知，请核对记录后允许新候选。");
+    throw new RepeatAttemptError(
+      "同样输入已有成果或结果未知，请核对记录后允许新候选。",
+    );
   const task: ImageTask = {
     id: newId(),
     requestId: newId(),
@@ -663,8 +690,9 @@ export async function importCharacterReference(
   if (!entity || !state) throw new Error("请先确认人物状态和参考图适用位置。");
   if (bytes.length > 6 * 1024 * 1024)
     throw new Error("参考图超过 6 MB，请缩小后导入。");
-  const facts = factsAt(workspace.project, earliest).filter((f) =>
-    state.factIds.includes(f.id),
+  const hidden = mergedFactsHidden(workspace.project, entityId, earliest);
+  const facts = factsAt(workspace.project, earliest).filter(
+    (f) => state.factIds.includes(f.id) && !hidden.has(f.id),
   );
   const choices = choicesAt(workspace.project, earliest).filter((c) =>
     state.artChoiceIds.includes(c.id),

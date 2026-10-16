@@ -7,8 +7,9 @@ import {
   completeAnalysis,
   reviewFact,
   addArtChoice,
+  factsAt,
 } from "../src/core/analysis";
-import { newId, validateProject } from "../src/core/model";
+import { newId, validateProject, type Project } from "../src/core/model";
 import {
   entityNameAt,
   mergeCharacters,
@@ -177,14 +178,15 @@ it("merges confirmed identities without revealing the later alias or facts to an
   );
 });
 it("splits selected facts and choices into a stable identity, transfers complete states and leaves mixed states awaiting correction", async () => {
-  const { w, a, b, first, meeting, revealed, end, state } = await fixture();
+  const { w, a, b, first, revealed, end, state } = await fixture();
   w.project = mergeCharacters(w.project, b.id, a.id, revealed);
   const facts = w.project.knowledge.facts;
+  // The merged combination is first available where the identity is revealed.
   w.project = saveVisualState(w.project, {
     entityId: a.id,
     label: "混合",
     storyTime: null,
-    allowedFrom: meeting,
+    allowedFrom: revealed,
     allowedUntil: null,
     factIds: [facts[0].id, facts[1].id],
     artChoiceIds: [],
@@ -321,4 +323,92 @@ it("keeps accepted images current when a visual state or artistic choice is save
   expect(() =>
     saveVisualState(w.project, { ...state, label: "   " }, state.id),
   ).toThrow();
+});
+
+it("keeps later unrelated analysis current when an identity correction only moves facts", async () => {
+  const w = await importNovel(
+    "码头.txt",
+    new TextEncoder().encode(
+      "第一章 相逢\n林舟穿着灰衣。\n无名客戴着面具。\n第二章 码头\n王五在码头卖鱼。",
+    ),
+  );
+  const subjects = [["林舟", "无名客"], ["王五"]];
+  for (const [n, ch] of w.project.chapters.entries()) {
+    const started = await beginAnalysis(w.project, ch.id, "fixture");
+    const facts = analysisCandidates(started.project, started.task, {
+      facts: ch.blocks.map((b, i) => ({
+        subject: subjects[n][i],
+        entityKind: "character",
+        kind: "state",
+        value: b.text,
+        certainty: "explicit",
+        storyTime: null,
+        evidence: [{ blockId: b.id, quote: b.text }],
+      })),
+    });
+    w.project = completeAnalysis(started.project, started.task.id, facts, {
+      threadId: "fixture",
+      turnId: "fixture",
+      usage: null,
+    });
+    for (const f of facts) w.project = reviewFact(w.project, f.id, "confirmed");
+  }
+  const [lin, stranger] = w.project.knowledge.entities;
+  const late = w.project.chapters[1];
+  const end = {
+    chapterId: late.id,
+    blockId: late.blocks[0].id,
+    edge: "after" as const,
+  };
+  const known = (p: Project) => factsAt(p, end).map((f) => f.subject);
+  expect(known(w.project)).toEqual(["林舟", "无名客", "王五"]);
+  expect(known(mergeCharacters(w.project, stranger.id, lin.id, end))).toEqual([
+    "林舟",
+    "无名客",
+    "王五",
+  ]);
+  expect(
+    known(
+      splitCharacter(
+        w.project,
+        lin.id,
+        "林舟（码头）",
+        [w.project.knowledge.facts[0].id],
+        [],
+        end,
+      ),
+    ),
+  ).toEqual(["林舟", "无名客", "王五"]);
+});
+
+it("keeps a merged character's facts out of the target's states and images before the merge is revealed", async () => {
+  const { w, a, b, meeting, revealed, state } = await fixture();
+  w.project = mergeCharacters(w.project, b.id, a.id, revealed);
+  const [own, merged] = w.project.knowledge.facts;
+  const mixed = {
+    entityId: a.id,
+    label: "面具",
+    storyTime: null,
+    allowedFrom: meeting,
+    allowedUntil: null,
+    factIds: [own.id, merged.id],
+    artChoiceIds: [],
+  };
+  expect(() => saveVisualState(w.project, mixed)).toThrow("过早使用");
+  expect(() =>
+    saveVisualState(w.project, { ...mixed, allowedFrom: revealed }),
+  ).not.toThrow();
+  // A state combined before the correction is reviewed must not carry the merged facts into earlier inputs.
+  w.project.knowledge.visualStates[0].factIds.push(merged.id);
+  await expect(
+    imageInput(w, {
+      kind: "reference",
+      boundary: meeting,
+      model: "fixture",
+      entityId: a.id,
+      stateId: state.id,
+      referenceIds: [],
+      composition: "",
+    }),
+  ).rejects.toThrow("复查状态");
 });

@@ -3,7 +3,7 @@ import { revise } from "./edit";
 import { resolvePosition } from "./media";
 import { newId, type Project } from "./model";
 import type { ContentPosition } from "./media-schema";
-import { artChoiceSchema, type KnowledgeFact } from "./knowledge-schema";
+import { artChoiceSchema } from "./knowledge-schema";
 import { generatedAssetCurrent, choicesAt } from "./visuals";
 
 const order = (p: Project, at: ContentPosition) =>
@@ -27,18 +27,6 @@ function characterAt(p: Project, id: string, at: ContentPosition) {
   if (!e || !factsAt(p, at).some((f) => f.entityId === id))
     throw new Error("请选择当前阅读范围中已确认的人物。");
   return e;
-}
-function reviseFact(f: KnowledgeFact) {
-  f.history = [
-    ...f.history.slice(-99),
-    {
-      version: f.version,
-      value: f.value,
-      review: f.review,
-      at: new Date().toISOString(),
-    },
-  ];
-  f.version++;
 }
 function snapshotChoice(c: Project["knowledge"]["artChoices"][number]) {
   const { history, ...previous } = c;
@@ -108,11 +96,10 @@ export function mergeCharacters(
     d.knowledge.entities = d.knowledge.entities.filter(
       (e) => e.id !== sourceId,
     );
+    // A fact version tracks the analysis input. Moving it between identities keeps
+    // that input; entity and state versions flag the images that depend on identity.
     for (const f of d.knowledge.facts)
-      if (f.entityId === sourceId) {
-        reviseFact(f);
-        f.entityId = targetId;
-      }
+      if (f.entityId === sourceId) f.entityId = targetId;
     for (const c of d.knowledge.artChoices)
       if (c.entityId === sourceId) {
         snapshotChoice(c);
@@ -174,10 +161,7 @@ export function splitCharacter(
       aliases: [],
     });
     for (const f of d.knowledge.facts)
-      if (factIds.includes(f.id)) {
-        reviseFact(f);
-        f.entityId = targetId;
-      }
+      if (factIds.includes(f.id)) f.entityId = targetId;
     for (const c of d.knowledge.artChoices)
       if (choiceIds.includes(c.id)) {
         snapshotChoice(c);

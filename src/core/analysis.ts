@@ -8,7 +8,7 @@ import {
   type KnowledgeFact,
 } from "./knowledge-schema";
 import type { ContentPosition } from "./media-schema";
-import { assertCanRequest } from "./budget";
+import { assertCanRequest, RepeatAttemptError } from "./budget";
 
 const ENCODER = new TextEncoder();
 export const analysisJsonSchema = z.toJSONSchema(analysisOutputSchema);
@@ -319,12 +319,14 @@ export async function beginAnalysis(
     (t) => t.inputHash === input.inputHash && t.model === model,
   );
   if (matches.length >= 3)
-    throw new Error("同一范围已尝试 3 次，请修改范围或检查设定后继续。");
+    throw new RepeatAttemptError(
+      "同一范围已尝试 3 次，请修改范围或检查设定后继续。",
+    );
   if (
     !repeatApproved &&
     matches.some((t) => ["completed", "unknown"].includes(t.status))
   )
-    throw new Error(
+    throw new RepeatAttemptError(
       "此范围已有成果或结果未知的请求，请核对记录并确认重复分析。",
     );
   const task: AnalysisTask = {

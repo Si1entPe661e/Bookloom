@@ -5,7 +5,12 @@ import {
   knowledgeContext,
   sourceBlocksIndex,
 } from "./analysis";
-import { BudgetError, requestCount, reservedRequests } from "./budget";
+import {
+  BudgetError,
+  RepeatAttemptError,
+  requestCount,
+  reservedRequests,
+} from "./budget";
 import { revise } from "./edit";
 import { assetAllowedAt, resolvePosition } from "./media";
 import { newId, type Project, type Workspace } from "./model";
@@ -200,6 +205,10 @@ export async function addAnalysisToPlan(
       .map((c) => c.id);
   });
 }
+function currentChapterOrder(p: Project, plan: ProductionPlan) {
+  const selected = new Set(plan.chapterOrder);
+  return p.chapters.filter((c) => selected.has(c.id)).map((c) => c.id);
+}
 function sortAnalysisItems(p: Project, plan: ProductionPlan) {
   const blocks = sourceBlocksIndex(p);
   const analyses = plan.items
@@ -308,6 +317,8 @@ export function approvePlan(p: Project, id: string, attemptLimit: number) {
     throw new Error("本书请求上限不足以预留此计划，请调整上限或减少任务。");
   return revise(p, "确认制作计划", (d) => {
     const plan = planById(d, id);
+    sortAnalysisItems(d, plan);
+    plan.chapterOrder = currentChapterOrder(d, plan);
     plan.attemptLimit = attemptLimit;
     plan.approvedAt = new Date().toISOString();
     plan.status = planQueued(plan) ? "ready" : "review";
@@ -395,14 +406,16 @@ export async function beginPlanItem(w: Workspace, id: string) {
     return { kind: "stopped" as const, project: p };
   const item = plan.items.find((i) => i.status === "queued");
   if (!item) return { kind: "stopped" as const, project: refreshPlans(p) };
+  // Reordering affects the whole plan; confirming it again records the new order.
+  if (
+    JSON.stringify(currentChapterOrder(p, plan)) !==
+    JSON.stringify(plan.chapterOrder)
+  )
+    return {
+      kind: "stopped" as const,
+      project: pausePlan(p, id, "章节顺序已改变，请核对后继续计划。"),
+    };
   try {
-    const selected = new Set(plan.chapterOrder);
-    if (
-      JSON.stringify(
-        p.chapters.filter((c) => selected.has(c.id)).map((c) => c.id),
-      ) !== JSON.stringify(plan.chapterOrder)
-    )
-      throw new Error("章节顺序已改变，请更新计划。");
     if (planAttempts(plan) >= plan.attemptLimit)
       throw new BudgetError("计划请求上限已用完，请核对后调整。");
     if (item.attemptIds.length >= 100)
@@ -440,12 +453,14 @@ export async function beginPlanItem(w: Workspace, id: string) {
       const reserving = revise(p, "预留计划分析", (d) => {
         planById(d, id).items.find((i) => i.id === item.id)!.status = "running";
       });
+      // Current results and unknown attempts were handled above. A completed
+      // result that is no longer current does not make this a duplicate request.
       const started = await beginAnalysis(
         reserving,
         item.chapterId,
         item.model,
         item.toBlockId,
-        item.repeatApproved,
+        true,
         { fromBlockId: item.fromBlockId, planId: id },
       );
       const project = linkAttempt(
@@ -515,7 +530,12 @@ export async function beginPlanItem(w: Workspace, id: string) {
       project: revise(p, "暂停变化的制作计划", (d) => {
         const plan = planById(d, id);
         const target = plan.items.find((i) => i.id === item.id)!;
-        target.status = error instanceof BudgetError ? "queued" : "stale";
+        target.status =
+          error instanceof BudgetError
+            ? "queued"
+            : error instanceof RepeatAttemptError
+              ? "failed"
+              : "stale";
         target.message =
           error instanceof Error ? error.message : "计划无法执行，请核对范围。";
         plan.status = "paused";
@@ -571,10 +591,7 @@ export async function updateAnalysisPlanItem(
     target.message = null;
     const plan = planById(d, id);
     sortAnalysisItems(d, plan);
-    const selected = new Set(plan.chapterOrder);
-    plan.chapterOrder = d.chapters
-      .filter((c) => selected.has(c.id))
-      .map((c) => c.id);
+    plan.chapterOrder = currentChapterOrder(d, plan);
     if (plan.approvedAt) {
       plan.status = "paused";
       plan.message = "范围已更新，请重新确认请求预留。";

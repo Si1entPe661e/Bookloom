@@ -265,11 +265,14 @@ export async function compareSource(
         const after = n < added ? canonical.blocks[newAt + n] : undefined;
         if (before && after) after.id = before.id;
         const existing = before && current.get(before.id);
+        // Removing a paragraph the user moved to another chapter needs review;
+        // the moved chapter may itself match a chapter of the new source.
         const conflict =
           !!before &&
           (!existing ||
             existing.text !== before.text ||
-            existing.kind !== before.kind);
+            existing.kind !== before.kind ||
+            (!after && currentOwners.get(before.id) !== old.id));
         const unlocated =
           !before && !owner && !old.blocks.some((b) => currentOwners.has(b.id));
         change({

@@ -5,8 +5,11 @@ import {
   analysisCandidates,
   beginAnalysis,
   completeAnalysis,
+  finishAnalysis,
   recoverAnalysis,
+  reviewFact,
 } from "../src/core/analysis";
+import { moveChapter } from "../src/core/edit";
 import {
   createPlan,
   addAnalysisToPlan,
@@ -25,7 +28,7 @@ import {
   retainPlansOnUndo,
 } from "../src/core/plans";
 import { reservedRequests } from "../src/core/budget";
-import { beginImage, completeImage } from "../src/core/visuals";
+import { beginImage, completeImage, finishImage } from "../src/core/visuals";
 import { validateProject, newId } from "../src/core/model";
 import { png } from "./fixtures/image";
 import { serializeWorkspace, openWorkspace } from "../src/core/project";
@@ -292,4 +295,149 @@ it("updates changed source explicitly, preserves previous attempts through undo 
   );
   expect(reopened.project.production.plans).toEqual(p.production.plans);
   expect(reopened.project.production.tasks).toHaveLength(1);
+});
+it("starts a new planned attempt when an older result with the same input is no longer current", async () => {
+  const w = await load(),
+    [first, second] = w.project.chapters;
+  let begun = await beginAnalysis(w.project, first.id, "fixture");
+  const facts = analysisCandidates(begun.project, begun.task, {
+    facts: [
+      {
+        subject: "林舟",
+        entityKind: "character",
+        kind: "state",
+        value: "灰色旧外套",
+        certainty: "explicit",
+        storyTime: null,
+        evidence: [
+          { blockId: first.blocks[0].id, quote: first.blocks[0].text },
+        ],
+      },
+    ],
+  });
+  let p = reviewFact(
+    completeAnalysis(begun.project, begun.task.id, facts, result),
+    facts[0].id,
+    "confirmed",
+  );
+  begun = await beginAnalysis(p, second.id, "fixture");
+  const old = begun.task;
+  p = completeAnalysis(begun.project, old.id, [], result);
+  // Re-confirming the same fact keeps the analysis input but retires the older result.
+  p = reviewFact(
+    reviewFact(p, facts[0].id, "candidate"),
+    facts[0].id,
+    "confirmed",
+  );
+  expect(analysisTaskCurrent(p, old)).toBe(false);
+  const created = createPlan(p);
+  p = await addAnalysisToPlan(
+    created.project,
+    created.plan.id,
+    [second.id],
+    "fixture",
+  );
+  expect(p.production.plans[0].items[0].inputHash).toBe(old.inputHash);
+  p = startPlan(approvePlan(p, created.plan.id, 1), created.plan.id);
+  const next = await beginPlanItem({ ...w, project: p }, created.plan.id);
+  expect(next.kind).toBe("analysis");
+  expect(next.project.production.plans[0].items[0].status).toBe("running");
+});
+it("marks a planned input that reached its attempt limit as failed, not as changed source", async () => {
+  const { w, id } = await planned();
+  let p = w.project;
+  for (let i = 0; i < 3; i++) {
+    const s = await beginAnalysis(p, p.chapters[0].id, "fixture");
+    p = finishAnalysis(s.project, s.task.id, "failed", "fixture");
+  }
+  const next = await beginPlanItem({ ...w, project: startPlan(p, id) }, id);
+  const item = next.project.production.plans[0].items[0];
+  expect(next.kind).toBe("stopped");
+  expect(item.status).toBe("failed");
+  expect(item.message).toContain("3 次");
+  expect(() =>
+    changePlanItem(next.project, id, item.id, "retry"),
+  ).not.toThrow();
+  const image = await load();
+  const cover = {
+    kind: "cover" as const,
+    boundary: {
+      chapterId: image.project.chapters[0].id,
+      blockId: image.project.chapters[0].blocks[0].id,
+      edge: "before" as const,
+    },
+    model: "fixture",
+    referenceIds: [],
+    composition: "雨夜的船",
+  };
+  for (let i = 0; i < 3; i++) {
+    const s = await beginImage(image, cover);
+    image.project = finishImage(s.project, s.task.id, "failed", "fixture");
+  }
+  const created = createPlan(image.project);
+  const planned2 = await addImageToPlan(
+    { ...image, project: created.project },
+    created.plan.id,
+    cover,
+  );
+  const stopped = await beginPlanItem(
+    {
+      ...image,
+      project: startPlan(
+        approvePlan(planned2, created.plan.id, 1),
+        created.plan.id,
+      ),
+    },
+    created.plan.id,
+  );
+  expect(stopped.project.production.plans[0].items[0].status).toBe("failed");
+});
+it("pauses a plan whose chapters were reordered and resumes it in the new reading order", async () => {
+  const { w, id } = await planned();
+  const moved = moveChapter(
+    startPlan(w.project, id),
+    w.project.chapters[1].id,
+    -1,
+  );
+  const stopped = await beginPlanItem({ ...w, project: moved }, id);
+  expect(stopped.kind).toBe("stopped");
+  expect(stopped.project.production.plans[0].status).toBe("paused");
+  expect(
+    stopped.project.production.plans[0].items.map((i) => i.status),
+  ).toEqual(["queued", "queued"]);
+  const resumed = startPlan(stopped.project, id);
+  expect(resumed.production.plans[0].chapterOrder).toEqual(
+    resumed.chapters.map((c) => c.id),
+  );
+  const next = await beginPlanItem({ ...w, project: resumed }, id);
+  expect(next.kind).toBe("analysis");
+  if (next.kind !== "analysis") throw new Error("not started");
+  expect(next.task.chapterId).toBe(resumed.chapters[0].id);
+});
+it("lets an image-only plan continue after its chapters are reordered", async () => {
+  const w = await load(),
+    created = createPlan(w.project);
+  let p = created.project;
+  for (const ch of w.project.chapters)
+    p = await addImageToPlan({ ...w, project: p }, created.plan.id, {
+      kind: "illustration",
+      boundary: { chapterId: ch.id, blockId: ch.blocks[0].id, edge: "after" },
+      model: "fixture",
+      referenceIds: [],
+      composition: "雨中的码头",
+    });
+  p = moveChapter(
+    startPlan(approvePlan(p, created.plan.id, 2), created.plan.id),
+    w.project.chapters[1].id,
+    -1,
+  );
+  const stopped = await beginPlanItem({ ...w, project: p }, created.plan.id);
+  expect(
+    stopped.project.production.plans[0].items.map((i) => i.status),
+  ).toEqual(["queued", "queued"]);
+  const next = await beginPlanItem(
+    { ...w, project: startPlan(stopped.project, created.plan.id) },
+    created.plan.id,
+  );
+  expect(next.kind).toBe("image");
 });

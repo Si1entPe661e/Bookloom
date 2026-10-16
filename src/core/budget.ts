@@ -1,6 +1,8 @@
 import type { Project } from "./model";
 
 export class BudgetError extends Error {}
+// The same input was already attempted. It needs the user's decision, not a source update.
+export class RepeatAttemptError extends Error {}
 
 export const requestCount = (p: Project) =>
   p.production.tasks.length +

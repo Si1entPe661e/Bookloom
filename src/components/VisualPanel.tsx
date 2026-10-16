@@ -12,6 +12,7 @@ import {
   imageInput,
   imageReviewChecks,
   imageTaskCurrent,
+  mergedFactsHidden,
   reviewGeneratedImage,
   reviewImportedReference,
   saveVisualState,
@@ -112,9 +113,16 @@ export default function VisualPanel({
     (e) => e.kind === "character" && facts.some((f) => f.entityId === e.id),
   );
   const states = statesAt(project, at, entityId);
-  const entityFacts = facts.filter((f) => f.entityId === entityId);
+  const hiddenAt = mergedFactsHidden(project, entityId, at);
+  const entityFacts = facts.filter(
+    (f) => f.entityId === entityId && !hiddenAt.has(f.id),
+  );
+  const hiddenFrom = mergedFactsHidden(project, entityId, stateFrom);
   const stateFacts = factsAt(project, stateFrom).filter(
-    (f) => f.entityId === entityId && f.certainty === "explicit",
+    (f) =>
+      f.entityId === entityId &&
+      f.certainty === "explicit" &&
+      !hiddenFrom.has(f.id),
   );
   const stateChoices = choicesAt(project, stateFrom, entityId).filter(
     (c) => c.entityId === entityId,

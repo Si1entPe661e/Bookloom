@@ -9,6 +9,7 @@ import {
   reviewFact,
 } from "../core/analysis";
 import { resolvePosition } from "../core/media";
+import { requestCount } from "../core/budget";
 import VisualPanel from "./VisualPanel";
 import PlanPanel from "./PlanPanel";
 import type { PlanItem } from "../core/plan-schema";
@@ -316,9 +317,8 @@ export default function AnalysisPanel({
             <>
               <div className="analysis-meta">
                 <span>
-                  {project.production.tasks.length +
-                    project.production.imageTasks.length}{" "}
-                  / {project.production.requestLimit} 次制作尝试
+                  {requestCount(project)} / {project.production.requestLimit}{" "}
+                  次制作尝试
                 </span>
                 <span>{usageLabel(connection)}</span>
                 <span>{confirmed} 条已确认</span>

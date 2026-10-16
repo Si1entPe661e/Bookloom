@@ -463,3 +463,34 @@ it("lets a heavily rewritten chapter be reviewed as a new source chapter instead
   );
   expect(replacement.record.before[0].blocks[0].text).toContain("旧路");
 });
+it("does not remove paragraphs that a manual split moved into a chapter the new source also splits", async () => {
+  const w = await load();
+  const moved = w.project.chapters[0].blocks[1];
+  w.project = splitChapter(
+    w.project,
+    w.project.chapters[0].id,
+    moved.id,
+    "第二节 码头",
+  );
+  const blockIds = (p: typeof w.project) =>
+    p.chapters.map((c) => c.blocks.map((b) => b.id));
+  for (const title of ["第二节 码头", "第二节 码头边"]) {
+    const preview = await compareSource(
+      w,
+      await load(raw.replace("\n林舟走进码头。", `\n${title}\n林舟走进码头。`)),
+    );
+    const removal = preview.changes.find((c) => c.kind === "remove")!;
+    expect(removal.before?.id).toBe(moved.id);
+    expect(removal.conflict).toBe(true);
+    expect(removal.selected).toBe(false);
+    const p = applySourceComparison(preview, selections(preview)).workspace
+      .project;
+    expect(
+      p.chapters
+        .find((c) => c.title === "第二节 码头")
+        ?.blocks.map((b) => b.id),
+    ).toEqual([moved.id]);
+    if (title === "第二节 码头")
+      expect(blockIds(p)).toEqual(blockIds(w.project));
+  }
+});
