@@ -1140,17 +1140,6 @@ export default function App() {
       ) : isStudio ? (
         <>
           <header className="app-header">
-            <a
-              className="brand"
-              href="#"
-              onClick={(event) => event.preventDefault()}
-              aria-label="Bookloom 创作"
-            >
-              <span className="brand-mark">
-                <BookOpen size={20} strokeWidth={1.7} />
-              </span>
-              Bookloom
-            </a>
             <div className="project-heading">
               <button
                 className="quiet-button"

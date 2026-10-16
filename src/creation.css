@@ -1,25 +1,31 @@
 .creation-app {
   height: 100dvh;
   display: grid;
-  grid-template: 64px minmax(0, 1fr) / 208px minmax(0, 1fr) 304px;
-  color: #242832;
-  background: #fff;
+  grid-template: 48px minmax(0, 1fr) / 260px minmax(0, 1fr) 320px;
+  color: var(--base-content);
+  background: var(--base-100);
   font-family: var(--font-ui);
   font-size: 16px;
 }
 .creation-header {
-  grid-column: 1 / -1;
+  grid-column: 2 / -1;
+  grid-row: 1;
   display: flex;
   align-items: center;
-  gap: 16px;
-  padding: 0 24px;
-  border-bottom: 1px solid #e6e8ec;
+  gap: 4px;
+  padding: 0 12px 0 12px;
+  border-bottom: 1px solid var(--base-200);
+  min-width: 0;
 }
 .creation-header button {
-  color: #343b46;
+  color: var(--base-content);
 }
 .creation-book-title {
+  visibility: hidden;
   flex: 1;
+  min-width: 0;
+  padding: 0 8px;
+  font-size: 14px;
   font-weight: 600;
   overflow: hidden;
   white-space: nowrap;
@@ -30,9 +36,14 @@
 }
 .creation-menu summary {
   display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
   cursor: pointer;
-  padding: 8px;
-  border-radius: 6px;
+  border-radius: var(--radius-field);
+  list-style: none;
+  transition: background-color 0.15s;
 }
 .creation-menu summary::-webkit-details-marker {
   display: none;
@@ -40,38 +51,37 @@
 .creation-menu > div {
   position: absolute;
   z-index: 5;
-  top: 42px;
+  top: 40px;
   right: 0;
-  width: 160px;
+  width: 176px;
   padding: 6px;
-  background: white;
-  border: 1px solid #e6e8ec;
-  border-radius: 8px;
-  box-shadow: 0 8px 28px #1e293b15;
+  background: var(--base-100);
+  border-radius: 14px;
+  box-shadow: var(--shadow-popover);
 }
 .creation-menu button {
   display: block;
   width: 100%;
   text-align: left;
-  padding: 10px;
+  padding: 8px 12px;
   border: 0;
+  border-radius: 6px;
   background: transparent;
   font: inherit;
+  font-size: 14px;
   cursor: pointer;
 }
 .creation-menu button:hover {
-  background: #f3f5f7;
+  background: var(--base-200);
 }
 .creation-chapters {
-  border-right: 1px solid #e6e8ec;
-  padding: 24px 12px;
+  flex: 1;
+  min-height: 0;
+  padding: 8px 8px 16px;
   overflow: auto;
 }
 .creation-chapters h2 {
-  font-size: 14px;
-  margin: 0 12px 20px;
-  color: #626b78;
-  font-weight: 500;
+  display: none;
 }
 .creation-chapters button {
   display: block;
@@ -79,44 +89,48 @@
   border: 0;
   background: transparent;
   text-align: left;
-  padding: 11px 12px;
+  padding: 8px 12px;
   font: inherit;
   line-height: 1.5;
   border-radius: 6px;
-  color: #414956;
+  color: var(--base-content);
   cursor: pointer;
+  transition: background-color 0.15s;
 }
 .creation-chapters button[aria-current] {
-  background: #edf1f5;
-  color: #182337;
+  background: var(--base-300);
+  color: var(--base-content);
   font-weight: 600;
 }
 .creation-chapters input {
   width: 100%;
-  margin-bottom: 12px;
-  padding: 8px;
+  margin-bottom: 8px;
+  padding: 6px 12px;
   font: inherit;
-  border: 1px solid #d7dce3;
+  font-size: 14px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--fill);
 }
 .creation-preview {
   overflow: auto;
-  background: #f8f9fb;
-  padding: 48px clamp(24px, 4vw, 64px) 90px;
+  background: var(--base-100);
+  padding: 40px clamp(24px, 4vw, 64px) 90px;
 }
 .creation-mobile-chapter {
   display: none;
   width: 100%;
   font: 400 16px var(--font-ui);
-  padding: 10px;
+  padding: 8px 12px;
   margin-bottom: 28px;
-  border: 1px solid #d3d9e1;
-  background: white;
-  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--base-100);
+  border-radius: var(--radius-field);
 }
 .creation-preview article {
   max-width: 720px;
   margin: 0 auto;
-  color: #262931;
+  color: var(--base-content);
   font-family: "LXGW WenKai GB Screen", serif;
   font-size: 22px;
   font-weight: 400;
@@ -144,39 +158,40 @@
 }
 .creation-controls {
   overflow: auto;
-  border-left: 1px solid #e6e8ec;
-  padding: 32px 24px;
+  border-left: 1px solid var(--base-200);
+  padding: 20px;
 }
 .creation-controls h1 {
-  font-size: 22px;
+  font-size: 18px;
   font-weight: 600;
-  margin: 0 0 32px;
+  letter-spacing: -0.01em;
+  margin: 0 0 20px;
 }
 .creation-controls label {
   display: block;
   font-size: 14px;
-  color: #4a5360;
+  color: var(--base-content);
   margin: 0 0 20px;
 }
 .creation-controls select,
 .creation-controls input {
   display: block;
   width: 100%;
-  margin-top: 9px;
-  padding: 9px 10px;
-  min-height: 42px;
+  margin-top: 8px;
+  padding: 7px 10px;
+  min-height: 40px;
   font: 400 14px var(--font-ui);
-  color: #242832;
-  background: #fff;
-  border: 1px solid #d3d9e1;
-  border-radius: 6px;
+  color: var(--base-content);
+  background: var(--base-100);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-field);
 }
 .creation-primary {
   width: 100%;
   min-height: 44px;
   justify-content: center;
-  font-size: 16px;
-  background: #253c57;
+  font-size: 15px;
+  font-weight: 600;
 }
 .creation-pause {
   width: 100%;
@@ -187,13 +202,13 @@
 .creation-unknown p {
   font-size: 14px;
   line-height: 1.7;
-  color: #414b59;
+  color: var(--base-content);
   overflow-wrap: anywhere;
 }
 .creation-count {
-  margin: 18px 0 28px;
+  margin: 16px 0 24px;
   font-size: 14px;
-  color: #626b78;
+  color: var(--muted);
   line-height: 1.7;
 }
 .creation-budget {
@@ -201,13 +216,14 @@
   margin-top: 4px;
 }
 .creation-controls > details {
-  border-top: 1px solid #e6e8ec;
-  padding: 16px 0;
+  border-top: 1px solid var(--base-200);
+  padding: 14px 0;
   font-size: 14px;
 }
 .creation-controls summary {
   cursor: pointer;
-  color: #414956;
+  color: var(--base-content);
+  font-weight: 500;
 }
 .creation-controls details > div,
 .creation-controls details > p {
@@ -225,7 +241,7 @@
 }
 .creation-records small {
   display: block;
-  color: #626b78;
+  color: var(--muted);
   font-size: 12px;
 }
 .creation-results img {
@@ -237,14 +253,62 @@
   line-height: 1.7;
 }
 .creation-app :focus-visible {
-  outline: 2px solid #3a679b;
+  outline: 2px solid var(--focus);
   outline-offset: 3px;
+}
+.creation-menu summary:hover {
+  background: var(--hover);
+}
+.creation-chapters button:hover:not([aria-current]) {
+  background: var(--hover-strong);
+}
+.creation-sidebar {
+  grid-row: 1 / -1;
+  grid-column: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--base-200);
+  user-select: none;
+}
+.creation-book {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 80px;
+  padding: 16px;
+  border-bottom: 1px solid var(--divider);
+}
+.creation-book > div {
+  min-width: 0;
+}
+.creation-book h2 {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.creation-book p {
+  font-size: 12px;
+  opacity: 0.75;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 @media (max-width: 1050px) {
   .creation-app {
-    grid-template-columns: minmax(0, 1fr) 280px;
+    grid-template-columns: minmax(0, 1fr) 300px;
   }
-  .creation-chapters {
+  .creation-header {
+    grid-column: 1 / -1;
+  }
+  .creation-book-title {
+    visibility: visible;
+  }
+  .creation-sidebar {
     display: none;
   }
   .creation-mobile-chapter {
@@ -258,7 +322,7 @@
   .creation-app {
     height: auto;
     min-height: 100dvh;
-    grid-template: 58px auto auto / minmax(0, 1fr);
+    grid-template: 48px auto auto / minmax(0, 1fr);
   }
   .creation-header {
     gap: 8px;
@@ -274,7 +338,7 @@
   .creation-controls {
     grid-row: 2;
     border-left: 0;
-    border-bottom: 1px solid #e6e8ec;
+    border-bottom: 1px solid var(--line);
     padding: 24px;
   }
   .creation-controls h1 {
