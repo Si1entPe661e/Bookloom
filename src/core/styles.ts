@@ -4,6 +4,7 @@ import { revise } from "./edit";
 import { designFor } from "./templates";
 import { stylePackSchema, type StylePack } from "./style-schema";
 import { imageTaskCurrent } from "./visuals";
+import { readZipEntry } from "./zip-entry";
 
 export function createStylePack(project: Project, name: string): StylePack {
   return stylePackSchema.parse({
@@ -77,7 +78,10 @@ export async function openStylePack(bytes: Uint8Array): Promise<StylePack> {
     const zip = await JSZip.loadAsync(bytes);
     const file = zip.file("style.json");
     if (!file) throw new Error("风格包缺少清单。");
-    const text = await file.async("string");
+    // 100,000 UTF-16 code units take at most 300,000 UTF-8 bytes.
+    const text = new TextDecoder().decode(
+      await readZipEntry(file, 300_000, "风格包清单过大。"),
+    );
     if (text.length > 100_000) throw new Error("风格包清单过大。");
     const parsed = stylePackSchema.safeParse(JSON.parse(text));
     if (!parsed.success) throw new Error("风格包版本或设置暂不支持。");

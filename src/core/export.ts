@@ -30,6 +30,9 @@ export function exportMedia(project: Project, options: ExportOptions = {}) {
     assets: project.assets.filter((asset) => ids.has(asset.id)),
   };
 }
+// Characters XML 1.0 cannot carry, unpaired surrogates, and U+FFFD from a failed decode.
+const invalidCharacters =
+  /[\x00-\x08\x0b\x0c\x0e-\x1f\uFFFD\uFFFE\uFFFF]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 export function checkExport(
   project: Project,
   options: ExportOptions = {},
@@ -63,9 +66,11 @@ export function checkExport(
         chapterId: chapter.id,
       });
     if (
-      chapter.blocks.some((block) =>
-        /[\x00-\x08\x0b\x0c\x0e-\x1f\uFFFD]/.test(block.text),
-      )
+      [
+        chapter.title,
+        chapter.volume,
+        ...chapter.blocks.map((b) => b.text),
+      ].some((text) => invalidCharacters.test(text))
     )
       issues.push({
         level: "error",
@@ -73,6 +78,14 @@ export function checkExport(
         chapterId: chapter.id,
       });
   }
+  if (
+    invalidCharacters.test(project.title) ||
+    invalidCharacters.test(project.author)
+  )
+    issues.push({
+      level: "error",
+      message: "书名或作者含无效字符，请修改后导出。",
+    });
   if (
     !chapters.some((chapter) =>
       chapter.blocks.some((block) => block.text.trim()),
@@ -109,6 +122,15 @@ export function checkExport(
   for (const item of media.illustrations) {
     const asset = project.assets.find((asset) => asset.id === item.assetId);
     const location = resolvePosition(project, item.position);
+    if (
+      invalidCharacters.test(item.caption) ||
+      invalidCharacters.test(item.alt)
+    )
+      issues.push({
+        level: "error",
+        message: "插图说明或替代文字含无效字符，请修改后导出。",
+        chapterId: location?.chapterId || item.position.chapterId,
+      });
     if (!asset || !location)
       issues.push({
         level: "error",
@@ -187,6 +209,16 @@ export async function generateEpub(
   const opf = new DOMParser().parseFromString(
     await zip.file(opfPath)!.async("string"),
     "application/xml",
+  );
+  if (opf.querySelector("parsererror") || !opf.querySelector("metadata"))
+    throw new Error(
+      "EPUB 书籍信息生成失败，请检查书名、作者和语言中的特殊字符。",
+    );
+  // The upstream template declares English on the package element.
+  opf.documentElement.setAttributeNS(
+    "http://www.w3.org/XML/1998/namespace",
+    "xml:lang",
+    project.language,
   );
   for (const element of Array.from(
     opf.getElementsByTagNameNS("http://purl.org/dc/elements/1.1/", "rights"),

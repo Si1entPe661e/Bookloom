@@ -10,32 +10,97 @@ import {
 import { defaultTypography } from "./templates";
 
 export const MAX_FILE_BYTES = 80 * 1024 * 1024;
-const heading =
-  /^(?:第[〇零一二三四五六七八九十百千万两\d]+[章回节](?:\s*.*)?|(?:序章|序言|前言|楔子|引子|尾声|后记|番外)(?:[\s：:·].*)?|chapter\s+\d+(?:[\s.:—-].*)?)$/i;
-const volumeHeading =
-  /^第[〇零一二三四五六七八九十百千万两\d]+[卷部篇集](?:\s*.*)?$/;
-const separatedChapterHeading =
-  /^第[〇零一二三四五六七八九十百千万两\d]+[章回节]\s+\S/;
+const numeral =
+  "〇零一二三四五六七八九十百千万两\\d０-９壹贰叁肆伍陆柒捌玖拾佰仟";
+const heading = new RegExp(
+  `^(?:第[${numeral}]+[章回节](?:\\s*.*)?|(?:序章|序言|前言|楔子|引子|尾声|后记|番外)(?:[\\s：:·].*)?|chapter\\s+\\d+(?:[\\s.:—-].*)?)$`,
+  "i",
+);
+const volumeHeading = new RegExp(`^第[${numeral}]+[卷部篇集](\\s|$)?`);
+const separatedChapterHeading = new RegExp(`^第[${numeral}]+[章回节]\\s+\\S`);
+const volumeAndChapter = new RegExp(
+  `^(第[${numeral}]+[卷部篇集].*?)\\s*(第[${numeral}]+[章回节].*)$`,
+);
+const sentenceEnd = /[。！？!?.…”」』，,、；;]$/;
 const sceneBreak = /^(?:\*\s*){3,}$|^[—─－-]{3,}$|^[·•＊]{3,}$/;
+
+// A heading line without a separator after its number must not read like a sentence.
+const sentenceLike = (line: string) =>
+  sentenceEnd.test(line) || line.includes("，");
+const volumeLike = (line: string) => {
+  const match = volumeHeading.exec(line);
+  return (
+    !!match &&
+    line.length <= 70 &&
+    !/[。！？!?]$/.test(line) &&
+    (match[1] !== undefined || !sentenceLike(line))
+  );
+};
+const chapterLike = (title: string, prefixed: boolean) =>
+  title.length <= 70 &&
+  heading.test(title) &&
+  (prefixed ||
+    separatedChapterHeading.test(title) ||
+    /^chapter\s+\d+\W*$/i.test(title) ||
+    !sentenceLike(title));
+
+// UTF-8 and GB18030 text has no NUL bytes; UTF-16 stores line breaks as 0A 00 or 00 0A.
+function utf16WithoutBom(bytes: Uint8Array) {
+  let little = 0;
+  let big = 0;
+  for (let i = 0; i + 1 < Math.min(bytes.length, 65_536); i += 2) {
+    if (bytes[i + 1] === 0 && (bytes[i] === 0x0a || bytes[i] === 0x0d))
+      little++;
+    else if (bytes[i] === 0 && (bytes[i + 1] === 0x0a || bytes[i + 1] === 0x0d))
+      big++;
+  }
+  if (little >= 2 && !big) return "utf-16le";
+  if (big >= 2 && !little) return "utf-16be";
+}
+
+function decodeLenientUtf8(bytes: Uint8Array) {
+  const text = new TextDecoder("utf-8").decode(bytes);
+  const replaced = text.match(/\uFFFD/g)?.length ?? 0;
+  return {
+    text,
+    encoding: "utf-8",
+    warning: `原文有 ${replaced} 处无法按 UTF-8 解码，已标记为 \uFFFD。导出前请修正这些位置，或选择其他编码重新导入。`,
+  };
+}
 
 export function decodeText(
   bytes: Uint8Array,
   encoding = "auto",
-): { text: string; encoding: string } {
-  if (encoding !== "auto")
-    return {
-      text: new TextDecoder(encoding, { fatal: true }).decode(bytes),
-      encoding,
-    };
+): { text: string; encoding: string; warning?: string } {
+  if (encoding !== "auto") {
+    try {
+      return {
+        text: new TextDecoder(encoding, { fatal: true }).decode(bytes),
+        encoding,
+      };
+    } catch {
+      if (encoding === "utf-8") return decodeLenientUtf8(bytes);
+      throw new Error(
+        `无法按 ${encoding.toUpperCase()} 读取此文件，请选择其他编码。`,
+      );
+    }
+  }
   if (bytes[0] === 0xff && bytes[1] === 0xfe)
     return decodeText(bytes, "utf-16le");
   if (bytes[0] === 0xfe && bytes[1] === 0xff)
     return decodeText(bytes, "utf-16be");
-  try {
-    return decodeText(bytes, "utf-8");
-  } catch {
-    return decodeText(bytes, "gb18030");
+  for (const candidate of [utf16WithoutBom(bytes), "utf-8", "gb18030"]) {
+    if (!candidate) continue;
+    try {
+      return {
+        text: new TextDecoder(candidate, { fatal: true }).decode(bytes),
+        encoding: candidate,
+      };
+    } catch {
+      // Try the next likely encoding.
+    }
   }
+  return decodeLenientUtf8(bytes);
 }
 
 export function parseTxt(text: string): Chapter[] {
@@ -52,20 +117,23 @@ export function parseTxt(text: string): Chapter[] {
     const trimmed = line.trim();
     const chapterTitle = trimmed.replace(/^正文(?:\s+|[：:]\s*)/, "");
     if (!trimmed) continue;
+    const prefixed = chapterTitle !== trimmed;
+    const combined = volumeAndChapter.exec(chapterTitle);
     if (
       trimmed.length <= 70 &&
-      !/[。！？!?]$/.test(trimmed) &&
-      volumeHeading.test(trimmed)
+      combined &&
+      volumeLike(combined[1].trim()) &&
+      chapterLike(combined[2], prefixed)
     ) {
+      // 第一卷 第一章 风起: the volume applies to this and the following chapters.
+      if (current?.title === "卷首" && current.blocks.length === 0)
+        chapters.pop();
+      volume = combined[1].trim();
+      createChapter(combined[2], trimmed);
+    } else if (volumeLike(trimmed)) {
       volume = trimmed;
       createChapter("卷首");
-    } else if (
-      trimmed.length <= 70 &&
-      heading.test(chapterTitle) &&
-      (chapterTitle !== trimmed ||
-        !/[。！？!?]$/.test(chapterTitle) ||
-        separatedChapterHeading.test(chapterTitle))
-    ) {
+    } else if (trimmed.length <= 70 && chapterLike(chapterTitle, prefixed)) {
       if (current?.title === "卷首" && current.blocks.length === 0)
         chapters.pop();
       createChapter(chapterTitle, trimmed);
@@ -145,6 +213,22 @@ function extractBody(
     "iframe",
     "math",
   ]);
+  // Bookloom exports start a chapter with <p class="volume"> and its <h1>, after any
+  // opening illustrations. Elsewhere a paragraph with this class is ordinary text.
+  const ownVolume = (element: Element) => {
+    if (
+      element.parentElement !== body ||
+      element.nextElementSibling?.localName !== "h1"
+    )
+      return false;
+    for (
+      let e = element.previousElementSibling;
+      e;
+      e = e.previousElementSibling
+    )
+      if (e.localName !== "figure") return false;
+    return true;
+  };
   function visit(node: Node) {
     if (node.nodeType === 3) {
       buffer += node.textContent ?? "";
@@ -165,7 +249,12 @@ function extractBody(
       flush();
       anchors.set(id, blocks.length);
     }
-    if (tag === "p" && element.classList.contains("volume")) {
+    if (
+      tag === "p" &&
+      element.classList.contains("volume") &&
+      ownVolume(element)
+    ) {
+      flush();
       volume = element.textContent?.trim() || "";
       return;
     }
@@ -219,7 +308,17 @@ interface ChapterTarget {
   fragment: string;
   label: string;
   volume: string;
+  depth: number;
 }
+
+// Links with a malformed escape such as "#100%" are matched as written.
+const decodeLink = (value: string) => {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+};
 
 // EPUB.js parses NCX and EPUB 3 navigation. Resolve their links relative to the
 // navigation resource, which can be in a different directory from the OPF.
@@ -231,12 +330,13 @@ function navigationTargets(toc: NavItem[], navigationUrl: string) {
       if (item.href) {
         const url = new URL(item.href, navigationUrl);
         if (url.origin === new URL(navigationUrl).origin) {
-          const path = decodeURIComponent(url.pathname);
+          const path = decodeLink(url.pathname);
           const entries = targets.get(path) || [];
           entries.push({
-            fragment: decodeURIComponent(url.hash.slice(1)),
+            fragment: decodeLink(url.hash.slice(1)),
             label,
             volume: parents.join(" · "),
+            depth: parents.length,
           });
           targets.set(path, entries);
         }
@@ -260,23 +360,33 @@ function extractChapters(
     path,
     new Set(targets.map((target) => target.fragment).filter(Boolean)),
   );
-  const starts = new Map<number, ChapterTarget>();
+  const starts = new Map<number, ChapterTarget[]>();
   let missingAnchors = 0;
   for (const target of targets) {
     const start = target.fragment ? content.anchors.get(target.fragment) : 0;
-    if (start === undefined) {
-      missingAnchors++;
-    } else if (!starts.has(start)) {
-      starts.set(start, target);
-    }
+    if (start === undefined) missingAnchors++;
+    else starts.set(start, [...(starts.get(start) || []), target]);
   }
   // Keep text before the first anchor; navigation never authorizes dropping it.
-  if (!starts.has(0)) starts.set(0, { fragment: "", label: "", volume: "" });
+  if (!starts.has(0))
+    starts.set(0, [{ fragment: "", label: "", volume: "", depth: 0 }]);
   const ordered = [...starts.entries()].sort(([a], [b]) => a - b);
+  const compact = (text: string) => text.replace(/\s/g, "");
   const chapters: Chapter[] = [];
   for (let i = 0; i < ordered.length; i++) {
-    const [start, target] = ordered[i];
+    const [start, shared] = ordered[i];
+    // A volume entry and its first chapter can point to the same place. The deepest
+    // entry names the chapter; a heading repeating an enclosing entry is its volume.
+    const target = shared.reduce((a, b) => (b.depth > a.depth ? b : a));
+    const enclosing = shared
+      .filter((other) => other.depth < target.depth)
+      .map((other) => compact(other.label));
     const blocks = content.blocks.slice(start, ordered[i + 1]?.[0]);
+    while (
+      blocks[0]?.kind === "heading" &&
+      enclosing.includes(compact(blocks[0].text))
+    )
+      blocks.shift();
     const headingTitle = blocks[0]?.kind === "heading" ? blocks[0].text : "";
     const title = target.label || headingTitle || fallbackTitle;
     // Line wrapping and spacing in a heading do not create a second chapter title.
@@ -316,6 +426,17 @@ async function parseEpub(
   // EPUB.js has a separate opened promise; consume errors there as well as at open().
   book.opened.catch(() => {});
   book.ready.catch(() => {});
+  // EPUB.js never settles loaded.navigation when the navigation file is missing or
+  // unreadable. Settle it without a table of contents and import in spine order.
+  let navigationFailed = false;
+  const internals = book as unknown as {
+    loadNavigation(packaging: unknown): Promise<unknown>;
+  };
+  const loadNavigation = internals.loadNavigation.bind(book);
+  internals.loadNavigation = (packaging) =>
+    loadNavigation(packaging).catch(() => {
+      navigationFailed = true;
+    });
   try {
     await book.open(new Uint8Array(bytes).buffer, "binary");
     const metadata = await book.loaded.metadata;
@@ -323,15 +444,18 @@ async function parseEpub(
     const navigationPath = book.packaging.navPath || book.packaging.ncxPath;
     const origin = "https://bookloom.invalid";
     const targets = navigationTargets(
-      navigation.toc,
+      navigationFailed ? [] : navigation.toc,
       new URL(book.resolve(navigationPath || ""), origin).href,
     );
     const chapters: Chapter[] = [];
     const sections: ReturnType<typeof book.section>[] = [];
+    // Documents outside the default reading order (often notes) follow the main text.
+    const auxiliary: ReturnType<typeof book.section>[] = [];
     book.spine.each((section: ReturnType<typeof book.section>) => {
-      if (section.linear && !section.properties.includes("nav"))
-        sections.push(section);
+      if (!section.properties.includes("nav"))
+        (section.linear ? sections : auxiliary).push(section);
     });
+    sections.push(...auxiliary);
     const manifest = await book.loaded.manifest;
     let media = Object.values(manifest).filter((item) =>
       /^(image|audio|video)\//.test(item.type),
@@ -344,9 +468,7 @@ async function parseEpub(
       const content = extractChapters(
         section.document,
         section.href,
-        targets.get(
-          decodeURIComponent(new URL(section.url, origin).pathname),
-        ) || [],
+        targets.get(decodeLink(new URL(section.url, origin).pathname)) || [],
         section.document.querySelector("head > title")?.textContent?.trim() ||
           `第 ${i + 1} 章`,
       );
@@ -377,6 +499,14 @@ async function parseEpub(
         ...(missingAnchors
           ? [
               `目录中有 ${missingAnchors} 个位置未找到，已保留对应文件的正文，请检查章节结构。`,
+            ]
+          : []),
+        ...(navigationFailed
+          ? ["目录文件无法读取，已按阅读顺序导入正文，请检查章节结构。"]
+          : []),
+        ...(auxiliary.length
+          ? [
+              `原 EPUB 有 ${auxiliary.length} 个不在默认阅读顺序中的文件，已放在正文末尾，请检查位置。`,
             ]
           : []),
       ],
@@ -411,6 +541,7 @@ export async function importNovel(
     const decoded = decodeText(bytes, encoding);
     sourceEncoding = decoded.encoding;
     chapters = parseTxt(decoded.text);
+    if (decoded.warning) warnings.push(decoded.warning);
     if (sourceEncoding === "gb18030")
       warnings.push(
         "已按 GB18030 解码。请检查正文是否有乱码；需要时可选择编码重新导入。",

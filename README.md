@@ -91,6 +91,6 @@ npm run validate:epub -- /absolute/path/to/epubcheck.jar output/real-books
 - EPUB 导入用于正文重新排版。原来的图片、媒体、交互与复杂版式不进入新成品；原始 EPUB 完整保存在项目中，并在导出前提示此限制。不支持 DRM 文件和固定版式的保真转换。
 - 已实现 Codex App Server 连接和章节分析审阅；ChatGPT 订阅的真实文本分析已验证。人物状态、导入参考与图片候选的制作流程已实现；真实生图尚未返回图片，连续性实测仍待进行。地图和关系图已支持有据的示意绘图；自动关系整理与艺术背景继续开发。风格包素材打包和小说专属设定仍待实现；图片范围由用户标注，尚无模型语义审阅。
 - 首批目标是可重排 EPUB；尚未完成 Apple Books、Kindle 转换及其他实体阅读器的兼容性验收。
-- 单个原始文件上限 80 MB；项目上限 160 MB。项目数据和会话撤销当前主要驻留内存，大书的内存与导出耗时还需专项优化。
+- 单个原始文件上限 80 MB；项目原文与图片合计上限 160 MB，项目文件最大 256 MB。项目数据和会话撤销当前主要驻留内存，大书的内存与导出耗时还需专项优化。
 
 实现结构与技术取舍见 [基础实施记录](design/08-implementation.md)、[风格与图片实施记录](design/11-style-and-media-implementation.md)、[账户与分析实施记录](design/12-codex-and-analysis-implementation.md)、[人物与图片实施记录](design/13-character-and-image-implementation.md)、[人物校正与状态范围](design/14-identity-and-state-corrections.md)、[制作计划](design/15-production-plans.md)、[原文更新](design/16-source-updates.md) 和 [地图与关系图](design/17-diagrams.md)。项目 v9 自动迁移 v1–v8 文件，每张图片上限 20 MB。源代码采用 MIT 许可证；第三方依赖保留各自许可证。
