@@ -54,7 +54,7 @@ export const sourceHistorySchema = z.object({
   }),
 });
 export const projectSchema = z.object({
-  schemaVersion: z.literal(10),
+  schemaVersion: z.literal(11),
   id: z.string().uuid(),
   title: z.string().max(500),
   author: z.string().max(500),
@@ -188,8 +188,8 @@ export function validateProject(input: unknown): Project {
     typeof version === "number" &&
     Number.isInteger(version) &&
     version >= 1 &&
-    version <= 9
-      ? { ...(input as Record<string, unknown>), schemaVersion: 10 }
+    version <= 10
+      ? { ...(input as Record<string, unknown>), schemaVersion: 11 }
       : input;
   const parsed = projectSchema.safeParse(migrated);
   if (!parsed.success) {

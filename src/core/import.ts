@@ -9,41 +9,12 @@ import {
 } from "./model";
 import { defaultTypography } from "./templates";
 import { defaultLayoutChoices } from "./layout-schema";
+import { parseTxt, sceneBreak } from "./txt-structure";
+import { possibleHeadings } from "./structure-review";
+
+export { parseTxt };
 
 export const MAX_FILE_BYTES = 80 * 1024 * 1024;
-const numeral =
-  "〇零一二三四五六七八九十百千万两\\d０-９壹贰叁肆伍陆柒捌玖拾佰仟";
-const heading = new RegExp(
-  `^(?:第[${numeral}]+[章回节](?:\\s*.*)?|(?:序章|序言|前言|楔子|引子|尾声|后记|番外)(?:[\\s：:·].*)?|chapter\\s+\\d+(?:[\\s.:—-].*)?)$`,
-  "i",
-);
-const volumeHeading = new RegExp(`^第[${numeral}]+[卷部篇集](\\s|$)?`);
-const separatedChapterHeading = new RegExp(`^第[${numeral}]+[章回节]\\s+\\S`);
-const volumeAndChapter = new RegExp(
-  `^(第[${numeral}]+[卷部篇集].*?)\\s*(第[${numeral}]+[章回节].*)$`,
-);
-const sentenceEnd = /[。！？!?.…”」』，,、；;]$/;
-const sceneBreak = /^(?:\*\s*){3,}$|^[—─－-]{3,}$|^[·•＊]{3,}$/;
-
-// A heading line without a separator after its number must not read like a sentence.
-const sentenceLike = (line: string) =>
-  sentenceEnd.test(line) || line.includes("，");
-const volumeLike = (line: string) => {
-  const match = volumeHeading.exec(line);
-  return (
-    !!match &&
-    line.length <= 70 &&
-    !/[。！？!?]$/.test(line) &&
-    (match[1] !== undefined || !sentenceLike(line))
-  );
-};
-const chapterLike = (title: string, prefixed: boolean) =>
-  title.length <= 70 &&
-  heading.test(title) &&
-  (prefixed ||
-    separatedChapterHeading.test(title) ||
-    /^chapter\s+\d+\W*$/i.test(title) ||
-    !sentenceLike(title));
 
 // UTF-8 and GB18030 text has no NUL bytes; UTF-16 stores line breaks as 0A 00 or 00 0A.
 function utf16WithoutBom(bytes: Uint8Array) {
@@ -102,61 +73,6 @@ export function decodeText(
     }
   }
   return decodeLenientUtf8(bytes);
-}
-
-export function parseTxt(text: string): Chapter[] {
-  const chapters: Chapter[] = [];
-  let current: Chapter | undefined;
-  let volume = "";
-  const createChapter = (title: string, originalTitle = title) => {
-    current = { id: newId(), title, originalTitle, volume, blocks: [] };
-    chapters.push(current);
-  };
-  // Offsets refer to the unchanged decoded source, including its original CRLF line lengths.
-  for (const match of text.matchAll(/([^\r\n]*)(\r\n|\r|\n|$)/g)) {
-    const line = match[1];
-    const trimmed = line.trim();
-    const chapterTitle = trimmed.replace(/^正文(?:\s+|[：:]\s*)/, "");
-    if (!trimmed) continue;
-    const prefixed = chapterTitle !== trimmed;
-    const combined = volumeAndChapter.exec(chapterTitle);
-    if (
-      trimmed.length <= 70 &&
-      combined &&
-      volumeLike(combined[1].trim()) &&
-      chapterLike(combined[2], prefixed)
-    ) {
-      // 第一卷 第一章 风起: the volume applies to this and the following chapters.
-      if (current?.title === "卷首" && current.blocks.length === 0)
-        chapters.pop();
-      volume = combined[1].trim();
-      createChapter(combined[2], trimmed);
-    } else if (volumeLike(trimmed)) {
-      volume = trimmed;
-      createChapter("卷首");
-    } else if (trimmed.length <= 70 && chapterLike(chapterTitle, prefixed)) {
-      if (current?.title === "卷首" && current.blocks.length === 0)
-        chapters.pop();
-      createChapter(chapterTitle, trimmed);
-    } else {
-      if (!current)
-        createChapter(
-          chapters.length ? `${volume || "未分章"} · 卷首` : "正文",
-        );
-      current!.blocks.push({
-        id: newId(),
-        kind: sceneBreak.test(trimmed) ? "scene-break" : "paragraph",
-        text: line,
-        sourceText: line,
-        source: {
-          path: "source/original",
-          start: match.index!,
-          end: match.index! + line.length,
-        },
-      });
-    }
-  }
-  return chapters;
 }
 
 function extractBody(
@@ -564,6 +480,11 @@ export async function importNovel(
     const decoded = decodeText(bytes, encoding);
     sourceEncoding = decoded.encoding;
     chapters = parseTxt(decoded.text);
+    const headings = possibleHeadings(chapters).length;
+    if (headings)
+      warnings.push(
+        `有 ${headings} 行可能是标题，已按正文导入，可在书籍结构中检查。`,
+      );
     if (decoded.warning) warnings.push(decoded.warning);
     if (sourceEncoding === "gb18030")
       warnings.push(
@@ -595,7 +516,7 @@ export async function importNovel(
     project: {
       creation: { records: [] },
       layout: { choices: { ...defaultLayoutChoices }, active: null },
-      schemaVersion: 10,
+      schemaVersion: 11,
       id: newId(),
       title,
       author,

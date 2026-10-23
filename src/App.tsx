@@ -20,6 +20,7 @@ import {
   History,
   Images,
   Info,
+  ListChecks,
   LoaderCircle,
   PanelRightClose,
   PanelRightOpen,
@@ -33,6 +34,14 @@ import {
 } from "lucide-react";
 import AccountDialog from "./components/AccountDialog";
 import SourceUpdateDialog from "./components/SourceUpdateDialog";
+import StructureDialog from "./components/StructureDialog";
+import { runStructureReview } from "./platform/structure";
+import {
+  applyStructureChanges,
+  MAX_STRUCTURE_CANDIDATES,
+  pendingCandidates,
+  structureSuggestions,
+} from "./core/structure-review";
 import {
   applySourceComparison,
   compareSource,
@@ -125,7 +134,7 @@ import "./styles.css";
 import "./reader.css";
 
 type View = "reading" | "editing" | "original" | "epub" | "analysis";
-type Modal = "clean" | "export" | "replace" | "split" | null;
+type Modal = "clean" | "export" | "replace" | "split" | "structure" | null;
 const dateLabel = (date: string) =>
   new Date(date).toLocaleString("zh-CN", {
     month: "numeric",
@@ -169,6 +178,8 @@ export default function App() {
     }
   });
   const [creationProgress, setCreationProgress] = useState("");
+  const [structureMessage, setStructureMessage] = useState("");
+  const [structureRunning, setStructureRunning] = useState(false);
   const creationPaused = useRef(false);
   const activeAnalysis = useRef<{
     taskId: string;
@@ -241,6 +252,16 @@ export default function App() {
     () => (project ? cleaningChanges(project) : []),
     [project],
   );
+  // Lines that may be unsplit headings, and review suggestions not yet applied.
+  const structureNotice = useMemo(() => {
+    if (project?.source.format !== "txt") return "";
+    const suggestions = structureSuggestions(project).length;
+    if (suggestions) return `${suggestions} 处结构建议待确认`;
+    const headings = pendingCandidates(project).filter(
+      (c) => c.current === "body",
+    ).length;
+    return headings ? `${headings} 行可能是标题` : "";
+  }, [project]);
   const selectedChapterIds =
     project && exportRange === "range"
       ? project.chapters
@@ -549,6 +570,63 @@ export default function App() {
       activeAnalysis.current = null;
       analysisStarting.current = false;
       setAnalysisRunning(false);
+    }
+  }
+  async function checkStructure() {
+    const model =
+      connection?.models.find((m) => m.isDefault)?.id ||
+      connection?.models[0]?.id;
+    const current = workspaceRef.current;
+    if (
+      analysisStarting.current ||
+      !current ||
+      connection?.accountType !== "chatgpt" ||
+      !model
+    )
+      return;
+    analysisStarting.current = true;
+    setAnalysisRunning(true);
+    setStructureRunning(true);
+    setStructureMessage(
+      `正在检查 ${Math.min(pendingCandidates(current.project).length, MAX_STRUCTURE_CANDIDATES)} 处…`,
+    );
+    let cancelled = false;
+    try {
+      await runStructureReview(model, {
+        get: () => workspaceRef.current,
+        set: assignWorkspace,
+        persist: persistAttempt,
+        registered: (record) => {
+          cancelled ||= activeAnalysis.current?.cancel || false;
+          activeAnalysis.current = {
+            taskId: record.id,
+            requestId: record.requestId,
+            cancel: cancelled,
+          };
+        },
+        cancelled: () => cancelled || activeAnalysis.current?.cancel || false,
+        verified: (model) =>
+          setConnection((c) =>
+            c
+              ? {
+                  ...c,
+                  verifiedTextModels: [
+                    ...new Set([...(c.verifiedTextModels || []), model]),
+                  ],
+                }
+              : c,
+          ),
+      });
+      setStructureMessage("");
+    } catch (error) {
+      setStructureMessage(
+        error instanceof Error ? error.message : "章节结构未检查完成。",
+      );
+    } finally {
+      activeAnalysis.current = null;
+      analysisStarting.current = false;
+      setAnalysisRunning(false);
+      setStructureRunning(false);
     }
   }
   function performAttempt(initial: Workspace, attempt: PreparedAttempt) {
@@ -1313,7 +1391,9 @@ export default function App() {
               )}
             </div>
           </header>
-          <aside className="structure-panel">
+          <aside
+            className={`structure-panel${project?.source.format === "txt" ? " with-structure-check" : ""}`}
+          >
             {project ? (
               <>
                 <div className="book-identity">
@@ -1342,19 +1422,35 @@ export default function App() {
                 </div>
                 <div className="structure-heading">
                   <h2>书籍结构</h2>
-                  <button
-                    className="icon-button"
-                    title="导入另一部小说"
-                    aria-label="导入另一部小说"
-                    disabled={!!busy}
-                    onClick={() =>
-                      requestSwitch(() => {
-                        void chooseFile("novel");
-                      })
-                    }
-                  >
-                    <Plus size={17} />
-                  </button>
+                  <div className="structure-actions">
+                    {project.source.format === "txt" && (
+                      <button
+                        className="icon-button"
+                        title="检查章节结构"
+                        aria-label="检查章节结构"
+                        disabled={!!busy}
+                        onClick={() => {
+                          setStructureMessage("");
+                          setModal("structure");
+                        }}
+                      >
+                        <ListChecks size={17} />
+                      </button>
+                    )}
+                    <button
+                      className="icon-button"
+                      title="导入另一部小说"
+                      aria-label="导入另一部小说"
+                      disabled={!!busy}
+                      onClick={() =>
+                        requestSwitch(() => {
+                          void chooseFile("novel");
+                        })
+                      }
+                    >
+                      <Plus size={17} />
+                    </button>
+                  </div>
                 </div>
                 <label className="chapter-search">
                   <Search size={15} />
@@ -1374,6 +1470,19 @@ export default function App() {
                     </button>
                   )}
                 </label>
+                {structureNotice && (
+                  <button
+                    className="structure-notice"
+                    disabled={!!busy}
+                    onClick={() => {
+                      setStructureMessage("");
+                      setModal("structure");
+                    }}
+                  >
+                    <span>{structureNotice}</span>
+                    <ChevronRight size={14} />
+                  </button>
+                )}
                 <nav className="chapter-list" aria-label="书籍章节">
                   {filteredChapters.map((item, index) => (
                     <div key={item.id}>
@@ -2583,6 +2692,44 @@ export default function App() {
             </footer>
           </form>
         </Dialog>
+      )}
+      {modal === "structure" && project && (
+        <StructureDialog
+          project={project}
+          connected={connection?.accountType === "chatgpt"}
+          running={structureRunning}
+          message={structureMessage}
+          onCheck={() => void checkStructure()}
+          onCancel={() => void cancelAnalysis()}
+          onRetry={() =>
+            applyProject((p) => ({
+              ...p,
+              creation: {
+                records: p.creation.records.map((r) =>
+                  r.role === "structure" && r.status === "unknown"
+                    ? {
+                        ...r,
+                        status: "cancelled",
+                        message: "已核对，允许重新请求。",
+                      }
+                    : r,
+                ),
+              },
+            }))
+          }
+          onConnect={() => setAccountOpen(true)}
+          onApply={(decisions) => {
+            applyProject((current) =>
+              applyStructureChanges(current, decisions),
+            );
+            const next = workspaceRef.current!.project;
+            if (!next.chapters.some((item) => item.id === chapterId))
+              setChapterId(next.chapters[0].id);
+            setModal(null);
+            notify("章节结构已调整，可撤销");
+          }}
+          onClose={() => setModal(null)}
+        />
       )}
       {modal === "clean" && project && (
         <Dialog title="清理空格" wide onClose={() => setModal(null)}>

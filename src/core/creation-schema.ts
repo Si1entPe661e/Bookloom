@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { positionSchema } from "./media-schema";
 import { layoutPlanSchema } from "./layout-schema";
+import { structureReviewSchema } from "./structure-schema";
 
 export const sourceSliceSchema = z.object({
   chapterId: z.string().uuid(),
@@ -116,6 +117,7 @@ export const creationRecordSchema = z.object({
     "paint",
     "critic",
     "layout",
+    "structure",
   ]),
   key: z.string().regex(/^[a-f0-9]{64}$/),
   model: z.string().max(150),
@@ -154,6 +156,7 @@ export const creationRecordSchema = z.object({
       sceneOutputSchema,
       critiqueOutputSchema,
       layoutPlanSchema,
+      structureReviewSchema,
       z.object({ assetId: z.string().uuid() }).strict(),
     ])
     .nullable(),

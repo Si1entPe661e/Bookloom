@@ -33,7 +33,10 @@ import {
 } from "../core/creation-schema";
 import { ModelError, runCodexAnalysis, runCodexImage } from "./codex";
 
-type TextRole = Exclude<CreationRecord["role"], "paint" | "layout">;
+type TextRole = Exclude<
+  CreationRecord["role"],
+  "paint" | "layout" | "structure"
+>;
 export type CreationOptions = {
   readingModel: string;
   imageModel: string;

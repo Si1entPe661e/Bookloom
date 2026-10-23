@@ -15,7 +15,7 @@ import {
   stylesheetIssues,
 } from "../src/core/layout";
 import { defaultLayoutChoices } from "../src/core/layout-schema";
-import { newId, validateProject } from "../src/core/model";
+import { newId, projectSchema, validateProject } from "../src/core/model";
 import { novelText } from "./fixtures/novel";
 import { layoutPlan, withLayout } from "./fixtures/layout";
 
@@ -344,7 +344,9 @@ describe("EPUB with a layout plan", () => {
     const project = await book();
     const { layout: _layout, ...older } = project;
     const migrated = validateProject({ ...older, schemaVersion: 9 });
-    expect(migrated.schemaVersion).toBe(10);
+    expect(migrated.schemaVersion).toBe(
+      projectSchema.shape.schemaVersion.value,
+    );
     expect(migrated.layout).toEqual({
       choices: defaultLayoutChoices,
       active: null,
