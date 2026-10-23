@@ -59,6 +59,7 @@ it("检查未完成的候选图片点击重新生成时继续检查，不请求�
   const root = createRoot(container);
   const onRun = vi.fn();
   const noop = () => undefined;
+  localStorage.setItem("bookloom-creation-tab", "illustrations");
   try {
     await act(async () =>
       root.render(
@@ -75,6 +76,8 @@ it("检查未完成的候选图片点击重新生成时继续检查，不请求�
           running={false}
           progress=""
           onRun={onRun}
+          onLayout={noop}
+          onLayoutUse={noop}
           onPause={noop}
           onAccount={noop}
           onLibrary={noop}

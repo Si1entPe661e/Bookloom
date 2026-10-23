@@ -33,7 +33,7 @@ import {
 } from "../core/creation-schema";
 import { ModelError, runCodexAnalysis, runCodexImage } from "./codex";
 
-type TextRole = Exclude<CreationRecord["role"], "paint">;
+type TextRole = Exclude<CreationRecord["role"], "paint" | "layout">;
 export type CreationOptions = {
   readingModel: string;
   imageModel: string;
@@ -92,7 +92,7 @@ function dataUrl(bytes: Uint8Array, mime: string) {
     binary += String.fromCharCode(...bytes.subarray(start, start + 8192));
   return `data:${mime};base64,${btoa(binary)}`;
 }
-function failedStatus(error: unknown): CreationRecord["status"] {
+export function failedStatus(error: unknown): CreationRecord["status"] {
   if (
     error instanceof ModelError &&
     ["unknown", "timeout", "connectionFailed"].includes(error.code)
@@ -102,7 +102,7 @@ function failedStatus(error: unknown): CreationRecord["status"] {
     return "cancelled";
   return "failed";
 }
-function safeError(error: unknown) {
+export function safeError(error: unknown) {
   return error instanceof z.ZodError
     ? new ModelError("invalidOutput", "返回结果格式不完整，已停止创作。")
     : error;

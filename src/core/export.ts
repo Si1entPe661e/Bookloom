@@ -2,6 +2,15 @@ import JSZip from "jszip";
 import { newId, sha256, type Project, type Workspace } from "./model";
 import { bookCss, chapterHtml, designFor } from "./templates";
 import { assetAllowedAt, resolvePosition, validateAssets } from "./media";
+import {
+  activeLayout,
+  layoutCss,
+  layoutDocuments,
+  layoutTextIssue,
+  navigationTree,
+  type LayoutDocument,
+  type NavNode,
+} from "./layout";
 
 export interface ExportOptions {
   chapterIds?: string[];
@@ -119,6 +128,11 @@ export function checkExport(
     !media.assets.some((asset) => asset.id === project.coverAssetId)
   )
     issues.push({ level: "error", message: "封面资源缺失。" });
+  if (project.layout.active && !activeLayout(project))
+    issues.push({
+      level: "warning",
+      message: "排版方案无法使用，将按默认样式导出。",
+    });
   for (const item of media.illustrations) {
     const asset = project.assets.find((asset) => asset.id === item.assetId);
     const location = resolvePosition(project, item.position);
@@ -183,6 +197,23 @@ export async function generateEpub(
         options.chapterIds!.includes(chapter.id),
       )
     : project.chapters;
+  const layout = activeLayout(project);
+  // With a layout plan, the model's decisions add title, introduction and
+  // volume pages around the chapters; without one, each chapter is one page.
+  const pages = layout
+    ? layoutDocuments(project, layout.plan, chapters, layout.lastChapterId)
+    : undefined;
+  const documents: Pick<
+    LayoutDocument,
+    "title" | "html" | "chapterId" | "filename" | "beforeToc" | "excludeFromToc"
+  >[] =
+    pages ||
+    chapters.map((chapter) => ({
+      title: chapter.title,
+      html: chapterHtml(chapter, designFor(project)),
+      chapterId: chapter.id,
+      filename: "",
+    }));
   const blob = await epub(
     {
       title: project.title,
@@ -192,14 +223,17 @@ export async function generateEpub(
       tocTitle: "目录",
       numberChaptersInTOC: false,
       prependChapterTitles: false,
-      css: bookCss(project),
+      css: layout ? layoutCss(layout.plan) : bookCss(project),
       verbose: false,
       publisher: "",
       date: project.createdAt.slice(0, 10),
     },
-    chapters.map((chapter) => ({
-      title: chapter.title,
-      content: chapterHtml(chapter, designFor(project)),
+    documents.map((document) => ({
+      title: document.title,
+      content: document.html,
+      ...(document.filename && { filename: document.filename }),
+      ...(document.beforeToc && { beforeToc: true }),
+      ...(document.excludeFromToc && { excludeFromToc: true }),
     })),
   );
   // The upstream template inserts a copyright assertion even when none was supplied.
@@ -256,14 +290,15 @@ export async function generateEpub(
   const manifestItems = new Map(
     Array.from(manifest.children, (item) => [item.getAttribute("id"), item]),
   );
-  const contentItems = media.illustrations.length
-    ? [...opf.querySelectorAll("spine > itemref")]
-        .map((item) => manifestItems.get(item.getAttribute("idref"))!)
-        .filter(
-          (item) =>
-            !item.getAttribute("properties")?.split(" ").includes("nav"),
-        )
-    : [];
+  const contentItems =
+    media.illustrations.length || layout
+      ? [...opf.querySelectorAll("spine > itemref")]
+          .map((item) => manifestItems.get(item.getAttribute("idref"))!)
+          .filter(
+            (item) =>
+              !item.getAttribute("properties")?.split(" ").includes("nav"),
+          )
+      : [];
   const illustrationsByChapter = new Map<string, typeof media.illustrations>();
   for (const item of media.illustrations) {
     const chapterId = resolvePosition(project, item.position)!.chapterId;
@@ -271,8 +306,9 @@ export async function generateEpub(
     list.push(item);
     illustrationsByChapter.set(chapterId, list);
   }
-  for (let i = 0; i < chapters.length; i++) {
-    const illustrations = illustrationsByChapter.get(chapters[i].id) || [];
+  for (let i = 0; i < documents.length; i++) {
+    const illustrations =
+      illustrationsByChapter.get(documents[i].chapterId || "") || [];
     if (!illustrations.length) continue;
     const path = directory + contentItems[i].getAttribute("href");
     const document = new DOMParser().parseFromString(
@@ -325,14 +361,145 @@ export async function generateEpub(
     }
     zip.file(path, new XMLSerializer().serializeToString(document));
   }
+  if (pages) {
+    for (let i = 0; i < pages.length; i++) {
+      if (pages[i].kind === "title") continue;
+      const path = directory + contentItems[i].getAttribute("href");
+      const issue = layoutTextIssue(
+        new DOMParser().parseFromString(
+          await zip.file(path)!.async("string"),
+          "application/xhtml+xml",
+        ),
+        pages[i],
+      );
+      if (issue) throw new Error(`排版校验未通过：${issue}`);
+    }
+    await nestNavigation(zip, opf, directory, pages);
+  }
   zip.file(opfPath, new XMLSerializer().serializeToString(opf));
   zip.file("mimetype", "application/epub+zip", { compression: "STORE" });
   const bytes = await zip.generateAsync({
     type: "uint8array",
     compression: "DEFLATE",
   });
-  await validateEpub(bytes, chapters.length);
+  await validateEpub(bytes, documents.length);
   return bytes;
+}
+
+const XHTML = "http://www.w3.org/1999/xhtml",
+  NCX = "http://www.daisy.org/z3986/2005/ncx/";
+// The upstream navigation is flat; volumes become parent entries in both the
+// EPUB 3 navigation document and the NCX that older readers use.
+async function nestNavigation(
+  zip: JSZip,
+  opf: Document,
+  directory: string,
+  pages: LayoutDocument[],
+) {
+  const tree = navigationTree(pages);
+  const item = (predicate: (item: Element) => boolean) =>
+    [...opf.querySelectorAll("manifest > item")].find(predicate);
+  const navItem = item(
+    (i) => !!i.getAttribute("properties")?.split(" ").includes("nav"),
+  );
+  const ncxItem = item(
+    (i) => i.getAttribute("media-type") === "application/x-dtbncx+xml",
+  );
+  if (navItem) {
+    const path = directory + navItem.getAttribute("href");
+    const document = new DOMParser().parseFromString(
+      await zip.file(path)!.async("string"),
+      "application/xhtml+xml",
+    );
+    const list = document
+      .getElementsByTagNameNS(XHTML, "nav")[0]
+      ?.getElementsByTagNameNS(XHTML, "ol")[0];
+    if (list) {
+      const build = (nodes: NavNode[]) => {
+        const ol = document.createElementNS(XHTML, "ol");
+        for (const node of nodes) {
+          const li = document.createElementNS(XHTML, "li");
+          const a = document.createElementNS(XHTML, "a");
+          a.setAttribute("href", node.href || "");
+          a.textContent = node.title;
+          li.append(a);
+          if (node.children.length) li.append(build(node.children));
+          ol.append(li);
+        }
+        return ol;
+      };
+      list.replaceWith(build(tree));
+      zip.file(path, new XMLSerializer().serializeToString(document));
+    }
+  }
+  if (ncxItem) {
+    const path = directory + ncxItem.getAttribute("href");
+    const document = new DOMParser().parseFromString(
+      await zip.file(path)!.async("string"),
+      "application/xml",
+    );
+    const map = document.getElementsByTagNameNS(NCX, "navMap")[0];
+    if (map) {
+      const tocPoint = [...map.getElementsByTagNameNS(NCX, "navPoint")].find(
+        (point) =>
+          point
+            .getElementsByTagNameNS(NCX, "content")[0]
+            ?.getAttribute("src") === navItem?.getAttribute("href"),
+      );
+      const before = new Set(
+        pages.filter((p) => p.beforeToc).map((p) => p.filename),
+      );
+      // Entries for the same file share a play order, as the NCX format requires.
+      const orders = new Map<string, number>();
+      let id = 0,
+        depth = 0;
+      const point = (title: string, href: string, level: number) => {
+        depth = Math.max(depth, level);
+        if (!orders.has(href)) orders.set(href, orders.size + 1);
+        const element = document.createElementNS(NCX, "navPoint");
+        element.setAttribute("id", `bl-nav-${++id}`);
+        element.setAttribute("playOrder", String(orders.get(href)));
+        const label = document.createElementNS(NCX, "navLabel");
+        const text = document.createElementNS(NCX, "text");
+        text.textContent = title;
+        label.append(text);
+        const content = document.createElementNS(NCX, "content");
+        content.setAttribute("src", href);
+        element.append(label, content);
+        return element;
+      };
+      const build = (parent: Element, nodes: NavNode[], level: number) => {
+        for (const node of nodes) {
+          const element = point(node.title, node.href || "", level);
+          build(element, node.children, level + 1);
+          parent.append(element);
+        }
+      };
+      while (map.firstChild) map.firstChild.remove();
+      const leading = tree.filter((node) => before.has(node.href || ""));
+      build(map, leading, 1);
+      if (tocPoint)
+        map.append(
+          point(
+            tocPoint.getElementsByTagNameNS(NCX, "text")[0]?.textContent ||
+              "目录",
+            tocPoint
+              .getElementsByTagNameNS(NCX, "content")[0]
+              .getAttribute("src")!,
+            1,
+          ),
+        );
+      build(
+        map,
+        tree.filter((node) => !leading.includes(node)),
+        1,
+      );
+      document
+        .querySelector('meta[name="dtb:depth"]')
+        ?.setAttribute("content", String(depth));
+      zip.file(path, new XMLSerializer().serializeToString(document));
+    }
+  }
 }
 
 function relativeHref(from: string, to: string) {
@@ -449,6 +616,7 @@ export async function exportSnapshot(
     illustrationSnapshot: structuredClone(media.illustrations),
     coverAssetId: project.coverAssetId,
     spoilerMode: project.spoilerMode,
+    layoutRecordId: activeLayout(project)?.record.id,
     contentHash: await sha256(
       new TextEncoder().encode(
         JSON.stringify({
@@ -462,6 +630,7 @@ export async function exportSnapshot(
             sha256: asset.sha256,
           })),
           illustrations: media.illustrations,
+          layout: activeLayout(project)?.plan,
         }),
       ),
     ),

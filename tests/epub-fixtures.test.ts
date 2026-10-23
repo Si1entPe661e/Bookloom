@@ -9,6 +9,7 @@ import { novelText } from "./fixtures/novel";
 import { png } from "./fixtures/image";
 import { addImageAsset, attachIllustration } from "../src/core/media";
 import { applyStylePack, createStylePack } from "../src/core/styles";
+import { layoutPlan, withLayout } from "./fixtures/layout";
 
 describe.skipIf(!process.env.BOOKLOOM_EPUB_OUTPUT)(
   "independent validator fixtures",
@@ -88,5 +89,50 @@ describe.skipIf(!process.env.BOOKLOOM_EPUB_OUTPUT)(
         }
       });
     }
+    it("generates full book and sample from a layout plan with illustrations", async () => {
+      const directory = process.env.BOOKLOOM_EPUB_OUTPUT!;
+      await mkdir(directory, { recursive: true });
+      let workspace = await importNovel(
+        "潮汐来信.txt",
+        new TextEncoder().encode(
+          `《潮汐来信》\n作者：林遥\n　　一封旧信。\n${novelText}`,
+        ),
+      );
+      workspace.project.author = "林遥";
+      workspace = await addImageAsset(
+        workspace,
+        "scene.png",
+        png,
+        { width: 1, height: 1 },
+        "illustration",
+      );
+      workspace.project.assets[0].knowledge = "no-spoilers";
+      workspace.project.assets[0].review = "confirmed";
+      const chapter = workspace.project.chapters[1];
+      workspace.project = attachIllustration(
+        workspace.project,
+        workspace.project.assets[0].id,
+        { chapterId: chapter.id, blockId: chapter.blocks[0].id, edge: "after" },
+      );
+      workspace.project.illustrations[0].review = "confirmed";
+      const [title, author] = workspace.project.chapters[0].blocks;
+      const project = withLayout(
+        workspace.project,
+        layoutPlan(workspace.project, {
+          intro: {
+            chapterId: workspace.project.chapters[0].id,
+            heading: "内容简介",
+            omitBlockIds: [title.id, author.id],
+          },
+        }),
+      );
+      for (const scope of ["full", "sample"]) {
+        const bytes = await generateEpub(project, {
+          assetBytes: workspace.assetBytes,
+          chapterIds: scope === "sample" ? [chapter.id] : undefined,
+        });
+        await writeFile(join(directory, `layout-${scope}.epub`), bytes);
+      }
+    });
   },
 );

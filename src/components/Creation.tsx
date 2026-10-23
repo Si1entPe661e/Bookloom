@@ -20,6 +20,8 @@ import { critiqueOutputSchema } from "../core/creation-schema";
 import IllustratedChapterBody from "./IllustratedChapterBody";
 import AssetImage from "./AssetImage";
 import BookCover from "./reader/BookCover";
+import { LayoutControls, LayoutPreview } from "./LayoutPanel";
+import type { LayoutChoices } from "../core/layout-schema";
 import "../creation.css";
 
 export default function Creation({
@@ -30,6 +32,8 @@ export default function Creation({
   running,
   progress,
   onRun,
+  onLayout,
+  onLayoutUse,
   onPause,
   onAccount,
   onLibrary,
@@ -46,6 +50,8 @@ export default function Creation({
   running: boolean;
   progress: string;
   onRun: (options: CreationOptions) => void;
+  onLayout: (choices: LayoutChoices, revise: boolean, model: string) => void;
+  onLayoutUse: (recordId: string | null) => void;
   onPause: () => void;
   onAccount: () => void;
   onLibrary: () => void;
@@ -66,6 +72,23 @@ export default function Creation({
     [blockId, setBlockId] = useState("");
   const [search, setSearch] = useState(""),
     [visible, setVisible] = useState(160);
+  const [tab, setTabState] = useState<"layout" | "illustrations">(() => {
+    try {
+      return localStorage.getItem("bookloom-creation-tab") === "illustrations"
+        ? "illustrations"
+        : "layout";
+    } catch {
+      return "layout";
+    }
+  });
+  const setTab = (next: typeof tab) => {
+    setTabState(next);
+    try {
+      localStorage.setItem("bookloom-creation-tab", next);
+    } catch {
+      /* The tab still switches without persistence. */
+    }
+  };
   const models = connection?.models || [];
   const mainModel = models.find((m) => m.isDefault)?.id || models[0]?.id || "";
   const selectedBlock =
@@ -200,7 +223,10 @@ export default function Creation({
           )}
         </nav>
       </aside>
-      <main className="creation-preview" key={chapter.id}>
+      <main
+        className={`creation-preview${tab === "layout" ? " is-epub" : ""}`}
+        key={chapter.id}
+      >
         <select
           className="creation-mobile-chapter"
           aria-label="选择创作章节"
@@ -216,262 +242,307 @@ export default function Creation({
             </option>
           ))}
         </select>
-        <article>
-          <h2>{chapter.title}</h2>
-          <IllustratedChapterBody
-            project={p}
-            chapter={chapter}
-            assetBytes={workspace.assetBytes}
-            visibleBlocks={visible * 2}
-          />
-          {chapter.blocks.length > visible * 2 && (
-            <button
-              className="quiet-button"
-              onClick={() => setVisible((v) => v + 160)}
-            >
-              显示更多正文
-            </button>
-          )}
-        </article>
+        {tab === "layout" ? (
+          <LayoutPreview workspace={workspace} chapterId={chapter.id} />
+        ) : (
+          <article>
+            <h2>{chapter.title}</h2>
+            <IllustratedChapterBody
+              project={p}
+              chapter={chapter}
+              assetBytes={workspace.assetBytes}
+              visibleBlocks={visible * 2}
+            />
+            {chapter.blocks.length > visible * 2 && (
+              <button
+                className="quiet-button"
+                onClick={() => setVisible((v) => v + 160)}
+              >
+                显示更多正文
+              </button>
+            )}
+          </article>
+        )}
       </main>
       <aside className="creation-controls">
         <h1>创作</h1>
-        <label>
-          插图范围
-          <select
-            disabled={running}
-            value={scope}
-            onChange={(e) => setScope(e.target.value)}
-          >
-            <option value="chapter">当前章节</option>
-            <option value="book">全书 · 每章一张</option>
-          </select>
-        </label>
-        {connection?.accountType === "chatgpt" ? (
-          <button
-            className="primary-button creation-primary"
-            disabled={running || unknown || !selectedBlock}
-            onClick={() => onRun(makeOptions())}
-          >
-            {running ? <LoaderCircle size={16} className="spinner" /> : null}
-            {running ? "创作中" : "生成插图"}
-          </button>
-        ) : (
-          <button
-            className="primary-button creation-primary"
-            onClick={onAccount}
-          >
-            连接 ChatGPT
-          </button>
-        )}
-        {running && (
-          <button className="quiet-button creation-pause" onClick={onPause}>
-            暂停
-          </button>
-        )}
-        {progress && (
-          <p className="creation-progress" role="status">
-            {progress}
-          </p>
-        )}
-        <p className="creation-count">
-          {ready} 张插图
-          {records.length
-            ? ` · 已保存 ${records.filter((r) => r.role === "read" && creationRecordCurrent(p, r)).length} 段阅读记录`
-            : ""}
-          <span className="creation-budget">
-            本次最多 {requestLimit} 次请求
-          </span>
-        </p>
-        {unknown && (
-          <div className="creation-unknown">
-            <p>上次请求结果未确认，请先核实订阅用量。</p>
+        <div className="creation-tabs" role="tablist" aria-label="创作内容">
+          {(
+            [
+              ["layout", "排版"],
+              ["illustrations", "插图"],
+            ] as const
+          ).map(([value, label]) => (
             <button
-              className="quiet-button"
-              disabled={running}
-              onClick={onRetry}
+              key={value}
+              role="tab"
+              aria-selected={tab === value}
+              onClick={() => setTab(value)}
             >
-              已核对，允许重试
+              {label}
             </button>
-          </div>
-        )}
-        <details className="creation-settings">
-          <summary>设置</summary>
-          <div>
+          ))}
+        </div>
+        {tab === "layout" ? (
+          <LayoutControls
+            project={p}
+            connected={connection?.accountType === "chatgpt"}
+            running={running}
+            unknown={unknown}
+            progress={progress}
+            onLayout={(choices, revise) => onLayout(choices, revise, mainModel)}
+            onUse={onLayoutUse}
+            onAccount={onAccount}
+            onPause={onPause}
+            onRetry={onRetry}
+          />
+        ) : (
+          <>
             <label>
-              图片类型
+              插图范围
               <select
                 disabled={running}
-                value={kind}
-                onChange={(e) => setKind(e.target.value as "scene" | "map")}
+                value={scope}
+                onChange={(e) => setScope(e.target.value)}
               >
-                <option value="scene">剧情插图</option>
-                <option value="map">地图</option>
+                <option value="chapter">当前章节</option>
+                <option value="book">全书 · 每章一张</option>
               </select>
             </label>
-            {scope === "chapter" && (
-              <label>
-                插入位置
-                <select
-                  disabled={running}
-                  value={selectedBlock?.id || ""}
-                  onChange={(e) => setBlockId(e.target.value)}
-                >
-                  {chapter.blocks.map((b, i) => (
-                    <option key={b.id} value={b.id}>
-                      {i + 1} · {b.text.slice(0, 22)}
-                    </option>
-                  ))}
-                </select>
-              </label>
+            {connection?.accountType === "chatgpt" ? (
+              <button
+                className="primary-button creation-primary"
+                disabled={running || unknown || !selectedBlock}
+                onClick={() => onRun(makeOptions())}
+              >
+                {running ? (
+                  <LoaderCircle size={16} className="spinner" />
+                ) : null}
+                {running ? "创作中" : "生成插图"}
+              </button>
+            ) : (
+              <button
+                className="primary-button creation-primary"
+                onClick={onAccount}
+              >
+                连接 ChatGPT
+              </button>
             )}
-            <label>
-              阅读模型
-              <select
-                disabled={running}
-                value={readingModel || defaultReadingModel(models)}
-                onChange={(e) => setReadingModel(e.target.value)}
-              >
-                {models.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              生图模型
-              <select
-                disabled={running}
-                value={imageModel || mainModel}
-                onChange={(e) => setImageModel(e.target.value)}
-              >
-                {models.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              检查模型
-              <select
-                disabled={running}
-                value={reviewModel || mainModel}
-                onChange={(e) => setReviewModel(e.target.value)}
-              >
-                {models.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              本次请求上限
-              <input
-                disabled={running}
-                type="number"
-                min="1"
-                max="5000"
-                value={requestLimit}
-                onChange={(e) =>
-                  setRequestLimit(
-                    Math.max(1, Math.min(5000, Number(e.target.value) || 1)),
-                  )
-                }
-              />
-            </label>
-          </div>
-        </details>
-        {!!notes.length && (
-          <details className="creation-notes">
-            <summary>书籍资料</summary>
-            {[
-              ...new Map(
-                notes.map((n) => [`${n.subject}:${n.detail}`, n]),
-              ).values(),
-            ]
-              .slice(0, 40)
-              .map((n, i) => (
-                <p key={i}>
-                  <strong>{n.subject}</strong>
-                  {n.detail}
-                </p>
-              ))}
-          </details>
-        )}
-        {!!candidates.length && (
-          <details className="creation-results">
-            <summary>待处理图片 · {candidates.length}</summary>
-            {candidates.map((a) => {
-              const critic = records.find((r) => r.id === a.creation?.criticId),
-                review = critiqueOutputSchema.safeParse(critic?.result);
-              return (
-                <div key={a.id}>
-                  <AssetImage
-                    asset={a}
-                    bytes={workspace.assetBytes?.[a.id]}
-                    alt="待处理插图"
-                  />
-                  <p>
-                    {review.success
-                      ? review.data.issues.join("；") || "图片检查未通过。"
-                      : "图片检查尚未完成。"}
-                  </p>
-                  <button
-                    className="quiet-button"
-                    disabled={
-                      running ||
-                      unknown ||
-                      connection?.accountType !== "chatgpt"
-                    }
-                    onClick={() => {
-                      const paint = records.find(
-                        (r) => r.id === a.creation?.recordId,
-                      );
-                      // An image whose check never ran is checked again
-                      // instead of requesting another image.
-                      const unchecked =
-                        !a.creation?.criticId &&
-                        a.byteLength <= 6 * 1024 * 1024;
-                      if (paint?.boundary)
-                        onRun({
-                          ...makeOptions(),
-                          boundaries: [paint.boundary],
-                          kind: a.role === "map" ? "map" : "scene",
-                          ...(unchecked
-                            ? { imageModel: paint.model }
-                            : { redoAssetId: a.id }),
-                        });
-                    }}
+            {running && (
+              <button className="quiet-button creation-pause" onClick={onPause}>
+                暂停
+              </button>
+            )}
+            {progress && (
+              <p className="creation-progress" role="status">
+                {progress}
+              </p>
+            )}
+            <p className="creation-count">
+              {ready} 张插图
+              {records.length
+                ? ` · 已保存 ${records.filter((r) => r.role === "read" && creationRecordCurrent(p, r)).length} 段阅读记录`
+                : ""}
+              <span className="creation-budget">
+                本次最多 {requestLimit} 次请求
+              </span>
+            </p>
+            {unknown && (
+              <div className="creation-unknown">
+                <p>上次请求结果未确认，请先核实订阅用量。</p>
+                <button
+                  className="quiet-button"
+                  disabled={running}
+                  onClick={onRetry}
+                >
+                  已核对，允许重试
+                </button>
+              </div>
+            )}
+            <details className="creation-settings">
+              <summary>设置</summary>
+              <div>
+                <label>
+                  图片类型
+                  <select
+                    disabled={running}
+                    value={kind}
+                    onChange={(e) => setKind(e.target.value as "scene" | "map")}
                   >
-                    重新生成
-                  </button>
-                </div>
-              );
-            })}
-          </details>
-        )}
-        {!!records.length && (
-          <details className="creation-records">
-            <summary>记录</summary>
-            {records
-              .slice(-30)
-              .reverse()
-              .map((r) => (
-                <p key={r.id}>
-                  <span>{r.label}</span>
-                  <small>
-                    {r.status === "completed"
-                      ? "已保存"
-                      : r.status === "running"
-                        ? "进行中"
-                        : r.message || "未完成"}
-                  </small>
-                </p>
-              ))}
-          </details>
+                    <option value="scene">剧情插图</option>
+                    <option value="map">地图</option>
+                  </select>
+                </label>
+                {scope === "chapter" && (
+                  <label>
+                    插入位置
+                    <select
+                      disabled={running}
+                      value={selectedBlock?.id || ""}
+                      onChange={(e) => setBlockId(e.target.value)}
+                    >
+                      {chapter.blocks.map((b, i) => (
+                        <option key={b.id} value={b.id}>
+                          {i + 1} · {b.text.slice(0, 22)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                <label>
+                  阅读模型
+                  <select
+                    disabled={running}
+                    value={readingModel || defaultReadingModel(models)}
+                    onChange={(e) => setReadingModel(e.target.value)}
+                  >
+                    {models.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  生图模型
+                  <select
+                    disabled={running}
+                    value={imageModel || mainModel}
+                    onChange={(e) => setImageModel(e.target.value)}
+                  >
+                    {models.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  检查模型
+                  <select
+                    disabled={running}
+                    value={reviewModel || mainModel}
+                    onChange={(e) => setReviewModel(e.target.value)}
+                  >
+                    {models.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  本次请求上限
+                  <input
+                    disabled={running}
+                    type="number"
+                    min="1"
+                    max="5000"
+                    value={requestLimit}
+                    onChange={(e) =>
+                      setRequestLimit(
+                        Math.max(
+                          1,
+                          Math.min(5000, Number(e.target.value) || 1),
+                        ),
+                      )
+                    }
+                  />
+                </label>
+              </div>
+            </details>
+            {!!notes.length && (
+              <details className="creation-notes">
+                <summary>书籍资料</summary>
+                {[
+                  ...new Map(
+                    notes.map((n) => [`${n.subject}:${n.detail}`, n]),
+                  ).values(),
+                ]
+                  .slice(0, 40)
+                  .map((n, i) => (
+                    <p key={i}>
+                      <strong>{n.subject}</strong>
+                      {n.detail}
+                    </p>
+                  ))}
+              </details>
+            )}
+            {!!candidates.length && (
+              <details className="creation-results">
+                <summary>待处理图片 · {candidates.length}</summary>
+                {candidates.map((a) => {
+                  const critic = records.find(
+                      (r) => r.id === a.creation?.criticId,
+                    ),
+                    review = critiqueOutputSchema.safeParse(critic?.result);
+                  return (
+                    <div key={a.id}>
+                      <AssetImage
+                        asset={a}
+                        bytes={workspace.assetBytes?.[a.id]}
+                        alt="待处理插图"
+                      />
+                      <p>
+                        {review.success
+                          ? review.data.issues.join("；") || "图片检查未通过。"
+                          : "图片检查尚未完成。"}
+                      </p>
+                      <button
+                        className="quiet-button"
+                        disabled={
+                          running ||
+                          unknown ||
+                          connection?.accountType !== "chatgpt"
+                        }
+                        onClick={() => {
+                          const paint = records.find(
+                            (r) => r.id === a.creation?.recordId,
+                          );
+                          // An image whose check never ran is checked again
+                          // instead of requesting another image.
+                          const unchecked =
+                            !a.creation?.criticId &&
+                            a.byteLength <= 6 * 1024 * 1024;
+                          if (paint?.boundary)
+                            onRun({
+                              ...makeOptions(),
+                              boundaries: [paint.boundary],
+                              kind: a.role === "map" ? "map" : "scene",
+                              ...(unchecked
+                                ? { imageModel: paint.model }
+                                : { redoAssetId: a.id }),
+                            });
+                        }}
+                      >
+                        重新生成
+                      </button>
+                    </div>
+                  );
+                })}
+              </details>
+            )}
+            {!!records.length && (
+              <details className="creation-records">
+                <summary>记录</summary>
+                {records
+                  .slice(-30)
+                  .reverse()
+                  .map((r) => (
+                    <p key={r.id}>
+                      <span>{r.label}</span>
+                      <small>
+                        {r.status === "completed"
+                          ? "已保存"
+                          : r.status === "running"
+                            ? "进行中"
+                            : r.message || "未完成"}
+                      </small>
+                    </p>
+                  ))}
+              </details>
+            )}
+          </>
         )}
       </aside>
     </div>

@@ -186,6 +186,118 @@
   border: 1px solid var(--line);
   border-radius: var(--radius-field);
 }
+.creation-tabs {
+  display: flex;
+  padding: 2px;
+  margin: 0 0 24px;
+  border-radius: var(--radius-field);
+  background: var(--base-200);
+}
+.creation-tabs button {
+  flex: 1;
+  height: 32px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  font: 500 14px var(--font-ui);
+  color: var(--muted);
+  cursor: pointer;
+}
+.creation-tabs button[aria-selected="true"] {
+  background: var(--base-100);
+  color: var(--base-content);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
+}
+.creation-controls textarea {
+  display: block;
+  width: 100%;
+  margin-top: 8px;
+  padding: 8px 10px;
+  font: 400 14px/1.6 var(--font-ui);
+  color: var(--base-content);
+  background: var(--base-100);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-field);
+  resize: vertical;
+}
+.layout-current {
+  margin: 0 0 24px;
+  font-size: 14px;
+  line-height: 1.7;
+}
+.layout-current small {
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.layout-parts {
+  margin: 0 0 20px;
+  padding: 0;
+  border: 0;
+}
+.layout-parts legend {
+  padding: 0;
+  margin-bottom: 6px;
+  font-size: 14px;
+}
+.creation-controls .layout-parts label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  min-height: 32px;
+}
+.creation-controls .layout-parts input {
+  display: inline;
+  width: auto;
+  min-height: 0;
+  margin: 0;
+}
+.layout-reset {
+  width: 100%;
+  justify-content: center;
+  margin-top: 8px;
+}
+.layout-versions > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 8px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--base-200);
+}
+.layout-versions p {
+  line-height: 1.6;
+}
+.layout-versions small {
+  grid-row: 2;
+  font-size: 12px;
+  color: var(--muted);
+}
+.layout-versions button {
+  grid-row: 1 / 3;
+  grid-column: 2;
+}
+.creation-preview.is-epub {
+  display: flex;
+  justify-content: center;
+  padding: 24px clamp(16px, 3vw, 40px);
+}
+.creation-preview.is-epub .creation-mobile-chapter {
+  display: none;
+}
+.creation-preview.is-epub .epub-preview {
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  min-height: 560px;
+}
+.layout-preview-message {
+  margin-top: 40px;
+  font-size: 14px;
+  color: var(--muted);
+}
 .creation-primary {
   width: 100%;
   min-height: 44px;
@@ -311,8 +423,13 @@
   .creation-sidebar {
     display: none;
   }
-  .creation-mobile-chapter {
+  .creation-mobile-chapter,
+  .creation-preview.is-epub .creation-mobile-chapter {
     display: block;
+  }
+  .creation-preview.is-epub {
+    flex-direction: column;
+    justify-content: flex-start;
   }
   .creation-preview {
     padding: 36px 28px 64px;

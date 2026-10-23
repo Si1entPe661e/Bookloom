@@ -5,6 +5,7 @@ import { knowledgeSchema, productionSchema } from "./knowledge-schema";
 import { diagramSchema } from "./diagram-schema";
 import { styleImportSchema } from "./style-bundle-schema";
 import { creationSchema } from "./creation-schema";
+import { defaultLayoutChoices, layoutStateSchema } from "./layout-schema";
 export { typographySchema } from "./style-schema";
 
 export const templateIds = ["press", "modern", "night"] as const;
@@ -53,7 +54,7 @@ export const sourceHistorySchema = z.object({
   }),
 });
 export const projectSchema = z.object({
-  schemaVersion: z.literal(9),
+  schemaVersion: z.literal(10),
   id: z.string().uuid(),
   title: z.string().max(500),
   author: z.string().max(500),
@@ -78,6 +79,10 @@ export const projectSchema = z.object({
   spoilerMode: z.enum(["position", "full"]).default("position"),
   diagrams: z.array(diagramSchema).max(200).default([]),
   creation: creationSchema.default({ records: [] }),
+  layout: layoutStateSchema.default({
+    choices: defaultLayoutChoices,
+    active: null,
+  }),
   knowledge: knowledgeSchema.default({
     entities: [],
     visualStates: [],
@@ -115,6 +120,7 @@ export const projectSchema = z.object({
       illustrationSnapshot: z.array(illustrationSchema).default([]),
       coverAssetId: z.string().uuid().optional(),
       spoilerMode: z.enum(["position", "full"]).default("position"),
+      layoutRecordId: z.string().uuid().optional(),
       contentHash: z.string(),
       contentSnapshot: z.array(chapterSchema),
     }),
@@ -182,8 +188,8 @@ export function validateProject(input: unknown): Project {
     typeof version === "number" &&
     Number.isInteger(version) &&
     version >= 1 &&
-    version <= 8
-      ? { ...(input as Record<string, unknown>), schemaVersion: 9 }
+    version <= 9
+      ? { ...(input as Record<string, unknown>), schemaVersion: 10 }
       : input;
   const parsed = projectSchema.safeParse(migrated);
   if (!parsed.success) {

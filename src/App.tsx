@@ -57,6 +57,8 @@ import Library from "./components/reader/Library";
 import Reader from "./components/reader/Reader";
 import Creation from "./components/Creation";
 import { runCreation, type CreationOptions } from "./platform/creation";
+import { runLayout } from "./platform/layout";
+import type { LayoutChoices } from "./core/layout-schema";
 import { recoverCreation } from "./core/creation";
 import { openLibraryBook, saveLibraryBook } from "./core/library";
 import { importNovel } from "./core/import";
@@ -485,6 +487,58 @@ export default function App() {
     } catch (error) {
       setCreationProgress(
         error instanceof Error ? error.message : "创作未完成。",
+      );
+    } finally {
+      activeAnalysis.current = null;
+      analysisStarting.current = false;
+      setAnalysisRunning(false);
+    }
+  }
+  async function designLayout(
+    choices: LayoutChoices,
+    revise: boolean,
+    model: string,
+  ) {
+    if (
+      analysisStarting.current ||
+      !workspaceRef.current ||
+      connection?.accountType !== "chatgpt"
+    )
+      return;
+    analysisStarting.current = true;
+    setAnalysisRunning(true);
+    setCreationProgress(revise ? "正在更新排版…" : "正在生成排版方案…");
+    let cancelled = false;
+    try {
+      await runLayout(choices, model, revise, {
+        get: () => workspaceRef.current,
+        set: assignWorkspace,
+        persist: persistAttempt,
+        registered: (record) => {
+          cancelled ||= activeAnalysis.current?.cancel || false;
+          activeAnalysis.current = {
+            taskId: record.id,
+            requestId: record.requestId,
+            cancel: cancelled,
+          };
+        },
+        cancelled: () => cancelled || activeAnalysis.current?.cancel || false,
+        verified: (model) =>
+          setConnection((c) =>
+            c
+              ? {
+                  ...c,
+                  verifiedTextModels: [
+                    ...new Set([...(c.verifiedTextModels || []), model]),
+                  ],
+                }
+              : c,
+          ),
+      });
+      setCreationProgress("");
+    } catch (error) {
+      setCreationProgress(
+        error instanceof Error ? error.message : "排版方案未生成。",
       );
     } finally {
       activeAnalysis.current = null;
@@ -1125,6 +1179,20 @@ export default function App() {
           onRun={(options) => {
             void createIllustrations(options);
           }}
+          onLayout={(choices, revise, model) => {
+            void designLayout(choices, revise, model);
+          }}
+          onLayoutUse={(recordId) =>
+            applyProject((p) => ({
+              ...p,
+              layout: {
+                ...p.layout,
+                active: recordId
+                  ? { recordId, lastChapterId: p.chapters.at(-1)!.id }
+                  : null,
+              },
+            }))
+          }
           onPause={() => {
             creationPaused.current = true;
             void cancelAnalysis();
@@ -1876,6 +1944,22 @@ export default function App() {
               <div className="inspector-body">
                 {inspectorTab === "design" ? (
                   <fieldset disabled={!!busy}>
+                    {project.layout.active && (
+                      <div className="inspector-section layout-note">
+                        <p>导出使用排版方案，模板和书页设置暂不生效。</p>
+                        <button
+                          className="quiet-button"
+                          onClick={() =>
+                            applyProject((p) => ({
+                              ...p,
+                              layout: { ...p.layout, active: null },
+                            }))
+                          }
+                        >
+                          恢复默认样式
+                        </button>
+                      </div>
+                    )}
                     <div className="inspector-section">
                       <h2>阅读模板</h2>
                       <div

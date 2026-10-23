@@ -8,6 +8,7 @@ import {
   type Workspace,
 } from "./model";
 import { defaultTypography } from "./templates";
+import { defaultLayoutChoices } from "./layout-schema";
 
 export const MAX_FILE_BYTES = 80 * 1024 * 1024;
 const numeral =
@@ -243,6 +244,9 @@ function extractBody(
       element.getAttribute("aria-hidden") === "true"
     )
       return;
+    // Title pages, volume pages without source text, ornaments and end marks
+    // that Bookloom generated from a layout plan.
+    if (element.classList.contains("bl-generated")) return;
     if (excluded.has(tag)) return;
     const id = element.getAttribute("id") || element.getAttribute("name");
     if (id && chapterIds.has(id)) {
@@ -571,7 +575,8 @@ export async function importNovel(
     sourceBytes: new Uint8Array(bytes),
     project: {
       creation: { records: [] },
-      schemaVersion: 9,
+      layout: { choices: { ...defaultLayoutChoices }, active: null },
+      schemaVersion: 10,
       id: newId(),
       title,
       author,

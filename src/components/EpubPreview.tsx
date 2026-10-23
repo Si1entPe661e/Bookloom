@@ -4,9 +4,12 @@ import type { Book, Rendition } from "epubjs";
 
 export default function EpubPreview({
   bytes,
+  start,
   onError,
 }: {
   bytes: Uint8Array;
+  // A page to open first; the reader can still page back to earlier ones.
+  start?: string;
   onError: (message: string) => void;
 }) {
   const container = useRef<HTMLDivElement>(null);
@@ -27,10 +30,7 @@ export default function EpubPreview({
       book.opened.catch(() => {});
       book.ready.catch(() => {});
       await book.open(new Uint8Array(bytes).buffer, "binary");
-      if (disposed || !container.current) {
-        book.destroy();
-        return;
-      }
+      if (disposed || !container.current) return;
       const element = container.current;
       const rendition = book.renderTo(element, {
         width: element.clientWidth,
@@ -58,7 +58,7 @@ export default function EpubPreview({
         )
           firstContent = section.href;
       });
-      await rendition.display(firstContent);
+      await rendition.display(start || firstContent);
       if (disposed) return;
       setReady(true);
       observer = new ResizeObserver(() => {
@@ -67,7 +67,7 @@ export default function EpubPreview({
       });
       observer.observe(element);
     }
-    render().catch((error) => {
+    const rendering = render().catch((error) => {
       if (!disposed)
         onErrorRef.current(
           error instanceof Error ? error.message : "样章预览无法打开。",
@@ -77,9 +77,17 @@ export default function EpubPreview({
       disposed = true;
       observer?.disconnect();
       renditionRef.current = null;
-      book?.destroy();
+      // epub.js fails when a book is destroyed while it is still opening or
+      // rendering, so a quickly replaced preview is torn down once it settles.
+      void rendering.finally(() => {
+        try {
+          book?.destroy();
+        } catch {
+          /* A partly opened book has nothing left to release. */
+        }
+      });
     };
-  }, [bytes]);
+  }, [bytes, start]);
   async function page(direction: "prev" | "next") {
     try {
       await renditionRef.current?.[direction]();

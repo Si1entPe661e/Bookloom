@@ -1232,6 +1232,12 @@ svg {
   font-size: 12px;
   cursor: pointer;
 }
+.layout-note p {
+  margin: 0 0 8px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--muted);
+}
 .test-books {
   display: grid;
   justify-items: start;

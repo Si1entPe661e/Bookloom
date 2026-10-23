@@ -20,3 +20,4 @@ test_books/
 output/diagrams/
 
 .playwright-mcp/
+output/layout-live/

@@ -10,6 +10,8 @@ async function setup(page: Page, reject = false) {
       };
       host.isTauri = true;
       host.calls = [];
+      // These checks cover illustrations; layout has its own spec.
+      localStorage.setItem("bookloom-creation-tab", "illustrations");
       host.__TAURI_INTERNALS__ = {
         invoke: async (command: string, args: Record<string, unknown> = {}) => {
           host.calls.push({ command, args });

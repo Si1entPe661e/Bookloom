@@ -244,7 +244,7 @@ export function safeNotesAt(
   return safeNotes(records.filter(safe), allowed);
 }
 export function validateCreationOutput(
-  role: Exclude<CreationRecord["role"], "paint">,
+  role: Exclude<CreationRecord["role"], "paint" | "layout">,
   value: unknown,
   slices: SourceSlice[],
   allowed: Observation[],
@@ -426,7 +426,7 @@ export function defaultReadingModel(
   );
 }
 export function outputJsonSchema(
-  role: Exclude<CreationRecord["role"], "paint">,
+  role: Exclude<CreationRecord["role"], "paint" | "layout">,
 ) {
   return z.toJSONSchema(creationSchemas[role]);
 }
