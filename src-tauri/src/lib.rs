@@ -1,4 +1,6 @@
 mod codex;
+#[cfg(any(target_os = "macos", test))]
+mod termination;
 
 #[tauri::command]
 async fn codex_connect(
@@ -65,9 +67,15 @@ async fn codex_cancel_analysis(
     codex::cancel_analysis(&state, request_id).await
 }
 
+// One expansion serves the app and the tests; a second one would embed the
+// macOS Info.plist twice.
+fn context<R: tauri::Runtime>() -> tauri::Context<R> {
+    tauri::generate_context!()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_opener::init())
@@ -79,7 +87,69 @@ pub fn run() {
             codex_analyse,
             codex_generate,
             codex_cancel_analysis
-        ])
-        .run(tauri::generate_context!())
-        .expect("Unable to start Bookloom");
+        ]);
+    #[cfg(target_os = "macos")]
+    let builder = builder
+        .manage(termination::Termination::new(termination::allow))
+        .setup(|app| {
+            termination::install(app.handle());
+            Ok(())
+        });
+    let app = builder.build(context()).expect("Unable to start Bookloom");
+    #[cfg(target_os = "macos")]
+    app.run(termination::on_run_event);
+    #[cfg(not(target_os = "macos"))]
+    app.run(|_, _| {});
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+    use tauri::ipc::{CallbackFn, InvokeBody, InvokeResponseBody};
+    use tauri::test::{mock_builder, MockRuntime, INVOKE_KEY};
+    use tauri::webview::InvokeRequest;
+    use tauri::{WebviewWindow, WebviewWindowBuilder};
+
+    fn invoke(
+        window: &WebviewWindow<MockRuntime>,
+        cmd: &str,
+        body: serde_json::Value,
+    ) -> Result<InvokeResponseBody, serde_json::Value> {
+        tauri::test::get_ipc_response(
+            window,
+            InvokeRequest {
+                cmd: cmd.into(),
+                callback: CallbackFn(0),
+                error: CallbackFn(1),
+                url: if cfg!(windows) {
+                    "http://tauri.localhost"
+                } else {
+                    "tauri://localhost"
+                }
+                .parse()
+                .unwrap(),
+                body: InvokeBody::Json(body),
+                headers: Default::default(),
+                invoke_key: INVOKE_KEY.to_string(),
+            },
+        )
+    }
+
+    // App.tsx holds the close with Window.onCloseRequested and destroys the
+    // window after saving, so the main window's capability must allow both.
+    #[test]
+    fn the_page_may_hold_and_then_destroy_a_closing_window() {
+        let app = mock_builder().build(super::context()).unwrap();
+        let window = WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .unwrap();
+        let listen = json!({
+            "event": "tauri://close-requested",
+            "target": {"kind": "Window", "label": "main"},
+            "handler": 2
+        });
+        assert!(invoke(&window, "plugin:event|listen", listen).is_ok());
+        let destroyed = invoke(&window, "plugin:window|destroy", json!({"label": "main"}));
+        assert!(destroyed.is_ok(), "{destroyed:?}");
+    }
 }

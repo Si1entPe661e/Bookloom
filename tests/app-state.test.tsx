@@ -1,3 +1,4 @@
+import { isTauri } from "@tauri-apps/api/core";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -19,6 +20,23 @@ vi.mock("../src/core/library", () => ({
   openLibraryBook: vi.fn(),
 }));
 vi.mock("../src/platform/creation", () => ({ runCreation: vi.fn() }));
+type CloseHandler = (event: { preventDefault(): void }) => Promise<void>;
+const desktopWindow = vi.hoisted(() => ({
+  closeHandlers: new Set<CloseHandler>(),
+  destroy: vi.fn(),
+}));
+vi.mock("@tauri-apps/api/core", async (original) => ({
+  ...(await original<typeof import("@tauri-apps/api/core")>()),
+  isTauri: vi.fn(() => false),
+}));
+vi.mock("@tauri-apps/api/window", () => ({
+  getCurrentWindow: () => ({
+    onCloseRequested: async (handler: CloseHandler) => {
+      desktopWindow.closeHandlers.add(handler);
+      return () => desktopWindow.closeHandlers.delete(handler);
+    },
+  }),
+}));
 // Child surfaces are replaced by their prop contracts so these tests cover
 // App state only.
 vi.mock("../src/components/Creation", () => ({
@@ -116,6 +134,7 @@ const scrollTo = Object.getOwnPropertyDescriptor(
 );
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.mocked(isTauri).mockReturnValue(false);
   Object.defineProperty(HTMLElement.prototype, "scrollTo", {
     configurable: true,
     value: vi.fn(),
@@ -263,6 +282,41 @@ it("saves a paragraph still being edited when the page is hidden", async () => {
         .text,
     ).toBe("林舟换上了白色衬衣。"),
   );
+});
+
+it("saves a paragraph still being edited before the desktop window closes", async () => {
+  vi.mocked(isTauri).mockReturnValue(true);
+  vi.mocked(loadDraft).mockResolvedValue(await draft());
+  await render("studio");
+  await click("正文编辑");
+  const paragraph = container.querySelector<HTMLTextAreaElement>(
+    '[aria-label="第 1 段"]',
+  )!;
+  paragraph.focus();
+  await type(paragraph, "林舟换上了白色衬衣。");
+  vi.mocked(saveDraft).mockClear();
+  vi.mocked(saveLibraryBook).mockClear();
+  await settle(() => expect(desktopWindow.closeHandlers.size).toBe(1));
+  // Mirrors Window.onCloseRequested: the window is destroyed once the
+  // handler settles unless it prevented the close.
+  await act(async () => {
+    let prevented = false;
+    for (const handler of desktopWindow.closeHandlers)
+      await handler({ preventDefault: () => (prevented = true) });
+    if (!prevented) desktopWindow.destroy();
+  });
+  expect(desktopWindow.destroy).toHaveBeenCalledOnce();
+  const text = (workspace: Workspace | undefined) =>
+    workspace?.project.chapters[0].blocks[0].text;
+  expect(text(vi.mocked(saveDraft).mock.calls.at(-1)?.[0])).toBe(
+    "林舟换上了白色衬衣。",
+  );
+  expect(text(vi.mocked(saveLibraryBook).mock.calls.at(-1)?.[0])).toBe(
+    "林舟换上了白色衬衣。",
+  );
+  expect(
+    vi.mocked(saveLibraryBook).mock.invocationCallOrder.at(-1),
+  ).toBeLessThan(desktopWindow.destroy.mock.invocationCallOrder[0]);
 });
 
 it("keeps a book opened during startup when the earlier draft finishes loading", async () => {

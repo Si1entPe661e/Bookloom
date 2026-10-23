@@ -119,6 +119,7 @@ import type { ContentPosition } from "./core/media-schema";
 import { imageDimensions } from "./core/media";
 import { assetAllowedAt } from "./core/media";
 import { isTauri, pickDesktopFile, saveFile } from "./platform/files";
+import { saveBeforeWindowCloses } from "./platform/window";
 import { listTestBooks, readTestBook } from "./platform/test-books";
 import "./styles.css";
 import "./reader.css";
@@ -357,13 +358,15 @@ export default function App() {
   useEffect(() => {
     if (!loaded) return;
     // Paragraph text is committed on blur and saved after a delay. Commit and
-    // save it right away when the window is hidden or closed.
+    // save it right away when the window is hidden or closed; the desktop
+    // window waits for that save before it closes.
     let refocus: HTMLElement | null = null;
-    const flush = () => {
+    const save = async () => {
       (document.activeElement as HTMLElement | null)?.blur();
       const current = workspaceRef.current;
-      if (current) void persistAttempt(current).catch(() => {});
+      if (current) await persistAttempt(current);
     };
+    const flush = () => void save().catch(() => {});
     const onVisibility = () => {
       if (document.visibilityState === "hidden") {
         const active = document.activeElement;
@@ -380,10 +383,12 @@ export default function App() {
     window.addEventListener("pagehide", flush);
     window.addEventListener("beforeunload", flush);
     document.addEventListener("visibilitychange", onVisibility);
+    const stopSavingOnClose = saveBeforeWindowCloses(save);
     return () => {
       window.removeEventListener("pagehide", flush);
       window.removeEventListener("beforeunload", flush);
       document.removeEventListener("visibilitychange", onVisibility);
+      stopSavingOnClose();
     };
   }, [loaded]);
   useEffect(() => {

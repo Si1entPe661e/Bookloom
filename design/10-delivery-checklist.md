@@ -34,4 +34,4 @@
 - 桌面：从访达启动时找不到通过 npm／Homebrew 安装的 Codex，Windows 不识别 `codex.cmd`；超大消息后断开的连接被反复复用。
 - 阅读：见 [阅读器与本地书架](18-reader-and-library.md) 末节。
 
-仍需实机确认：Tauri 关闭窗口时网页事件可能不触发，正在编辑的段落依赖失焦和自动保存；Windows 上 `codex.cmd` 启动尚未实测。
+仍需实机确认：macOS 实际注销，以及 Windows 关闭窗口与关机时，正在编辑的段落能否保存；Windows 上 `codex.cmd` 启动尚未实测。
