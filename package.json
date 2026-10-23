@@ -17,7 +17,8 @@
     "check": "npm run test && npm run build",
     "fixtures": "node scripts/epub-fixtures.mjs",
     "validate:epub": "node scripts/check-epub.mjs",
-    "format": "prettier --write src tests scripts *.json *.ts *.html src-tauri/*.json src-tauri/capabilities/*.json"
+    "format": "prettier --write src tests scripts *.json *.ts *.html src-tauri/*.json src-tauri/capabilities/*.json",
+    "postinstall": "patch-package"
   },
   "dependencies": {
     "@dagrejs/dagre": "^3.1.1",
@@ -27,8 +28,8 @@
     "@tauri-apps/plugin-fs": "^2.4.0",
     "@xyflow/react": "^12.12.0",
     "diff": "^8.0.4",
-    "epub-gen-memory": "^1.1.2",
     "epubjs": "^0.3.93",
+    "foliate-js": "https://codeload.github.com/readest/foliate-js/tar.gz/a1319f4b3535bd9fff14b01078409b0f645edd4e",
     "idb-keyval": "^6.2.2",
     "jszip": "^3.10.1",
     "lucide-react": "^0.577.0",
@@ -45,6 +46,7 @@
     "@types/react-dom": "^19.2.0",
     "@vitejs/plugin-react": "^6.1.1",
     "jsdom": "^29.0.0",
+    "patch-package": "^8.0.0",
     "prettier": "^3.9.9",
     "typescript": "^5.9.3",
     "vite": "^8.3.2",

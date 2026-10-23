@@ -1,13 +1,27 @@
 import JSZip from "jszip";
 import { newId, sha256, type Project, type Workspace } from "./model";
 import { bookCss, chapterHtml, designFor } from "./templates";
-import { assetAllowedAt, resolvePosition, validateAssets } from "./media";
+import {
+  assetAllowedAt,
+  illustrationReady,
+  resolvePosition,
+  validateAssets,
+} from "./media";
+import type { ImageAsset, Illustration } from "./media-schema";
+import {
+  packageEpub,
+  parseBody,
+  serializeBody,
+  splitBody,
+  type EpubDocument,
+} from "./epub-package";
 import {
   activeLayout,
   layoutCss,
   layoutDocuments,
   layoutTextIssue,
   navigationTree,
+  volumePath,
   type LayoutDocument,
   type NavNode,
 } from "./layout";
@@ -42,6 +56,7 @@ export function exportMedia(project: Project, options: ExportOptions = {}) {
 // Characters XML 1.0 cannot carry, unpaired surrogates, and U+FFFD from a failed decode.
 const invalidCharacters =
   /[\x00-\x08\x0b\x0c\x0e-\x1f\uFFFD\uFFFE\uFFFF]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+const invalidCharactersGlobal = new RegExp(invalidCharacters.source, "g");
 export function checkExport(
   project: Project,
   options: ExportOptions = {},
@@ -186,330 +201,201 @@ export async function generateEpub(
     { ...project, assets: media.assets, exports: [] },
     options.assetBytes,
   );
-  const { default: imported } = await import("epub-gen-memory/bundle");
-  // This UMD bundle exposes a nested default in browser bundlers, while Node unwraps it.
-  const epub =
-    typeof imported === "function"
-      ? imported
-      : (imported as unknown as { default: typeof imported }).default;
-  const chapters = options.chapterIds
-    ? project.chapters.filter((chapter) =>
-        options.chapterIds!.includes(chapter.id),
-      )
-    : project.chapters;
+  const { bytes, documents } = await buildEpub(project, {
+    ...options,
+    illustrations: media.illustrations,
+    coverAssetId: project.coverAssetId,
+  });
+  await validateEpub(bytes, documents);
+  return bytes;
+}
+
+// The book the reader shows: the same package as an export, with only the
+// illustrations and cover that are ready, and without the export's checks.
+export async function previewEpub(
+  project: Project,
+  assetBytes: Workspace["assetBytes"],
+) {
+  const cover = project.assets.find(
+    (asset) =>
+      asset.id === project.coverAssetId &&
+      asset.review === "confirmed" &&
+      assetAllowedAt(project, asset, null) &&
+      assetBytes?.[asset.id],
+  );
+  const { bytes } = await buildEpub(project, {
+    assetBytes,
+    illustrations: project.illustrations.filter(
+      (item) => illustrationReady(project, item) && assetBytes?.[item.assetId],
+    ),
+    coverAssetId: cover?.id,
+    lenient: true,
+  });
+  return bytes;
+}
+
+async function buildEpub(
+  project: Project,
+  options: ExportOptions & {
+    illustrations: Illustration[];
+    coverAssetId?: string;
+    // Replaces characters XML cannot carry instead of stopping the preview.
+    lenient?: boolean;
+  },
+) {
+  const clean = (text: string) =>
+    options.lenient ? text.replace(invalidCharactersGlobal, "\uFFFD") : text;
+  const chapters = (
+    options.chapterIds
+      ? project.chapters.filter((chapter) =>
+          options.chapterIds!.includes(chapter.id),
+        )
+      : project.chapters
+  ).map((chapter) =>
+    options.lenient
+      ? {
+          ...chapter,
+          title: clean(chapter.title),
+          volume: clean(chapter.volume),
+          blocks: chapter.blocks.map((b) => ({ ...b, text: clean(b.text) })),
+        }
+      : chapter,
+  );
   const layout = activeLayout(project);
   // With a layout plan, the model's decisions add title, introduction and
   // volume pages around the chapters; without one, each chapter is one page.
-  const pages = layout
+  const design = designFor(project);
+  const pages: LayoutDocument[] = layout
     ? layoutDocuments(project, layout.plan, chapters, layout.lastChapterId)
-    : undefined;
-  const documents: Pick<
-    LayoutDocument,
-    "title" | "html" | "chapterId" | "filename" | "beforeToc" | "excludeFromToc"
-  >[] =
-    pages ||
-    chapters.map((chapter) => ({
-      title: chapter.title,
-      html: chapterHtml(chapter, designFor(project)),
-      chapterId: chapter.id,
-      filename: "",
+    : chapters.map((chapter, index) => ({
+        kind: "chapter",
+        filename: `chapter-${String(index + 1).padStart(4, "0")}.xhtml`,
+        title: chapter.title,
+        html: chapterHtml(chapter, design),
+        path: volumePath(chapter),
+        chapterId: chapter.id,
+        heading: chapter.title,
+        blocks: chapter.blocks,
+      }));
+  const imageHref = (asset: ImageAsset) =>
+    `images/bookloom-${asset.id}.${asset.mime === "image/png" ? "png" : "jpg"}`;
+  const assetIds = new Set(options.illustrations.map((item) => item.assetId));
+  if (options.coverAssetId) assetIds.add(options.coverAssetId);
+  const images = project.assets
+    .filter((asset) => assetIds.has(asset.id))
+    .map((asset) => ({
+      asset,
+      image: {
+        id: `bookloom-image-${asset.id}`,
+        href: imageHref(asset),
+        mime: asset.mime,
+        bytes: options.assetBytes![asset.id],
+      },
     }));
-  const blob = await epub(
-    {
-      title: project.title,
-      author: project.author || [],
-      lang: project.language,
-      version: 3,
-      tocTitle: "目录",
-      numberChaptersInTOC: false,
-      prependChapterTitles: false,
-      css: layout ? layoutCss(layout.plan) : bookCss(project),
-      verbose: false,
-      publisher: "",
-      date: project.createdAt.slice(0, 10),
-    },
-    documents.map((document) => ({
-      title: document.title,
-      content: document.html,
-      ...(document.filename && { filename: document.filename }),
-      ...(document.beforeToc && { beforeToc: true }),
-      ...(document.excludeFromToc && { excludeFromToc: true }),
-    })),
-  );
-  // The upstream template inserts a copyright assertion even when none was supplied.
-  // Remove that assertion and empty author metadata; Bookloom cannot infer source rights.
-  const zip = await JSZip.loadAsync(await blob.arrayBuffer());
-  const opfPath = Object.keys(zip.files).find((path) => path.endsWith(".opf"))!;
-  const opf = new DOMParser().parseFromString(
-    await zip.file(opfPath)!.async("string"),
-    "application/xml",
-  );
-  if (opf.querySelector("parsererror") || !opf.querySelector("metadata"))
-    throw new Error(
-      "EPUB 书籍信息生成失败，请检查书名、作者和语言中的特殊字符。",
-    );
-  // The upstream template declares English on the package element.
-  opf.documentElement.setAttributeNS(
-    "http://www.w3.org/XML/1998/namespace",
-    "xml:lang",
-    project.language,
-  );
-  for (const element of Array.from(
-    opf.getElementsByTagNameNS("http://purl.org/dc/elements/1.1/", "rights"),
-  ))
-    element.remove();
-  opf
-    .querySelectorAll('meta[property="dcterms:rights"]')
-    .forEach((element) => element.remove());
-  if (!project.author.trim()) {
-    Array.from(
-      opf.getElementsByTagNameNS("http://purl.org/dc/elements/1.1/", "creator"),
-    ).forEach((element) => element.remove());
-    opf
-      .querySelectorAll('meta[refines="#creator"]')
-      .forEach((element) => element.remove());
-  }
-  for (const element of Array.from(opf.querySelector("metadata")!.children)) {
-    if (!element.textContent?.trim()) element.remove();
-  }
-  const directory = opfPath.slice(0, opfPath.lastIndexOf("/") + 1);
-  const imageHref = (id: string) =>
-    `images/bookloom-${id}.${project.assets.find((asset) => asset.id === id)!.mime === "image/png" ? "png" : "jpg"}`;
-  const manifest = opf.querySelector("manifest")!;
-  for (const asset of media.assets) {
-    const href = imageHref(asset.id);
-    zip.file(directory + href, options.assetBytes![asset.id]);
-    const item = opf.createElementNS("http://www.idpf.org/2007/opf", "item");
-    item.setAttribute("id", `bookloom-image-${asset.id}`);
-    item.setAttribute("href", href);
-    item.setAttribute("media-type", asset.mime);
-    if (asset.id === project.coverAssetId)
-      item.setAttribute("properties", "cover-image");
-    manifest.append(item);
-  }
-  const manifestItems = new Map(
-    Array.from(manifest.children, (item) => [item.getAttribute("id"), item]),
-  );
-  const contentItems =
-    media.illustrations.length || layout
-      ? [...opf.querySelectorAll("spine > itemref")]
-          .map((item) => manifestItems.get(item.getAttribute("idref"))!)
-          .filter(
-            (item) =>
-              !item.getAttribute("properties")?.split(" ").includes("nav"),
-          )
-      : [];
-  const illustrationsByChapter = new Map<string, typeof media.illustrations>();
-  for (const item of media.illustrations) {
+  const illustrationsByChapter = new Map<string, Illustration[]>();
+  for (const item of options.illustrations) {
     const chapterId = resolvePosition(project, item.position)!.chapterId;
     const list = illustrationsByChapter.get(chapterId) || [];
     list.push(item);
     illustrationsByChapter.set(chapterId, list);
   }
-  for (let i = 0; i < documents.length; i++) {
-    const illustrations =
-      illustrationsByChapter.get(documents[i].chapterId || "") || [];
-    if (!illustrations.length) continue;
-    const path = directory + contentItems[i].getAttribute("href");
-    const document = new DOMParser().parseFromString(
-      await zip.file(path)!.async("string"),
-      "application/xhtml+xml",
-    );
-    const body = document.querySelector("body")!;
-    const previousAtAnchor = new Map<string, Element>();
-    for (const item of illustrations) {
-      const figure = document.createElementNS(
-        "http://www.w3.org/1999/xhtml",
-        "figure",
-      );
-      figure.setAttribute("id", `illustration-${item.id}`);
-      const image = document.createElementNS(
-        "http://www.w3.org/1999/xhtml",
-        "img",
-      );
-      image.setAttribute(
-        "src",
-        relativeHref(path, directory + imageHref(item.assetId)),
-      );
-      image.setAttribute("alt", item.alt || "插图");
-      figure.append(image);
-      if (item.caption) {
-        const caption = document.createElementNS(
-          "http://www.w3.org/1999/xhtml",
-          "figcaption",
+  const documents: EpubDocument[] = [];
+  for (const page of pages) {
+    let body = page.html;
+    const illustrations = illustrationsByChapter.get(page.chapterId || "");
+    if (illustrations?.length || (layout && page.kind !== "title")) {
+      const document = parseBody(body);
+      if (illustrations?.length)
+        placeIllustrations(document, illustrations, (id) =>
+          imageHref(project.assets.find((asset) => asset.id === id)!),
         );
-        caption.textContent = item.caption;
-        figure.append(caption);
+      if (layout && page.kind !== "title") {
+        const issue = layoutTextIssue(document, page);
+        if (issue) throw new Error(`排版校验未通过：${issue}`);
       }
-      if (item.position.blockId) {
-        const anchor = document.querySelector(
-          `[id="b-${item.position.blockId}"]`,
-        );
-        if (!anchor) throw new Error("插图位置未进入成品，请检查章节结构。");
-        const key = `${item.position.blockId}:${item.position.edge}`;
-        const previous = previousAtAnchor.get(key);
-        if (previous) previous.after(figure);
-        else if (item.position.edge === "before") anchor.before(figure);
-        else anchor.after(figure);
-        previousAtAnchor.set(key, figure);
-      } else if (item.position.edge === "before") {
-        const previous = previousAtAnchor.get("start");
-        if (previous) previous.after(figure);
-        else body.prepend(figure);
-        previousAtAnchor.set("start", figure);
-      } else body.append(figure);
+      body = serializeBody(document);
     }
-    zip.file(path, new XMLSerializer().serializeToString(document));
+    const id = page.chapterId
+      ? `c-${page.chapterId}`
+      : page.filename.replace(/\.xhtml$/, "");
+    splitBody(body).forEach((part, i) => {
+      const href = i
+        ? page.filename.replace(/\.xhtml$/, `-${i + 1}.xhtml`)
+        : page.filename;
+      documents.push({
+        id: i ? `${id}-${i + 1}` : id,
+        href,
+        title: page.title,
+        body: part,
+        ...(page.beforeToc && { beforeToc: true }),
+      });
+    });
   }
-  if (pages) {
-    for (let i = 0; i < pages.length; i++) {
-      if (pages[i].kind === "title") continue;
-      const path = directory + contentItems[i].getAttribute("href");
-      const issue = layoutTextIssue(
-        new DOMParser().parseFromString(
-          await zip.file(path)!.async("string"),
-          "application/xhtml+xml",
-        ),
-        pages[i],
-      );
-      if (issue) throw new Error(`排版校验未通过：${issue}`);
-    }
-    await nestNavigation(zip, opf, directory, pages);
-  }
-  zip.file(opfPath, new XMLSerializer().serializeToString(opf));
-  zip.file("mimetype", "application/epub+zip", { compression: "STORE" });
-  const bytes = await zip.generateAsync({
-    type: "uint8array",
-    compression: "DEFLATE",
-  });
-  await validateEpub(bytes, documents.length);
-  return bytes;
+  const cover = images.find(({ asset }) => asset.id === options.coverAssetId);
+  const bytes = await packageEpub(
+    {
+      identifier: `urn:uuid:${project.id}`,
+      title: clean(project.title),
+      author: clean(project.author),
+      language: project.language,
+      date: project.createdAt.slice(0, 10),
+      modified: new Date().toISOString().replace(/\.\d+Z$/, "Z"),
+      css: layout ? layoutCss(layout.plan) : bookCss(project),
+      documents,
+      images: images.map(({ image }) => image),
+      toc: navigationTree(pages),
+      ...(cover && {
+        cover: {
+          image: cover.image,
+          width: cover.asset.width,
+          height: cover.asset.height,
+        },
+      }),
+    },
+    options.lenient ? "STORE" : "DEFLATE",
+  );
+  return { bytes, documents: documents.length + (cover ? 1 : 0) };
 }
 
-const XHTML = "http://www.w3.org/1999/xhtml",
-  NCX = "http://www.daisy.org/z3986/2005/ncx/";
-// The upstream navigation is flat; volumes become parent entries in both the
-// EPUB 3 navigation document and the NCX that older readers use.
-async function nestNavigation(
-  zip: JSZip,
-  opf: Document,
-  directory: string,
-  pages: LayoutDocument[],
+const XHTML = "http://www.w3.org/1999/xhtml";
+// Inserts each figure at its paragraph; several at one place keep their order.
+function placeIllustrations(
+  document: Document,
+  illustrations: Illustration[],
+  src: (assetId: string) => string,
 ) {
-  const tree = navigationTree(pages);
-  const item = (predicate: (item: Element) => boolean) =>
-    [...opf.querySelectorAll("manifest > item")].find(predicate);
-  const navItem = item(
-    (i) => !!i.getAttribute("properties")?.split(" ").includes("nav"),
-  );
-  const ncxItem = item(
-    (i) => i.getAttribute("media-type") === "application/x-dtbncx+xml",
-  );
-  if (navItem) {
-    const path = directory + navItem.getAttribute("href");
-    const document = new DOMParser().parseFromString(
-      await zip.file(path)!.async("string"),
-      "application/xhtml+xml",
-    );
-    const list = document
-      .getElementsByTagNameNS(XHTML, "nav")[0]
-      ?.getElementsByTagNameNS(XHTML, "ol")[0];
-    if (list) {
-      const build = (nodes: NavNode[]) => {
-        const ol = document.createElementNS(XHTML, "ol");
-        for (const node of nodes) {
-          const li = document.createElementNS(XHTML, "li");
-          const a = document.createElementNS(XHTML, "a");
-          a.setAttribute("href", node.href || "");
-          a.textContent = node.title;
-          li.append(a);
-          if (node.children.length) li.append(build(node.children));
-          ol.append(li);
-        }
-        return ol;
-      };
-      list.replaceWith(build(tree));
-      zip.file(path, new XMLSerializer().serializeToString(document));
+  const body = document.documentElement;
+  const previousAtAnchor = new Map<string, Element>();
+  for (const item of illustrations) {
+    const figure = document.createElementNS(XHTML, "figure");
+    figure.setAttribute("id", `illustration-${item.id}`);
+    const image = document.createElementNS(XHTML, "img");
+    image.setAttribute("src", src(item.assetId));
+    image.setAttribute("alt", item.alt || "插图");
+    figure.append(image);
+    if (item.caption) {
+      const caption = document.createElementNS(XHTML, "figcaption");
+      caption.textContent = item.caption;
+      figure.append(caption);
     }
-  }
-  if (ncxItem) {
-    const path = directory + ncxItem.getAttribute("href");
-    const document = new DOMParser().parseFromString(
-      await zip.file(path)!.async("string"),
-      "application/xml",
-    );
-    const map = document.getElementsByTagNameNS(NCX, "navMap")[0];
-    if (map) {
-      const tocPoint = [...map.getElementsByTagNameNS(NCX, "navPoint")].find(
-        (point) =>
-          point
-            .getElementsByTagNameNS(NCX, "content")[0]
-            ?.getAttribute("src") === navItem?.getAttribute("href"),
+    if (item.position.blockId) {
+      const anchor = document.querySelector(
+        `[id="b-${item.position.blockId}"]`,
       );
-      const before = new Set(
-        pages.filter((p) => p.beforeToc).map((p) => p.filename),
-      );
-      // Entries for the same file share a play order, as the NCX format requires.
-      const orders = new Map<string, number>();
-      let id = 0,
-        depth = 0;
-      const point = (title: string, href: string, level: number) => {
-        depth = Math.max(depth, level);
-        if (!orders.has(href)) orders.set(href, orders.size + 1);
-        const element = document.createElementNS(NCX, "navPoint");
-        element.setAttribute("id", `bl-nav-${++id}`);
-        element.setAttribute("playOrder", String(orders.get(href)));
-        const label = document.createElementNS(NCX, "navLabel");
-        const text = document.createElementNS(NCX, "text");
-        text.textContent = title;
-        label.append(text);
-        const content = document.createElementNS(NCX, "content");
-        content.setAttribute("src", href);
-        element.append(label, content);
-        return element;
-      };
-      const build = (parent: Element, nodes: NavNode[], level: number) => {
-        for (const node of nodes) {
-          const element = point(node.title, node.href || "", level);
-          build(element, node.children, level + 1);
-          parent.append(element);
-        }
-      };
-      while (map.firstChild) map.firstChild.remove();
-      const leading = tree.filter((node) => before.has(node.href || ""));
-      build(map, leading, 1);
-      if (tocPoint)
-        map.append(
-          point(
-            tocPoint.getElementsByTagNameNS(NCX, "text")[0]?.textContent ||
-              "目录",
-            tocPoint
-              .getElementsByTagNameNS(NCX, "content")[0]
-              .getAttribute("src")!,
-            1,
-          ),
-        );
-      build(
-        map,
-        tree.filter((node) => !leading.includes(node)),
-        1,
-      );
-      document
-        .querySelector('meta[name="dtb:depth"]')
-        ?.setAttribute("content", String(depth));
-      zip.file(path, new XMLSerializer().serializeToString(document));
-    }
+      if (!anchor) throw new Error("插图位置未进入成品，请检查章节结构。");
+      const key = `${item.position.blockId}:${item.position.edge}`;
+      const previous = previousAtAnchor.get(key);
+      if (previous) previous.after(figure);
+      else if (item.position.edge === "before") anchor.before(figure);
+      else anchor.after(figure);
+      previousAtAnchor.set(key, figure);
+    } else if (item.position.edge === "before") {
+      const previous = previousAtAnchor.get("start");
+      if (previous) previous.after(figure);
+      else body.prepend(figure);
+      previousAtAnchor.set("start", figure);
+    } else body.append(figure);
   }
-}
-
-function relativeHref(from: string, to: string) {
-  const base = from.split("/").slice(0, -1);
-  const destination = to.split("/");
-  while (base.length && destination.length && base[0] === destination[0]) {
-    base.shift();
-    destination.shift();
-  }
-  return "../".repeat(base.length) + destination.join("/");
 }
 
 // A fast structural check. EPUBCheck is still the independent release/CI validator.

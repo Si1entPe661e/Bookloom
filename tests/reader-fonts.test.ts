@@ -47,7 +47,6 @@ it("upgrades the old factory typography while retaining theme, layout, and custo
     lineHeight: 1.6,
     theme: "dark",
     mode: "scroll",
-    width: 800,
     columns: "one",
     indent: false,
   });

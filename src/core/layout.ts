@@ -191,7 +191,7 @@ export function splitTitle(title: string, pattern: RegExp | null) {
     ? { label, name }
     : { label: "", name: title };
 }
-const volumePath = (chapter: Chapter) =>
+export const volumePath = (chapter: Chapter) =>
   chapter.volume ? chapter.volume.split(" · ") : [];
 const normalized = (text: string) => text.replace(/\s+/g, " ").trim();
 

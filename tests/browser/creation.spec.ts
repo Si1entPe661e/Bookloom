@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { bookShown } from "./reader-helpers";
 
 async function setup(page: Page, reject = false) {
   await page.addInitScript(
@@ -219,9 +220,24 @@ test("一次操作完成阅读、设计、实际图片检查和插入，再次�
     fullPage: true,
   });
   await page.getByRole("button", { name: "阅读", exact: true }).click();
-  await expect(
-    page.locator(".reader-document .book-illustration img"),
-  ).toBeVisible();
+  await bookShown(page);
+  // The reader shows the made book, with the reviewed illustration in its page.
+  await expect
+    .poll(async () => {
+      for (const frame of await page.locator("foliate-view iframe").all())
+        if (
+          await frame
+            .contentFrame()
+            .locator("figure img")
+            .evaluate(
+              (img: HTMLImageElement) => img.complete && img.naturalWidth > 0,
+            )
+            .catch(() => false)
+        )
+          return true;
+      return false;
+    })
+    .toBe(true);
 });
 test("检查不通过时保留图片，不要求勾选六项，也不插入正文", async ({ page }) => {
   await setup(page, true);

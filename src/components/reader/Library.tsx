@@ -8,7 +8,7 @@ import {
   Trash2,
 } from "lucide-react";
 import {
-  listLibrary,
+  loadShelf,
   removeLibraryBook,
   type LibraryBook,
 } from "../../core/library";
@@ -62,7 +62,7 @@ export default function Library({
   const [removalError, setRemovalError] = useState("");
   useEffect(() => {
     let active = true;
-    void listLibrary()
+    void loadShelf()
       .then((items) => {
         if (active) {
           setBooks(items);

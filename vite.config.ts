@@ -8,6 +8,13 @@ export default defineConfig({
     react(),
     testBooks(fileURLToPath(new URL("./test_books", import.meta.url))),
   ],
+  resolve: {
+    alias: {
+      "@pdfjs/pdf.min.mjs": fileURLToPath(
+        new URL("./src/platform/no-pdf.ts", import.meta.url),
+      ),
+    },
+  },
   clearScreen: false,
   server: { port: 1420, strictPort: true },
   envPrefix: ["VITE_", "TAURI_ENV_"],

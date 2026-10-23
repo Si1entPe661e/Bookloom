@@ -21,12 +21,21 @@ export const readerSettingsSchema = z.object({
   font: z.enum(["wenkai", "serif", "sans", "kai"]).default("wenkai"),
   fontSize: z.number().min(14).max(36).default(22),
   fontWeight: z.number().int().min(100).max(900).default(400),
-  lineHeight: z.number().min(1.4).max(2.6).default(1.6),
+  lineHeight: z.number().min(1.2).max(2.6).default(1.6),
   paragraphGap: z.number().min(0).max(2).default(1),
-  width: z.number().min(520).max(1400).default(1000),
+  indent: z.boolean().default(true),
+  justify: z.boolean().default(true),
+  // Readest's defaults: the book's own fonts, layout and colours apply unless
+  // the reader chooses to override them.
+  overrideFont: z.boolean().default(false),
+  overrideLayout: z.boolean().default(false),
+  overrideColor: z.boolean().default(false),
   mode: z.enum(["paged", "scroll"]).default("paged"),
   columns: z.enum(["one", "two"]).default("two"),
-  indent: z.boolean().default(true),
+  columnWidth: z.number().min(400).max(1200).default(720),
+  margin: z.number().min(0).max(120).default(44),
+  gap: z.number().min(0).max(20).default(5),
+  animated: z.boolean().default(false),
 });
 export type ReaderSettings = z.infer<typeof readerSettingsSchema>;
 export const defaultReaderSettings = readerSettingsSchema.parse({});
@@ -171,42 +180,97 @@ export const readerFonts = {
   },
   kai: { name: "楷体", value: '"Kaiti SC", "STKaiti", "KaiTi", serif' },
 } as const;
-const locationSchema = z.object({
+export const highlightColors = {
+  yellow: "#facc15",
+  red: "#f87171",
+  green: "#4ade80",
+  blue: "#60a5fa",
+  violet: "#a78bfa",
+} as const;
+export type HighlightColor = keyof typeof highlightColors;
+export type HighlightStyle = "highlight" | "underline" | "squiggly";
+// Which file the reader shows: the imported EPUB itself, or the book Bookloom makes.
+export type ReaderEdition = "source" | "made";
+
+// A saved place in the book. The CFI locates it in the edition it was made
+// in; the quote and chapter let the reader find it again after an edit or in
+// the other edition.
+// foliate-js can report a fraction slightly past the end; a place is never lost for it.
+const fraction = z
+  .number()
+  .transform((value) => Math.min(1, Math.max(0, value)))
+  .default(0);
+const positionSchema = z.object({
+  cfi: z.string(),
+  edition: z.enum(["source", "made"]),
+  fraction,
+  quote: z.string().max(400).default(""),
+  chapterId: z.string().default(""),
+});
+export type ReadingPosition = z.infer<typeof positionSchema>;
+const bookmarkSchema = positionSchema.extend({
+  id: z.string(),
+  label: z.string(),
+  createdAt: z.string(),
+});
+export type ReaderBookmark = z.infer<typeof bookmarkSchema>;
+const annotationSchema = positionSchema.extend({
+  id: z.string(),
+  label: z.string().default(""),
+  note: z.string().max(10000),
+  color: z.enum(["yellow", "red", "green", "blue", "violet"]),
+  style: z.enum(["highlight", "underline", "squiggly"]).default("highlight"),
+  createdAt: z.string(),
+});
+export type ReaderAnnotation = z.infer<typeof annotationSchema>;
+
+// Positions saved by the earlier reader, which addressed paragraphs directly.
+const legacyLocationSchema = z.object({
   chapterId: z.string(),
   blockId: z.string().default(""),
   offset: z.number().int().min(0).default(0),
   fraction: z.number().min(0).max(1).default(0),
 });
-export type ReadingLocation = z.infer<typeof locationSchema>;
-const rangeSchema = z.object({
-  blockId: z.string(),
-  start: z.number().int().min(0),
-  end: z.number().int().min(0),
-  quote: z.string(),
-});
-export type HighlightRange = z.infer<typeof rangeSchema>;
-const bookmarkSchema = locationSchema.extend({
+export type LegacyLocation = z.infer<typeof legacyLocationSchema>;
+const legacyBookmarkSchema = legacyLocationSchema.extend({
   id: z.string(),
   label: z.string(),
   createdAt: z.string(),
 });
-const annotationSchema = z.object({
+const legacyAnnotationSchema = z.object({
   id: z.string(),
   chapterId: z.string(),
-  ranges: z.array(rangeSchema),
+  ranges: z.array(
+    z.object({
+      blockId: z.string(),
+      start: z.number().int().min(0),
+      end: z.number().int().min(0),
+      quote: z.string(),
+    }),
+  ),
   quote: z.string(),
   note: z.string().max(10000),
-  color: z.enum(["yellow", "green", "blue", "pink"]),
+  color: z
+    .enum(["yellow", "green", "blue", "pink"])
+    .transform((c) => (c === "pink" ? "red" : c)),
   createdAt: z.string(),
 });
-export type ReaderAnnotation = z.infer<typeof annotationSchema>;
+export type LegacyAnnotation = z.infer<typeof legacyAnnotationSchema>;
+export const legacySchema = z.object({
+  location: legacyLocationSchema.optional(),
+  bookmarks: z.array(legacyBookmarkSchema).default([]),
+  annotations: z.array(legacyAnnotationSchema).default([]),
+});
+export type LegacyReading = z.infer<typeof legacySchema>;
+
 export const readingStateSchema = z.object({
-  location: locationSchema.optional(),
-  progress: z.number().min(0).max(1).default(0),
+  location: positionSchema.optional(),
+  progress: fraction,
   finished: z.boolean().default(false),
   lastRead: z.string().default(""),
   bookmarks: z.array(bookmarkSchema).default([]),
   annotations: z.array(annotationSchema).default([]),
+  legacy: legacySchema.optional(),
 });
 export type ReadingState = z.infer<typeof readingStateSchema>;
 export function readSettings(): ReaderSettings {
@@ -247,8 +311,6 @@ export function readReadingState(id: string): ReadingState {
   } catch {
     return readingStateSchema.parse({});
   }
-  const parsed = readingStateSchema.safeParse(stored);
-  if (parsed.success) return parsed.data;
   // One unreadable field must not discard the book's other bookmarks and notes,
   // because the reader writes the recovered state back.
   const record =
@@ -266,99 +328,38 @@ export function readReadingState(id: string): ReadingState {
           return result.success ? [result.data] : [];
         })
       : [];
+  const previous = field(legacySchema, record.legacy, {
+    bookmarks: [],
+    annotations: [],
+  });
+  // Earlier records keep their paragraph addresses until the reader converts them.
+  const legacy: LegacyReading = {
+    location:
+      field(legacyLocationSchema.optional(), record.location, undefined) ??
+      previous.location,
+    bookmarks: [
+      ...previous.bookmarks,
+      ...items(legacyBookmarkSchema, record.bookmarks).filter(
+        (b) => !bookmarkSchema.safeParse(b).success,
+      ),
+    ],
+    annotations: [
+      ...previous.annotations,
+      ...items(legacyAnnotationSchema, record.annotations),
+    ],
+  };
+  const hasLegacy =
+    !!legacy.location || legacy.bookmarks.length || legacy.annotations.length;
   return {
-    location: field(locationSchema.optional(), record.location, undefined),
-    progress: field(z.number().min(0).max(1), record.progress, 0),
+    location: field(positionSchema.optional(), record.location, undefined),
+    progress: field(fraction, record.progress, 0),
     finished: field(z.boolean(), record.finished, false),
     lastRead: field(z.string(), record.lastRead, ""),
     bookmarks: items(bookmarkSchema, record.bookmarks),
     annotations: items(annotationSchema, record.annotations),
+    ...(hasLegacy ? { legacy } : {}),
   };
 }
 export function writeReadingState(id: string, state: ReadingState) {
   localStorage.setItem(`bookloom-reading:${id}`, JSON.stringify(state));
-}
-export function resolveLocation(
-  project: Project,
-  location?: ReadingLocation,
-): ReadingLocation {
-  const chapter =
-    project.chapters.find((c) => c.id === location?.chapterId) ||
-    project.chapters[0];
-  const block = chapter.blocks.find((b) => b.id === location?.blockId);
-  return {
-    chapterId: chapter.id,
-    blockId: block?.id || "",
-    offset: block ? Math.min(location?.offset || 0, block.text.length) : 0,
-    fraction: chapter.id === location?.chapterId ? location.fraction : 0,
-  };
-}
-export interface ReaderSearchResult {
-  chapterId: string;
-  chapterTitle: string;
-  blockId: string;
-  offset: number;
-  text: string;
-  before: string;
-  match: string;
-  after: string;
-}
-export function searchBook(project: Project, query: string, limit = 200) {
-  const needle = query.trim();
-  const results: ReaderSearchResult[] = [];
-  if (!needle) return results;
-  const pattern = new RegExp(
-    needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
-    "giu",
-  );
-  for (const chapter of project.chapters) {
-    for (const block of chapter.blocks) {
-      for (const match of block.text.matchAll(pattern)) {
-        const offset = match.index;
-        results.push({
-          chapterId: chapter.id,
-          chapterTitle: chapter.title,
-          blockId: block.id,
-          offset,
-          text: block.text,
-          before: block.text.slice(Math.max(0, offset - 28), offset),
-          match: match[0],
-          after: block.text.slice(
-            offset + needle.length,
-            offset + needle.length + 52,
-          ),
-        });
-        if (results.length >= limit) return results;
-      }
-    }
-  }
-  return results;
-}
-
-// Ignore ranges whose source text has changed, rather than highlighting a different passage.
-export function annotationSegments(
-  text: string,
-  blockId: string,
-  annotations: ReaderAnnotation[],
-) {
-  const ranges = annotations.flatMap((a) =>
-    a.ranges
-      .filter(
-        (r) =>
-          r.blockId === blockId &&
-          r.end > r.start &&
-          text.slice(r.start, r.end) === r.quote,
-      )
-      .map((r) => ({ ...r, annotation: a })),
-  );
-  const boundaries = [
-    ...new Set([0, text.length, ...ranges.flatMap((r) => [r.start, r.end])]),
-  ].sort((a, b) => a - b);
-  return boundaries.slice(0, -1).map((start, i) => ({
-    text: text.slice(start, boundaries[i + 1]),
-    start,
-    annotation: [...ranges]
-      .reverse()
-      .find((r) => r.start <= start && r.end >= boundaries[i + 1])?.annotation,
-  }));
 }

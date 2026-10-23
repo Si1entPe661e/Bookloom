@@ -33,6 +33,65 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
+function Switch({
+  label,
+  checked,
+  onChange,
+}: {
+  label: string;
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+}) {
+  return (
+    <label className="settings-row">
+      <span className="settings-row-label">{label}</span>
+      <input
+        className="settings-switch"
+        aria-label={label}
+        type="checkbox"
+        role="switch"
+        checked={checked}
+        onChange={(e) => onChange(e.target.checked)}
+      />
+    </label>
+  );
+}
+
+function Slider({
+  label,
+  min,
+  max,
+  step,
+  value,
+  format = (v) => String(v),
+  onChange,
+}: {
+  label: string;
+  min: number;
+  max: number;
+  step: number;
+  value: number;
+  format?: (value: number) => string;
+  onChange: (value: number) => void;
+}) {
+  return (
+    <Row label={label}>
+      <div className="settings-range">
+        <input
+          type="range"
+          aria-label={label}
+          min={min}
+          max={max}
+          step={step}
+          value={value}
+          onChange={(e) => onChange(Number(e.target.value))}
+        />
+        <output>{format(value)}</output>
+      </div>
+    </Row>
+  );
+}
+
 function Group({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="settings-group">
@@ -129,54 +188,49 @@ export default function ReaderSettings({
                 <output aria-label="当前字重">{settings.fontWeight}</output>
               </div>
             </Row>
+            <Switch
+              label="覆盖书籍字体"
+              checked={settings.overrideFont}
+              onChange={(overrideFont) => update({ overrideFont })}
+            />
           </Group>
         )}
         {tab === "layout" && (
           <>
             <Group title="段落">
-              <Row label="行距">
-                <div className="settings-range">
-                  <input
-                    type="range"
-                    aria-label="阅读行距"
-                    min="1.4"
-                    max="2.6"
-                    step="0.1"
-                    value={settings.lineHeight}
-                    onChange={(e) =>
-                      update({ lineHeight: Number(e.target.value) })
-                    }
-                  />
-                  <output>{settings.lineHeight.toFixed(1)}</output>
-                </div>
-              </Row>
-              <Row label="段落间距">
-                <div className="settings-range">
-                  <input
-                    type="range"
-                    aria-label="阅读段落间距"
-                    min="0"
-                    max="2"
-                    step="0.1"
-                    value={settings.paragraphGap}
-                    onChange={(e) =>
-                      update({ paragraphGap: Number(e.target.value) })
-                    }
-                  />
-                  <output>{settings.paragraphGap.toFixed(1)}</output>
-                </div>
-              </Row>
-              <label className="settings-row">
-                <span className="settings-row-label">首行缩进</span>
-                <input
-                  className="settings-switch"
-                  aria-label="首行缩进"
-                  type="checkbox"
-                  role="switch"
-                  checked={settings.indent}
-                  onChange={(e) => update({ indent: e.target.checked })}
-                />
-              </label>
+              <Slider
+                label="行间距"
+                min={1.2}
+                max={2.6}
+                step={0.1}
+                value={settings.lineHeight}
+                format={(v) => v.toFixed(1)}
+                onChange={(lineHeight) => update({ lineHeight })}
+              />
+              <Slider
+                label="段间距"
+                min={0}
+                max={2}
+                step={0.1}
+                value={settings.paragraphGap}
+                format={(v) => v.toFixed(1)}
+                onChange={(paragraphGap) => update({ paragraphGap })}
+              />
+              <Switch
+                label="首行缩进"
+                checked={settings.indent}
+                onChange={(indent) => update({ indent })}
+              />
+              <Switch
+                label="两端对齐"
+                checked={settings.justify}
+                onChange={(justify) => update({ justify })}
+              />
+              <Switch
+                label="覆盖版面布局"
+                checked={settings.overrideLayout}
+                onChange={(overrideLayout) => update({ overrideLayout })}
+              />
             </Group>
             <Group title="页面">
               <Row label="阅读方式">
@@ -200,7 +254,7 @@ export default function ReaderSettings({
                 </div>
               </Row>
               {settings.mode === "paged" && (
-                <Row label="分页">
+                <Row label="分栏数">
                   <div className="settings-segments">
                     <button
                       className={settings.columns === "one" ? "selected" : ""}
@@ -221,46 +275,73 @@ export default function ReaderSettings({
                   </div>
                 </Row>
               )}
-              <Row label="正文宽度">
-                <div className="settings-range">
-                  <input
-                    type="range"
-                    aria-label="正文宽度"
-                    min="520"
-                    max="1400"
-                    step="40"
-                    value={settings.width}
-                    onChange={(e) => update({ width: Number(e.target.value) })}
-                  />
-                  <output>{settings.width}</output>
-                </div>
-              </Row>
+              {settings.mode === "paged" && (
+                <Switch
+                  label="翻页动画"
+                  checked={settings.animated}
+                  onChange={(animated) => update({ animated })}
+                />
+              )}
+              <Slider
+                label="最大列宽"
+                min={400}
+                max={1200}
+                step={20}
+                value={settings.columnWidth}
+                onChange={(columnWidth) => update({ columnWidth })}
+              />
+              <Slider
+                label="上下边距"
+                min={0}
+                max={120}
+                step={4}
+                value={settings.margin}
+                onChange={(margin) => update({ margin })}
+              />
+              <Slider
+                label="栏间距"
+                min={0}
+                max={20}
+                step={1}
+                value={settings.gap}
+                format={(v) => `${v}%`}
+                onChange={(gap) => update({ gap })}
+              />
             </Group>
           </>
         )}
         {tab === "color" && (
-          <Group title="主题">
-            <div className="settings-themes">
-              {(
-                Object.entries(readerThemes) as [
-                  Settings["theme"],
-                  (typeof readerThemes)[Settings["theme"]],
-                ][]
-              ).map(([id, theme]) => (
-                <button
-                  key={id}
-                  className={settings.theme === id ? "selected" : ""}
-                  aria-label={theme.name}
-                  aria-pressed={settings.theme === id}
-                  style={{ background: theme.paper, color: theme.ink }}
-                  onClick={() => update({ theme: id })}
-                >
-                  <strong>Aa</strong>
-                  <span>{theme.name}</span>
-                </button>
-              ))}
-            </div>
-          </Group>
+          <>
+            <Group title="主题">
+              <div className="settings-themes">
+                {(
+                  Object.entries(readerThemes) as [
+                    Settings["theme"],
+                    (typeof readerThemes)[Settings["theme"]],
+                  ][]
+                ).map(([id, theme]) => (
+                  <button
+                    key={id}
+                    className={settings.theme === id ? "selected" : ""}
+                    aria-label={theme.name}
+                    aria-pressed={settings.theme === id}
+                    style={{ background: theme.paper, color: theme.ink }}
+                    onClick={() => update({ theme: id })}
+                  >
+                    <strong>Aa</strong>
+                    <span>{theme.name}</span>
+                  </button>
+                ))}
+              </div>
+            </Group>
+            <Group title="书籍颜色">
+              <Switch
+                label="覆盖书籍颜色"
+                checked={settings.overrideColor}
+                onChange={(overrideColor) => update({ overrideColor })}
+              />
+            </Group>
+          </>
         )}
         <button
           className="reader-text-button settings-reset"

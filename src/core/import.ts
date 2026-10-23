@@ -465,20 +465,39 @@ async function parseEpub(
       /^(image|audio|video)\//.test(item.type),
     ).length;
     let missingAnchors = 0;
+    let previousTitle = "";
     for (let i = 0; i < sections.length; i++) {
       progress?.(`正在导入第 ${i + 1} / ${sections.length} 个章节`);
       const section = sections[i];
       await section.load(book.load.bind(book));
+      const sectionTargets =
+        targets.get(decodeLink(new URL(section.url, origin).pathname)) || [];
+      const documentTitle =
+        section.document.querySelector("head > title")?.textContent?.trim() ||
+        "";
       const content = extractChapters(
         section.document,
         section.href,
-        targets.get(decodeLink(new URL(section.url, origin).pathname)) || [],
-        section.document.querySelector("head > title")?.textContent?.trim() ||
-          `第 ${i + 1} 章`,
+        sectionTargets,
+        documentTitle || `第 ${i + 1} 章`,
       );
       media += content.media;
       missingAnchors += content.missingAnchors;
-      chapters.push(...content.chapters);
+      // A file split for size (Calibre, Bookloom) repeats the previous file's
+      // title and has neither a heading nor a table of contents entry.
+      const continued =
+        targets.size > 0 &&
+        !sectionTargets.length &&
+        documentTitle &&
+        documentTitle === previousTitle &&
+        chapters.length &&
+        content.chapters.length === 1 &&
+        content.chapters[0].originalTitle === documentTitle &&
+        content.chapters[0].blocks[0]?.kind !== "heading";
+      if (continued)
+        chapters.at(-1)!.blocks.push(...content.chapters[0].blocks);
+      else chapters.push(...content.chapters);
+      previousTitle = documentTitle;
       section.unload();
     }
     return {

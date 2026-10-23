@@ -1,30 +1,29 @@
 import {
   useCallback,
-  useDeferredValue,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type CSSProperties,
+  type ReactNode,
 } from "react";
 import {
-  BookOpen,
   Bookmark,
   BookmarkCheck,
   Check,
   CheckCheck,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   ChevronsLeft,
   ChevronsRight,
   Copy,
   Download,
+  Focus,
   Highlighter,
   Info,
   LibraryBig,
   List,
-  Focus,
   Maximize,
   Minimize,
   Minimize2,
@@ -36,49 +35,178 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import * as CFI from "foliate-js/epubcfi.js";
+import { Overlayer } from "foliate-js/overlayer.js";
+import { bookWords, fileName, newId, type Workspace } from "../../core/model";
 import {
-  chapterWords,
-  fileName,
-  newId,
-  type Workspace,
-} from "../../core/model";
-import {
-  annotationSegments,
+  highlightColors,
+  readerFonts,
   readReadingState,
   readSettings,
-  readerFonts,
   readerThemes,
-  resolveLocation,
-  searchBook,
   writeReadingState,
-  type HighlightRange,
-  type ReadingLocation,
-  type ReadingState,
+  type HighlightColor,
+  type HighlightStyle,
   type ReaderAnnotation,
-  type ReaderSettings as Settings,
+  type ReadingPosition,
+  type ReadingState,
 } from "../../core/reader";
-import { assetAllowedAt } from "../../core/media";
+import {
+  convertLegacy,
+  quoteAt,
+  readerEdition,
+  reanchor,
+  sectionChapters,
+} from "../../core/reader-book";
+import { previewEpub } from "../../core/export";
 import { saveFile } from "../../platform/files";
-import IllustratedChapterBody from "../IllustratedChapterBody";
 import Dialog from "../Dialog";
 import BookCover from "./BookCover";
 import ReaderSettings from "./ReaderSettings";
-import {
-  alignSpreads,
-  captureLocation,
-  jumpToLocation,
-  selectionRanges,
-  viewportMetrics,
-} from "./reader-dom";
+import { bookStyles, fontFaces, footnoteStyles } from "./book-styles";
 import { themeVariables } from "./theme";
 
 type Panel = "contents" | "search" | "bookmarks" | "notes";
-type SelectedText = {
-  ranges: HighlightRange[];
-  quote: string;
+type Popup = {
   x: number;
   y: number;
+  below: boolean;
+} & (
+  | { kind: "selection"; cfi: string; quote: string }
+  | { kind: "annotation"; annotation: ReaderAnnotation }
+);
+type SearchGroup = {
+  index: number;
+  label: string;
+  subitems: {
+    cfi: string;
+    excerpt: { pre: string; match: string; post: string };
+  }[];
 };
+const colorNames: Record<HighlightColor, string> = {
+  yellow: "黄色",
+  red: "红色",
+  green: "绿色",
+  blue: "蓝色",
+  violet: "紫色",
+};
+const styleNames: Record<HighlightStyle, string> = {
+  highlight: "底色",
+  underline: "下划线",
+  squiggly: "波浪线",
+};
+const overlay = (a: Pick<ReaderAnnotation, "cfi" | "color" | "style">) => ({
+  value: a.cfi,
+  color: a.color,
+  style: a.style,
+});
+const flatten = (
+  items: FoliateTOCItem[],
+  depth = 0,
+): (FoliateTOCItem & { depth: number })[] =>
+  items.flatMap((item) => [
+    { ...item, depth },
+    ...flatten(item.subitems || [], depth + 1),
+  ]);
+function metadataText(value: unknown): string {
+  if (!value) return "";
+  if (typeof value === "string") return value;
+  if (Array.isArray(value))
+    return value.map(metadataText).filter(Boolean).join("、");
+  if (typeof value === "object") {
+    const record = value as Record<string, unknown>;
+    if ("name" in record) return metadataText(record.name);
+    return metadataText(Object.values(record)[0]);
+  }
+  return "";
+}
+// Visible on screen: the element's own iframe offset plus its rect inside it.
+function screenRect(range: Range) {
+  const frame = range.startContainer.ownerDocument?.defaultView?.frameElement;
+  const outer = frame?.getBoundingClientRect();
+  const inner = range.getBoundingClientRect();
+  return {
+    left: (outer?.left ?? 0) + inner.left,
+    top: (outer?.top ?? 0) + inner.top,
+    bottom: (outer?.top ?? 0) + inner.bottom,
+    width: inner.width,
+  };
+}
+function popupAt(range: Range) {
+  const box = screenRect(range);
+  const below = box.top < 120;
+  return {
+    x: Math.max(
+      12,
+      Math.min(window.innerWidth - 332, box.left + box.width / 2 - 160),
+    ),
+    y: below
+      ? Math.min(window.innerHeight - 140, box.bottom + 10)
+      : Math.max(12, box.top - 104),
+    below,
+  };
+}
+
+function TocTree({
+  items,
+  current,
+  expanded,
+  onToggle,
+  onOpen,
+  depth = 0,
+}: {
+  items: FoliateTOCItem[];
+  current?: number;
+  expanded: Set<number>;
+  onToggle: (id: number) => void;
+  onOpen: (href: string) => void;
+  depth?: number;
+}): ReactNode {
+  return items.map((item) => {
+    const id = item.id ?? -1;
+    const children = item.subitems?.length ? item.subitems : undefined;
+    const open = expanded.has(id);
+    return (
+      <div key={id} role="none">
+        <div
+          className={`reader-toc-item ${id === current ? "current" : ""}`}
+          style={{ "--depth": depth } as CSSProperties}
+        >
+          {children ? (
+            <button
+              className="reader-toc-toggle"
+              aria-label={open ? `收起 ${item.label}` : `展开 ${item.label}`}
+              aria-expanded={open}
+              onClick={() => onToggle(id)}
+            >
+              <ChevronDown size={14} />
+            </button>
+          ) : (
+            <span className="reader-toc-toggle" aria-hidden="true" />
+          )}
+          <button
+            className="reader-toc-label"
+            aria-current={id === current ? "page" : undefined}
+            onClick={() => onOpen(item.href)}
+          >
+            {item.label.trim() || "未命名章节"}
+          </button>
+        </div>
+        {children && open && (
+          <TocTree
+            items={children}
+            current={current}
+            expanded={expanded}
+            onToggle={onToggle}
+            onOpen={onOpen}
+            depth={depth + 1}
+          />
+        )}
+      </div>
+    );
+  });
+}
+
 export default function Reader({
   workspace,
   onLibrary,
@@ -93,25 +221,26 @@ export default function Reader({
   initialChapterId?: string;
 }) {
   const project = workspace.project;
+  // Decided once per opening, so the CFIs saved while reading stay in one edition.
+  const [edition] = useState(() =>
+    readerEdition(project, workspace.assetBytes),
+  );
   const [state, setState] = useState<ReadingState>(() =>
     readReadingState(project.id),
   );
-  const [chapterId, setChapterId] = useState(
-    () =>
-      resolveLocation(
-        project,
-        readReadingState(project.id).location ||
-          (initialChapterId
-            ? {
-                chapterId: initialChapterId,
-                blockId: "",
-                offset: 0,
-                fraction: 0,
-              }
-            : undefined),
-      ).chapterId,
-  );
   const [settings, setSettings] = useState(readSettings);
+  const [opened, setOpened] = useState<"opening" | "ready" | "failed">(
+    "opening",
+  );
+  const [toc, setToc] = useState<FoliateTOCItem[]>([]);
+  const [meta, setMeta] = useState({
+    title: project.title,
+    author: project.author,
+  });
+  const [cover, setCover] = useState<{ mime: string; bytes: Uint8Array }>();
+  const [location, setLocation] = useState<FoliateRelocate>();
+  const [pages, setPages] = useState({ page: 0, total: 1 });
+  const [visible, setVisible] = useState<{ start: string; end: string }>();
   const [sidebar, setSidebar] = useState(window.innerWidth > 900);
   const [panel, setPanel] = useState<Panel>("contents");
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -119,80 +248,42 @@ export default function Reader({
   const [focus, setFocus] = useState(false);
   const [fullscreen, setFullscreen] = useState(!!document.fullscreenElement);
   const [query, setQuery] = useState("");
+  const [results, setResults] = useState<SearchGroup[]>([]);
+  const [searching, setSearching] = useState(false);
   const [tocQuery, setTocQuery] = useState("");
-  const [pagination, setPagination] = useState({ page: 0, total: 1 });
-  const [selection, setSelection] = useState<SelectedText>();
+  const [expanded, setExpanded] = useState<Set<number>>(new Set());
+  const [popup, setPopup] = useState<Popup>();
+  const [noteTarget, setNoteTarget] = useState<
+    { annotation: ReaderAnnotation } | { cfi: string; quote: string }
+  >();
   const [noteDraft, setNoteDraft] = useState("");
-  const [editingNote, setEditingNote] = useState<ReaderAnnotation>();
-  const [noteOpen, setNoteOpen] = useState(false);
-  const [selectionColor, setSelectionColor] =
-    useState<ReaderAnnotation["color"]>("yellow");
+  const [footnote, setFootnote] = useState<{ x: number; y: number }>();
+  const [image, setImage] = useState<string>();
+  const [color, setColor] = useState<HighlightColor>("yellow");
+  const [highlightStyle, setHighlightStyle] =
+    useState<HighlightStyle>("highlight");
   const [status, setStatus] = useState("");
-  const viewport = useRef<HTMLDivElement>(null);
+  const [slider, setSlider] = useState<number>();
   const root = useRef<HTMLDivElement>(null);
+  const container = useRef<HTMLDivElement>(null);
+  const footnoteBox = useRef<HTMLDivElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
+  const viewRef = useRef<FoliateView>(null);
   const stateRef = useRef(state);
   const settingsRef = useRef(settings);
-  const target = useRef<ReadingLocation | undefined>(state.location);
-  const frame = useRef(0);
-  const restoring = useRef(false);
   const storageErrorShown = useRef(false);
-  const touchStart = useRef<{ x: number; y: number } | undefined>(undefined);
+  const searchToken = useRef(0);
+  const linkRect = useRef<DOMRect | undefined>(undefined);
+  const chaptersRef = useRef<(string | undefined)[]>([]);
+  const keyHandler = useRef<(event: KeyboardEvent) => void>(() => {});
+  const lastWheel = useRef(0);
+  const annotationClicked = useRef(0);
   stateRef.current = state;
   settingsRef.current = settings;
-  const chapter =
-    project.chapters.find((c) => c.id === chapterId) || project.chapters[0];
-  const chapterIndex = project.chapters.indexOf(chapter);
-  const chapterWeights = useMemo(
-    () => project.chapters.map((c) => Math.max(1, chapterWords(c))),
-    [project.chapters],
-  );
-  const totalWords = useMemo(
-    () => chapterWeights.reduce((n, w) => n + w, 0),
-    [chapterWeights],
-  );
-  const previousWords = useMemo(
-    () => chapterWeights.slice(0, chapterIndex).reduce((n, w) => n + w, 0),
-    [chapterWeights, chapterIndex],
-  );
-  const deferredQuery = useDeferredValue(query);
-  const results = useMemo(
-    () => searchBook(project, deferredQuery),
-    [project.chapters, deferredQuery],
-  );
-  const annotations = useMemo(
-    () => state.annotations.filter((a) => a.chapterId === chapter.id),
-    [state.annotations, chapter.id],
-  );
   const theme = readerThemes[settings.theme];
-  const currentBookmark = state.bookmarks.find(
-    (b) =>
-      b.chapterId === chapter.id &&
-      b.blockId === (state.location?.blockId || "") &&
-      Math.abs(b.offset - (state.location?.offset || 0)) <= 2 &&
-      Math.abs(b.fraction - (state.location?.fraction || 0)) < 0.02,
-  );
-  const cover = useMemo(() => {
-    const asset = project.assets.find(
-      (a) =>
-        a.id === project.coverAssetId &&
-        a.review === "confirmed" &&
-        assetAllowedAt(project, a, null),
-    );
-    const bytes = asset && workspace.assetBytes?.[asset.id];
-    return asset && bytes ? { mime: asset.mime, bytes } : undefined;
-  }, [project, workspace.assetBytes]);
-  const style = {
-    ...themeVariables(theme),
-    "--r-font": readerFonts[settings.font].value,
-    "--r-size": `${settings.fontSize}px`,
-    "--r-weight": settings.fontWeight,
-    "--r-leading": settings.lineHeight,
-    "--r-gap": `${settings.paragraphGap}em`,
-    "--r-width": `${settings.width}px`,
-    "--r-indent": settings.indent ? "2em" : "0",
-    "--r-columns": settings.columns === "two" ? 2 : 1,
-  } as CSSProperties;
+  const onErrorRef = useRef(onError);
+  onErrorRef.current = onError;
+
   const persist = useCallback(
     (next: ReadingState) => {
       try {
@@ -201,11 +292,13 @@ export default function Reader({
       } catch {
         if (!storageErrorShown.current) {
           storageErrorShown.current = true;
-          onError("阅读记录未能保存，请导出笔记并检查本地存储空间。");
+          onErrorRef.current(
+            "阅读记录未能保存，请导出笔记并检查本地存储空间。",
+          );
         }
       }
     },
-    [project.id, onError],
+    [project.id],
   );
   useEffect(() => {
     const timer = setTimeout(() => persist(state), 200);
@@ -217,7 +310,6 @@ export default function Reader({
     return () => {
       window.removeEventListener("pagehide", flush);
       flush();
-      cancelAnimationFrame(frame.current);
     };
   }, [persist]);
   useEffect(() => {
@@ -227,259 +319,532 @@ export default function Reader({
         JSON.stringify(settings),
       );
     } catch {
-      onError("阅读设置无法保存，请检查本地存储空间。");
+      onErrorRef.current("阅读设置无法保存，请检查本地存储空间。");
     }
-  }, [settings, onError]);
+  }, [settings]);
   useEffect(() => {
     if (!status) return;
     const timer = setTimeout(() => setStatus(""), 2500);
     return () => clearTimeout(timer);
   }, [status]);
-  const capture = useCallback(() => {
-    const element = viewport.current;
-    if (!element || restoring.current) return;
-    const paged = settingsRef.current.mode === "paged";
-    const location = captureLocation(element, chapter.id, paged);
-    const metrics = viewportMetrics(element);
-    if (paged)
-      setPagination((p) =>
-        p.page === metrics.page && p.total === metrics.total
-          ? p
-          : { page: metrics.page, total: metrics.total },
+
+  // Opens the book in foliate-js, the renderer Readest uses.
+  useEffect(() => {
+    let disposed = false;
+    let view: FoliateView | undefined;
+    const open = async () => {
+      const { makeBook } = await import("foliate-js/view.js");
+      const { FootnoteHandler } = await import("foliate-js/footnotes.js");
+      const bytes =
+        edition === "source"
+          ? workspace.sourceBytes
+          : await previewEpub(project, workspace.assetBytes);
+      const book = await makeBook(
+        new File([new Uint8Array(bytes)], "book.epub", {
+          type: "application/epub+zip",
+        }),
       );
-    const fraction = location.fraction;
-    const progress = Math.max(
-      0,
-      Math.min(
-        1,
-        (previousWords + chapterWeights[chapterIndex] * fraction) / totalWords,
+      if (disposed || !container.current) return book.destroy?.();
+      view = document.createElement("foliate-view") as FoliateView;
+      view.setAttribute("aria-label", "书籍正文");
+      container.current.append(view);
+      await view.open(book);
+      if (disposed) return;
+      viewRef.current = view;
+      const chapters = sectionChapters(project, edition, book.sections);
+      chaptersRef.current = chapters;
+      setToc(book.toc || []);
+      setMeta({
+        title: metadataText(book.metadata?.title) || project.title,
+        author: metadataText(book.metadata?.author) || project.author,
+      });
+      book
+        .getCover?.()
+        .then(async (blob) => {
+          if (blob && !disposed)
+            setCover({
+              mime: blob.type,
+              bytes: new Uint8Array(await blob.arrayBuffer()),
+            });
+        })
+        .catch(() => {});
+      applySettings(view);
+      const footnotes = new FootnoteHandler();
+      footnotes.addEventListener("before-render", (event) => {
+        const popupView = (event as CustomEvent).detail.view as FoliateView;
+        const r = popupView.renderer;
+        r.setAttribute("flow", "scrolled");
+        r.setAttribute("no-preload", "");
+        r.setAttribute("no-background", "");
+        for (const side of ["top", "right", "bottom", "left"])
+          r.setAttribute(`margin-${side}`, "0px");
+        r.setAttribute("gap", "0%");
+        const s = settingsRef.current;
+        r.setStyles(
+          bookStyles(
+            s,
+            readerThemes[s.theme],
+            fontFaces(readerFonts[s.font].value),
+          ) + footnoteStyles,
+        );
+        footnoteBox.current?.replaceChildren(popupView);
+      });
+      footnotes.addEventListener("render", () => {
+        const rect = linkRect.current;
+        setFootnote({
+          x: Math.max(
+            12,
+            Math.min(window.innerWidth - 372, (rect?.left ?? 200) - 180),
+          ),
+          y:
+            rect && rect.bottom + 240 < window.innerHeight
+              ? rect.bottom + 8
+              : Math.max(12, (rect?.top ?? 300) - 248),
+        });
+      });
+      view.addEventListener("link", (event) => {
+        const detail = (event as CustomEvent).detail as {
+          a: HTMLAnchorElement;
+        };
+        const frame = detail.a.ownerDocument.defaultView?.frameElement;
+        const outer = frame?.getBoundingClientRect();
+        const inner = detail.a.getBoundingClientRect();
+        linkRect.current = new DOMRect(
+          (outer?.left ?? 0) + inner.left,
+          (outer?.top ?? 0) + inner.top,
+          inner.width,
+          inner.height,
+        );
+        footnotes.handle(book, event)?.catch(() => setFootnote(undefined));
+      });
+      view.addEventListener("external-link", (event) => {
+        event.preventDefault();
+        setStatus("书中的外部链接不会在阅读器中打开");
+      });
+      view.addEventListener("draw-annotation", (event) => {
+        const { draw, annotation } = (event as CustomEvent).detail as {
+          draw: (fn: unknown, options: Record<string, unknown>) => void;
+          annotation: ReturnType<typeof overlay>;
+        };
+        draw(Overlayer[annotation.style], {
+          color: highlightColors[annotation.color],
+        });
+      });
+      view.addEventListener("show-annotation", (event) => {
+        const { value, range } = (event as CustomEvent).detail as {
+          value: string;
+          range: Range;
+        };
+        const annotation = stateRef.current.annotations.find(
+          (a) => a.cfi === value,
+        );
+        annotationClicked.current = Date.now();
+        if (annotation)
+          setPopup({ kind: "annotation", annotation, ...popupAt(range) });
+      });
+      view.addEventListener("create-overlay", (event) => {
+        const { index } = (event as CustomEvent).detail as { index: number };
+        for (const annotation of stateRef.current.annotations) {
+          if (!annotation.cfi) continue;
+          try {
+            if (view!.resolveCFI(annotation.cfi).index === index)
+              void view!.addAnnotation(overlay(annotation));
+          } catch {
+            /* A position from an older file is shown in the notes list only. */
+          }
+        }
+      });
+      view.addEventListener("load", (event) => {
+        const { doc, index } = (event as CustomEvent).detail as {
+          doc: Document;
+          index: number;
+        };
+        attachDocument(doc);
+        void index;
+      });
+      view.addEventListener("relocate", (event) => {
+        const detail = (event as CustomEvent).detail as FoliateRelocate;
+        setLocation(detail);
+        const index = detail.section?.current ?? 0;
+        let start = detail.cfi,
+          end = detail.cfi;
+        if (detail.range) {
+          const first = detail.range.cloneRange();
+          first.collapse(true);
+          const last = detail.range.cloneRange();
+          last.collapse(false);
+          start = view!.getCFI(index, first);
+          end = view!.getCFI(index, last);
+        }
+        // Selecting text can report the same place again; only a new page
+        // closes the toolbar.
+        setVisible((previous) => {
+          if (previous?.start !== start) setPopup(undefined);
+          return { start, end };
+        });
+        const fraction = Math.min(1, Math.max(0, detail.fraction));
+        const position: ReadingPosition = {
+          cfi: start,
+          edition,
+          fraction,
+          quote: quoteAt(detail.range).slice(0, 40),
+          chapterId: chapters[index] || "",
+        };
+        setState((s) => ({
+          ...s,
+          location: position,
+          progress: fraction,
+          lastRead: new Date().toISOString(),
+        }));
+      });
+      view.renderer.addEventListener("relocate", (event) => {
+        const { fraction, size } = (event as CustomEvent).detail as {
+          fraction?: number;
+          size?: number;
+        };
+        if (size)
+          setPages({
+            page: Math.round((fraction || 0) / size),
+            total: Math.max(1, Math.round(1 / size)),
+          });
+      });
+
+      // Bring saved places into this edition before showing the page.
+      const cache = new Map<number, Promise<Document>>();
+      const documents = (index: number) => {
+        if (!cache.has(index))
+          cache.set(index, book.sections[index].createDocument());
+        return cache.get(index)!;
+      };
+      let saved = stateRef.current;
+      if (saved.legacy) {
+        const converted = await convertLegacy(
+          project,
+          edition,
+          book,
+          documents,
+          saved.legacy,
+          chapters,
+        );
+        saved = {
+          ...saved,
+          location: saved.location || converted.location,
+          bookmarks: [...saved.bookmarks, ...converted.bookmarks],
+          annotations: [...saved.annotations, ...converted.annotations],
+          legacy: undefined,
+        };
+      }
+      const annotations: ReaderAnnotation[] = [];
+      for (const a of saved.annotations)
+        annotations.push(
+          await reanchor(edition, book, documents, a, true, chapters),
+        );
+      const bookmarks = [];
+      for (const b of saved.bookmarks)
+        bookmarks.push(
+          await reanchor(edition, book, documents, b, false, chapters),
+        );
+      const location = saved.location
+        ? await reanchor(
+            edition,
+            book,
+            documents,
+            saved.location,
+            false,
+            chapters,
+          )
+        : undefined;
+      if (disposed) return;
+      const { legacy: _converted, ...rest } = saved;
+      stateRef.current = { ...rest, annotations, bookmarks, location };
+      setState(stateRef.current);
+      const start =
+        !location?.cfi && initialChapterId
+          ? chapters.indexOf(initialChapterId)
+          : undefined;
+      if (location?.cfi) await view.init({ lastLocation: location.cfi });
+      else if (start !== undefined && start >= 0) await view.goTo(start);
+      else await view.init({ showTextStart: true });
+      if (!disposed) setOpened("ready");
+    };
+    open().catch(() => {
+      if (disposed) return;
+      setOpened("failed");
+      onErrorRef.current("这本书无法打开，请重新导入或在创作中检查章节。");
+    });
+    return () => {
+      disposed = true;
+      viewRef.current = null;
+      view?.close();
+      view?.remove();
+    };
+    // The book opens once; settings and state reach it through refs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  function applySettings(view: FoliateView) {
+    const s = settingsRef.current;
+    const r = view.renderer;
+    r.setAttribute("flow", s.mode === "scroll" ? "scrolled" : "paginated");
+    r.setAttribute("max-column-count", s.columns === "two" ? "2" : "1");
+    r.setAttribute("max-inline-size", `${s.columnWidth}px`);
+    r.setAttribute(
+      "max-block-size",
+      `${Math.max(1440, window.screen.height)}px`,
+    );
+    r.setAttribute("margin-top", `${s.margin}px`);
+    r.setAttribute("margin-bottom", `${s.margin}px`);
+    r.setAttribute("margin-left", "16px");
+    r.setAttribute("margin-right", "16px");
+    r.setAttribute("gap", `${s.gap}%`);
+    r.toggleAttribute("animated", s.animated);
+    r.setStyles(
+      bookStyles(
+        s,
+        readerThemes[s.theme],
+        fontFaces(readerFonts[s.font].value),
       ),
     );
-    setState((s) => ({
-      ...s,
-      location,
-      progress,
-      lastRead: new Date().toISOString(),
-    }));
-  }, [chapter.id, chapterIndex, chapterWeights, totalWords, previousWords]);
-  const scheduleCapture = useCallback(() => {
-    cancelAnimationFrame(frame.current);
-    frame.current = requestAnimationFrame(capture);
-  }, [capture]);
-  const restore = useCallback(
-    (location?: ReadingLocation) => {
-      const element = viewport.current;
-      if (!element) return;
-      restoring.current = true;
-      jumpToLocation(
-        element,
-        resolveLocation(
-          project,
-          location || {
-            chapterId: chapter.id,
-            blockId: "",
-            offset: 0,
-            fraction: 0,
-          },
-        ),
-        settingsRef.current.mode === "paged",
-      );
-      restoring.current = false;
-      scheduleCapture();
-    },
-    [project.chapters, chapter.id, scheduleCapture],
-  );
-  useLayoutEffect(() => {
-    const element = viewport.current;
-    if (!element) return;
-    let active = true,
-      resizeFrame = 0;
-    const position =
-      target.current?.chapterId === chapter.id
-        ? target.current
-        : stateRef.current.location?.chapterId === chapter.id
-          ? stateRef.current.location
-          : undefined;
-    target.current = undefined;
-    restore(position);
-    const reflow = () => {
-      cancelAnimationFrame(resizeFrame);
-      resizeFrame = requestAnimationFrame(() => {
-        if (active)
-          restore(
-            stateRef.current.location?.chapterId === chapter.id
-              ? stateRef.current.location
-              : position,
-          );
-      });
-    };
-    let lastWidth = element.clientWidth,
-      lastHeight = element.clientHeight;
-    const observer = new ResizeObserver(() => {
-      const width = element.clientWidth,
-        height = element.clientHeight;
-      // ResizeObserver reports once on attachment. The initial layout is already
-      // restored above; replaying it can overwrite a scroll made in the meantime.
-      if (width === lastWidth && height === lastHeight) return;
-      lastWidth = width;
-      lastHeight = height;
-      reflow();
-    });
-    observer.observe(element);
-    element.addEventListener("load", reflow, true);
-    document.fonts.addEventListener("loadingdone", reflow);
-    return () => {
-      active = false;
-      observer.disconnect();
-      cancelAnimationFrame(resizeFrame);
-      element.removeEventListener("load", reflow, true);
-      document.fonts.removeEventListener("loadingdone", reflow);
-    };
-  }, [chapter.id, settings, sidebar, focus, restore]);
+  }
+  useEffect(() => {
+    if (viewRef.current) applySettings(viewRef.current);
+  }, [settings]);
 
-  function navigate(location: ReadingLocation) {
-    setSelection(undefined);
-    window.getSelection()?.removeAllRanges();
-    if (location.chapterId === chapter.id) {
-      // Record the target before closing the narrow sidebar: that relayout
-      // restores the stored location, which would otherwise still be the old one.
-      setState((s) => ({ ...s, location }));
-      restore(location);
-    } else {
-      target.current = location;
-      setChapterId(location.chapterId);
-    }
+  function attachDocument(doc: Document) {
+    doc.addEventListener("keydown", (event) => keyHandler.current(event));
+    // Pressing anywhere on the page closes the toolbar; a highlight under the
+    // pointer opens its own toolbar on click.
+    doc.addEventListener("mousedown", () => setPopup(undefined));
+    const select = () => setTimeout(() => readSelection(doc), 0);
+    doc.addEventListener("mouseup", select);
+    doc.addEventListener("touchend", select);
+    doc.addEventListener("keyup", (event) => {
+      if (event.key === "Shift") select();
+    });
+    doc.addEventListener("click", (event) => {
+      const target = event.target as Element | null;
+      if (doc.getSelection()?.toString() || target?.closest("a[href]")) return;
+      const img = target?.closest("img, image");
+      if (img) {
+        const src =
+          img.getAttribute("src") ||
+          img.getAttribute("href") ||
+          img.getAttributeNS("http://www.w3.org/1999/xlink", "href");
+        if (src) {
+          setImage(new URL(src, doc.baseURI).href);
+          return;
+        }
+      }
+      // Readest's click zones: the outer thirds of the page turn it.
+      if (settingsRef.current.mode !== "paged" || !container.current) return;
+      const frame = doc.defaultView?.frameElement?.getBoundingClientRect();
+      const box = container.current.getBoundingClientRect();
+      const x = (frame?.left ?? 0) + event.clientX - box.left;
+      const clicked = Date.now();
+      setTimeout(() => {
+        if (annotationClicked.current >= clicked) return;
+        if (x < box.width * 0.3) void viewRef.current?.goLeft();
+        else if (x > box.width * 0.7) void viewRef.current?.goRight();
+      }, 0);
+    });
+    doc.addEventListener("wheel", onWheel, { passive: true });
+  }
+  function onWheel(event: WheelEvent) {
+    if (settingsRef.current.mode !== "paged") return;
+    const now = Date.now();
+    if (now - lastWheel.current < 350 || Math.abs(event.deltaY) < 8) return;
+    lastWheel.current = now;
+    void (event.deltaY > 0 ? viewRef.current?.next() : viewRef.current?.prev());
+  }
+  function readSelection(doc: Document) {
+    const selection = doc.getSelection();
+    const view = viewRef.current;
+    if (!view || !selection || selection.isCollapsed || !selection.rangeCount)
+      return;
+    const range = selection.getRangeAt(0);
+    const quote = range.toString().trim();
+    if (!quote) return;
+    const index = view.renderer
+      .getContents()
+      .find((content) => content.doc === doc)?.index;
+    if (index === undefined) return;
+    setPopup({
+      kind: "selection",
+      cfi: view.getCFI(index, range),
+      quote,
+      ...popupAt(range),
+    });
+  }
+  function clearSelection() {
+    setPopup(undefined);
+    viewRef.current?.deselect();
+  }
+
+  const flatToc = useMemo(() => flatten(toc), [toc]);
+  const current = location?.tocItem?.id;
+  const chapterTitle = location?.tocItem?.label?.trim() || meta.title;
+  const tocIndex = flatToc.findIndex((item) => item.id === current);
+  // Keep the current chapter's volume open in the contents.
+  useEffect(() => {
+    if (current === undefined) return;
+    const path: number[] = [];
+    const walk = (items: FoliateTOCItem[], parents: number[]): boolean =>
+      items.some((item) =>
+        item.id === current
+          ? (path.push(...parents), true)
+          : walk(item.subitems || [], [...parents, item.id ?? -1]),
+      );
+    walk(toc, []);
+    if (path.length)
+      setExpanded((e) =>
+        path.every((id) => e.has(id)) ? e : new Set([...e, ...path]),
+      );
+  }, [current, toc]);
+
+  const currentBookmark = useMemo(
+    () =>
+      visible &&
+      state.bookmarks.find((b) => {
+        if (!b.cfi || b.edition !== edition) return false;
+        try {
+          return (
+            CFI.compare(b.cfi, visible.start) >= 0 &&
+            CFI.compare(b.cfi, visible.end) <= 0
+          );
+        } catch {
+          return false;
+        }
+      }),
+    [state.bookmarks, visible, edition],
+  );
+
+  function chapterIdNow() {
+    const index = location?.section?.current ?? 0;
+    return (
+      chaptersRef.current[index] ||
+      // A page between chapters, such as the contents, opens the chapter after it.
+      chaptersRef.current.slice(index).find(Boolean) ||
+      project.chapters[0].id
+    );
+  }
+  function go(target: string | number) {
+    clearSelection();
+    void viewRef.current?.goTo(target);
     if (window.innerWidth < 760) setSidebar(false);
   }
-  function goChapter(index: number, end = false) {
-    const next = project.chapters[index];
-    if (next)
-      navigate({
-        chapterId: next.id,
-        blockId: "",
-        offset: 0,
-        fraction: end ? 1 : 0,
-      });
-  }
-  function page(direction: -1 | 1) {
-    const element = viewport.current;
-    if (!element) return;
-    if (settings.mode === "paged") {
-      alignSpreads(element);
-      const { page: current, total, stride } = viewportMetrics(element);
-      if (direction < 0 && current <= 0) goChapter(chapterIndex - 1, true);
-      else if (direction > 0 && current >= total - 1)
-        goChapter(chapterIndex + 1);
-      else {
-        element.scrollLeft = (current + direction) * stride;
-        scheduleCapture();
-      }
-    } else {
-      if (direction < 0 && element.scrollTop <= 1)
-        goChapter(chapterIndex - 1, true);
-      else if (
-        direction > 0 &&
-        element.scrollTop + element.clientHeight >= element.scrollHeight - 2
-      )
-        goChapter(chapterIndex + 1);
-      else
-        element.scrollBy({
-          top: direction * element.clientHeight * 0.85,
-          behavior: "instant",
-        });
-    }
-  }
-  function openPanel(next: Panel) {
-    setPanel(next);
-    setSidebar((s) => panel !== next || !s);
+  function goChapter(direction: -1 | 1) {
+    const next = flatToc[tocIndex + direction];
+    if (next) go(next.href);
   }
   function addBookmark() {
-    const location = stateRef.current.location || {
-      chapterId: chapter.id,
-      blockId: "",
-      offset: 0,
-      fraction: 0,
-    };
+    const view = viewRef.current;
+    if (!view || !visible) return;
+    if (currentBookmark) {
+      setState((s) => ({
+        ...s,
+        bookmarks: s.bookmarks.filter((b) => b.id !== currentBookmark.id),
+      }));
+      setStatus("书签已移除");
+      return;
+    }
     setState((s) => ({
       ...s,
-      bookmarks: currentBookmark
-        ? s.bookmarks.filter((b) => b.id !== currentBookmark.id)
-        : [
-            ...s.bookmarks,
-            {
-              ...location,
-              id: newId(),
-              label: chapter.title,
-              createdAt: new Date().toISOString(),
-            },
-          ],
+      bookmarks: [
+        ...s.bookmarks,
+        {
+          id: newId(),
+          cfi: visible.start,
+          edition,
+          fraction: location?.fraction || 0,
+          quote: quoteAt(location?.range).slice(0, 40),
+          chapterId: chapterIdNow(),
+          label: chapterTitle,
+          createdAt: new Date().toISOString(),
+        },
+      ],
     }));
-    setStatus(currentBookmark ? "书签已移除" : "书签已添加");
+    setStatus("书签已添加");
   }
-  function selectText() {
-    if (noteOpen) return;
-    const native = window.getSelection();
-    if (
-      !native ||
-      native.isCollapsed ||
-      !native.rangeCount ||
-      !viewport.current
-    ) {
-      setSelection(undefined);
-      return;
-    }
-    const range = native.getRangeAt(0);
-    if (!viewport.current.contains(range.commonAncestorContainer)) {
-      setSelection(undefined);
-      return;
-    }
-    const ranges = selectionRanges(viewport.current, range);
-    const quote = ranges.map((r) => r.quote).join("\n");
-    if (!quote.trim()) {
-      setSelection(undefined);
-      return;
-    }
-    const box = range.getBoundingClientRect();
-    setSelection({
-      ranges,
+  function addAnnotation(cfi: string, quote: string, note = "") {
+    const annotation: ReaderAnnotation = {
+      id: newId(),
+      cfi,
+      edition,
+      fraction: location?.fraction || 0,
       quote,
-      x: Math.max(
-        12,
-        Math.min(window.innerWidth - 300, box.left + box.width / 2 - 145),
-      ),
-      y: Math.max(64, Math.min(window.innerHeight - 124, box.top - 58)),
-    });
+      chapterId: chapterIdNow(),
+      label: chapterTitle,
+      note,
+      color,
+      style: highlightStyle,
+      createdAt: new Date().toISOString(),
+    };
+    setState((s) => ({ ...s, annotations: [...s.annotations, annotation] }));
+    void viewRef.current?.addAnnotation(overlay(annotation));
+    clearSelection();
+    setStatus(note ? "笔记已保存" : "已添加高亮");
   }
-  function saveAnnotation(note = "") {
-    if (editingNote)
-      setState((s) => ({
-        ...s,
-        annotations: s.annotations.map((a) =>
-          a.id === editingNote.id ? { ...a, note } : a,
-        ),
-      }));
-    else if (selection)
-      setState((s) => ({
-        ...s,
-        annotations: [
-          ...s.annotations,
-          {
-            id: newId(),
-            chapterId: chapter.id,
-            ranges: selection.ranges,
-            quote: selection.quote,
-            note,
-            color: selectionColor,
-            createdAt: new Date().toISOString(),
-          },
-        ],
-      }));
-    setSelection(undefined);
-    setEditingNote(undefined);
-    setNoteOpen(false);
-    window.getSelection()?.removeAllRanges();
-    setStatus(note ? "笔记已保存" : editingNote ? "笔记已清除" : "已添加高亮");
+  function updateAnnotation(next: ReaderAnnotation, message?: string) {
+    setState((s) => ({
+      ...s,
+      annotations: s.annotations.map((a) => (a.id === next.id ? next : a)),
+    }));
+    if (next.cfi) void viewRef.current?.addAnnotation(overlay(next));
+    if (message) setStatus(message);
   }
+  function removeAnnotation(annotation: ReaderAnnotation) {
+    setState((s) => ({
+      ...s,
+      annotations: s.annotations.filter((a) => a.id !== annotation.id),
+    }));
+    if (annotation.cfi)
+      void viewRef.current?.deleteAnnotation({ value: annotation.cfi });
+    setPopup(undefined);
+    setStatus("已删除");
+  }
+  function saveNote() {
+    if (!noteTarget) return;
+    if ("annotation" in noteTarget)
+      updateAnnotation(
+        { ...noteTarget.annotation, note: noteDraft },
+        noteDraft ? "笔记已保存" : "笔记已清除",
+      );
+    else addAnnotation(noteTarget.cfi, noteTarget.quote, noteDraft);
+    setNoteTarget(undefined);
+  }
+
+  // Readest searches the whole book as you type and lists matches by chapter.
+  useEffect(() => {
+    const view = viewRef.current;
+    const token = ++searchToken.current;
+    if (!view || panel !== "search" || !query.trim()) {
+      view?.clearSearch();
+      setResults([]);
+      setSearching(false);
+      return;
+    }
+    const timer = setTimeout(async () => {
+      setResults([]);
+      setSearching(true);
+      let count = 0;
+      try {
+        for await (const result of view.search({ query: query.trim() })) {
+          if (token !== searchToken.current) return;
+          if (result === "done") break;
+          if ("subitems" in result) {
+            count += result.subitems.length;
+            setResults((r) => [...r, result]);
+            if (count >= 500) break;
+          }
+        }
+      } catch {
+        /* A section that cannot be searched is skipped. */
+      }
+      if (token === searchToken.current) setSearching(false);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [query, panel, opened]);
+
   async function toggleFullscreen() {
     try {
       if (document.fullscreenElement) await document.exitFullscreen();
@@ -495,74 +860,76 @@ export default function Reader({
     document.addEventListener("fullscreenchange", listener);
     return () => document.removeEventListener("fullscreenchange", listener);
   }, []);
+  keyHandler.current = (event: KeyboardEvent) => {
+    if (event.key === "Escape") {
+      if (document.querySelector("dialog[open]")) return;
+      if (image) return setImage(undefined);
+      if (footnote) return setFootnote(undefined);
+      if (popup) return clearSelection();
+      setFocus(false);
+      return;
+    }
+    const target = event.target as Element | null;
+    if (
+      target?.closest?.(
+        "input, textarea, select, [contenteditable=true], dialog",
+      ) ||
+      (target?.closest?.("button") &&
+        (event.key === " " || event.key === "Enter"))
+    )
+      return;
+    if (settingsOpen || infoOpen || noteTarget || image) return;
+    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "f") {
+      event.preventDefault();
+      setSidebar(true);
+      setPanel("search");
+      setTimeout(() => searchInput.current?.focus(), 0);
+      return;
+    }
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    const view = viewRef.current;
+    if (!view) return;
+    if (event.key === "ArrowRight") {
+      event.preventDefault();
+      void view.goRight();
+    } else if (event.key === "ArrowLeft") {
+      event.preventDefault();
+      void view.goLeft();
+    } else if (["PageDown", "ArrowDown", " "].includes(event.key)) {
+      event.preventDefault();
+      void (event.key === " " && event.shiftKey ? view.prev() : view.next());
+    } else if (["PageUp", "ArrowUp"].includes(event.key)) {
+      event.preventDefault();
+      void view.prev();
+    } else if (event.key.toLowerCase() === "b") {
+      event.preventDefault();
+      addBookmark();
+    } else if (event.key.toLowerCase() === "f") {
+      event.preventDefault();
+      setFocus((f) => !f);
+    }
+  };
   useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !document.querySelector("dialog[open]")) {
-        setFocus(false);
-        setSelection(undefined);
-        return;
-      }
-      if (
-        event.target instanceof Element &&
-        event.target.closest(
-          "input, textarea, select, [contenteditable=true], dialog",
-        )
-      )
-        return;
-      if (
-        event.target instanceof Element &&
-        event.target.closest("button") &&
-        (event.key === " " || event.key === "Enter")
-      )
-        return;
-      if (settingsOpen || infoOpen || noteOpen) return;
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "f") {
-        event.preventDefault();
-        setSidebar(true);
-        setPanel("search");
-        return;
-      }
-      if (
-        event.metaKey ||
-        event.ctrlKey ||
-        event.altKey ||
-        window.getSelection()?.toString()
-      )
-        return;
-      if (
-        ["ArrowRight", "PageDown", " "].includes(event.key) ||
-        (settings.mode === "paged" && event.key === "ArrowDown")
-      ) {
-        event.preventDefault();
-        page(event.key === " " && event.shiftKey ? -1 : 1);
-      }
-      if (
-        ["ArrowLeft", "PageUp"].includes(event.key) ||
-        (settings.mode === "paged" && event.key === "ArrowUp")
-      ) {
-        event.preventDefault();
-        page(-1);
-      }
-      if (event.key.toLowerCase() === "b") {
-        event.preventDefault();
-        addBookmark();
-      }
-      if (event.key.toLowerCase() === "f") {
-        event.preventDefault();
-        setFocus((f) => !f);
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  });
+    const listener = (event: KeyboardEvent) => keyHandler.current(event);
+    window.addEventListener("keydown", listener);
+    return () => window.removeEventListener("keydown", listener);
+  }, []);
   useEffect(() => {
     if (sidebar && panel === "search") searchInput.current?.focus();
   }, [sidebar, panel]);
+
   async function exportNotes() {
-    const text = `# ${project.title}\n\n${state.annotations.map((a) => `## ${project.chapters.find((c) => c.id === a.chapterId)?.title || "原章节已调整"}\n\n> ${a.quote.replace(/\n/g, "\n> ")}\n\n${a.note}\n`).join("\n")}\n## 书签\n\n${state.bookmarks.map((b) => `- ${b.label}`).join("\n")}`;
+    const text = `# ${meta.title}\n\n${state.annotations
+      .map(
+        (a) =>
+          `## ${a.label || "未标明章节"}\n\n> ${a.quote.replace(/\n/g, "\n> ")}\n\n${a.note}\n`,
+      )
+      .join(
+        "\n",
+      )}\n## 书签\n\n${state.bookmarks.map((b) => `- ${b.label}`).join("\n")}`;
     try {
       await saveFile(
-        `${fileName(`${project.title}-阅读笔记`)}.md`,
+        `${fileName(`${meta.title}-阅读笔记`)}.md`,
         new TextEncoder().encode(text),
         "md",
       );
@@ -570,21 +937,23 @@ export default function Reader({
       onError("笔记导出失败，请重试。");
     }
   }
-  const first =
-    chapterIndex === 0 &&
-    (settings.mode === "paged"
-      ? pagination.page === 0
-      : (state.location?.fraction || 0) <= 0);
-  const last =
-    chapterIndex === project.chapters.length - 1 &&
-    (settings.mode === "paged"
-      ? pagination.page === pagination.total - 1
-      : (state.location?.fraction || 0) >= 0.999);
-  const tocItems = project.chapters.filter((c) =>
-    c.title.toLowerCase().includes(tocQuery.toLowerCase()),
-  );
+
+  const tocMatches = tocQuery.trim()
+    ? flatToc.filter((item) =>
+        item.label.toLowerCase().includes(tocQuery.trim().toLowerCase()),
+      )
+    : [];
   const notedCount = state.annotations.filter((a) => a.note).length;
-  const pagesLeft = Math.max(0, pagination.total - pagination.page - 1);
+  const pagesLeft = Math.max(0, pages.total - pages.page - 1);
+  const progress = slider ?? location?.fraction ?? state.progress;
+  const resultCount = results.reduce((n, g) => n + g.subitems.length, 0);
+  const placed = (item: { cfi: string; edition: string }) =>
+    !!item.cfi && item.edition === edition;
+  const style = {
+    ...themeVariables(theme),
+    "--overlayer-highlight-opacity": theme.dark ? 0.35 : 0.4,
+    "--overlayer-highlight-blend-mode": theme.dark ? "normal" : "multiply",
+  } as CSSProperties;
   return (
     <div
       ref={root}
@@ -623,14 +992,14 @@ export default function Reader({
             </div>
             <div className="reader-book-identity">
               <BookCover
-                title={project.title}
-                author={project.author}
+                title={meta.title}
+                author={meta.author}
                 cover={cover}
                 small
               />
               <div>
-                <h1 title={project.title}>{project.title}</h1>
-                <p>{project.author || "作者未填写"}</p>
+                <h1 title={meta.title}>{meta.title}</h1>
+                <p>{meta.author || "作者未知"}</p>
               </div>
               <button
                 className="reader-icon reader-icon-round"
@@ -646,7 +1015,7 @@ export default function Reader({
                 <Search size={14} />
                 <input
                   aria-label="筛选目录"
-                  placeholder={`在 ${project.chapters.length} 章中查找`}
+                  placeholder={`在 ${flatToc.length} 项目录中查找`}
                   value={tocQuery}
                   onChange={(e) => setTocQuery(e.target.value)}
                 />
@@ -684,66 +1053,81 @@ export default function Reader({
             <div className="reader-sidebar-content">
               {panel === "contents" && (
                 <nav className="reader-toc" aria-label="阅读目录">
-                  {tocItems.map((c, i, list) => (
-                    <div key={c.id}>
-                      {c.volume &&
-                        (i === 0 || list[i - 1].volume !== c.volume) && (
-                          <div className="reader-volume">{c.volume}</div>
-                        )}
-                      <button
-                        className={`${c.id === chapter.id ? "current" : ""} ${c.volume ? "nested" : ""}`}
-                        aria-current={c.id === chapter.id ? "page" : undefined}
-                        onClick={() =>
-                          navigate({
-                            chapterId: c.id,
-                            blockId: "",
-                            offset: 0,
-                            fraction: 0,
-                          })
-                        }
-                      >
-                        {c.id === chapter.id && <BookOpen size={15} />}
-                        <span>{c.title || "未命名章节"}</span>
-                      </button>
-                    </div>
-                  ))}
-                  {tocQuery && !tocItems.length && (
-                    <p className="reader-empty">没有找到章节</p>
+                  {tocQuery.trim() ? (
+                    <>
+                      {tocMatches.map((item) => (
+                        <div
+                          key={item.id}
+                          className={`reader-toc-item ${item.id === current ? "current" : ""}`}
+                        >
+                          <span
+                            className="reader-toc-toggle"
+                            aria-hidden="true"
+                          />
+                          <button
+                            className="reader-toc-label"
+                            aria-current={
+                              item.id === current ? "page" : undefined
+                            }
+                            onClick={() => go(item.href)}
+                          >
+                            {item.label.trim() || "未命名章节"}
+                          </button>
+                        </div>
+                      ))}
+                      {!tocMatches.length && (
+                        <p className="reader-empty">没有找到章节</p>
+                      )}
+                    </>
+                  ) : (
+                    <TocTree
+                      items={toc}
+                      current={current}
+                      expanded={expanded}
+                      onToggle={(id) =>
+                        setExpanded((e) => {
+                          const next = new Set(e);
+                          if (next.has(id)) next.delete(id);
+                          else next.add(id);
+                          return next;
+                        })
+                      }
+                      onOpen={go}
+                    />
+                  )}
+                  {opened === "ready" && !toc.length && (
+                    <p className="reader-empty">这本书没有目录</p>
                   )}
                 </nav>
               )}
               {panel === "search" && (
                 <div className="reader-search-results" aria-live="polite">
-                  {deferredQuery.trim() ? (
+                  {query.trim() ? (
                     <>
                       <p className="reader-result-count">
-                        {results.length >= 200
-                          ? "显示前 200 处匹配"
-                          : `${results.length} 处匹配`}
+                        {searching
+                          ? `正在搜索… 已找到 ${resultCount} 处`
+                          : resultCount >= 500
+                            ? "显示前 500 处匹配"
+                            : `${resultCount} 处匹配`}
                       </p>
-                      {results.map((result, i) => (
-                        <button
-                          key={`${result.blockId}:${result.offset}`}
-                          onClick={() =>
-                            navigate({
-                              chapterId: result.chapterId,
-                              blockId: result.blockId,
-                              offset: result.offset,
-                              fraction: 0,
-                            })
-                          }
-                        >
-                          <small>
-                            {i + 1} · {result.chapterTitle}
-                          </small>
-                          <p>
-                            {result.before}
-                            <mark>{result.match}</mark>
-                            {result.after}
-                          </p>
-                        </button>
+                      {results.map((group) => (
+                        <div key={group.index}>
+                          <div className="reader-note-chapter">
+                            {group.label.trim() || "未命名章节"}
+                          </div>
+                          {group.subitems.map((item) => (
+                            <button key={item.cfi} onClick={() => go(item.cfi)}>
+                              <p>
+                                {item.excerpt.pre}
+                                <mark>{item.excerpt.match}</mark>
+                                {item.excerpt.post}
+                              </p>
+                            </button>
+                          ))}
+                        </div>
                       ))}
-                      {!results.length && (
+                      {!searching && !resultCount && (
                         <p className="reader-empty">没有找到这段文字</p>
                       )}
                     </>
@@ -773,14 +1157,12 @@ export default function Reader({
                   )}
                   {state.bookmarks.map((b) => (
                     <div className="reader-saved-item" key={b.id}>
-                      <button
-                        onClick={() => navigate(resolveLocation(project, b))}
-                      >
+                      <button disabled={!placed(b)} onClick={() => go(b.cfi)}>
                         <p>{b.label}</p>
                         <small>
-                          {project.chapters.some((c) => c.id === b.chapterId)
-                            ? new Date(b.createdAt).toLocaleDateString("zh-CN")
-                            : "原章节已调整"}
+                          {placed(b)
+                            ? `${new Date(b.createdAt).toLocaleDateString("zh-CN")} · ${Math.round(b.fraction * 100)}%`
+                            : "原文已调整，位置未找到"}
                         </small>
                       </button>
                       <button
@@ -825,71 +1207,56 @@ export default function Reader({
                       <p>选中正文，添加高亮或写下想法。</p>
                     </div>
                   )}
-                  {state.annotations.map((a, i, list) => {
-                    const title =
-                      project.chapters.find((c) => c.id === a.chapterId)
-                        ?.title || "原章节已调整";
-                    return (
-                      <div key={a.id}>
-                        {(i === 0 || list[i - 1].chapterId !== a.chapterId) && (
-                          <div className="reader-note-chapter">{title}</div>
-                        )}
-                        <div className="reader-note">
-                          <button
-                            className="reader-note-jump"
-                            aria-label={`跳到笔记：${a.quote.slice(0, 20)}`}
-                            onClick={() =>
-                              navigate(
-                                resolveLocation(project, {
-                                  chapterId: a.chapterId,
-                                  blockId: a.ranges[0]?.blockId || "",
-                                  offset: a.ranges[0]?.start || 0,
-                                  fraction: 0,
-                                }),
-                              )
-                            }
+                  {state.annotations.map((a, i, list) => (
+                    <div key={a.id}>
+                      {(i === 0 || list[i - 1].label !== a.label) && (
+                        <div className="reader-note-chapter">
+                          {a.label || "未标明章节"}
+                        </div>
+                      )}
+                      <div className="reader-note">
+                        <button
+                          className="reader-note-jump"
+                          aria-label={`跳到笔记：${a.quote.slice(0, 20)}`}
+                          disabled={!placed(a)}
+                          onClick={() => go(a.cfi)}
+                        >
+                          {a.note && <p>{a.note}</p>}
+                          <blockquote
+                            className={`highlight-${a.color} highlight-style-${a.style}`}
                           >
-                            {a.note && <p>{a.note}</p>}
-                            <blockquote className={`highlight-${a.color}`}>
-                              {a.quote}
-                            </blockquote>
+                            {a.quote}
+                          </blockquote>
+                        </button>
+                        <div className="reader-note-actions">
+                          <span>
+                            {placed(a)
+                              ? new Date(a.createdAt).toLocaleDateString(
+                                  "zh-CN",
+                                )
+                              : "原文已调整，位置未找到"}
+                          </span>
+                          <button
+                            className="reader-icon"
+                            aria-label="编辑笔记"
+                            onClick={() => {
+                              setNoteTarget({ annotation: a });
+                              setNoteDraft(a.note);
+                            }}
+                          >
+                            <PencilLine size={14} />
                           </button>
-                          <div className="reader-note-actions">
-                            <span>
-                              {new Date(a.createdAt).toLocaleDateString(
-                                "zh-CN",
-                              )}
-                            </span>
-                            <button
-                              className="reader-icon"
-                              aria-label="编辑笔记"
-                              onClick={() => {
-                                setEditingNote(a);
-                                setNoteDraft(a.note);
-                                setNoteOpen(true);
-                              }}
-                            >
-                              <PencilLine size={14} />
-                            </button>
-                            <button
-                              className="reader-icon"
-                              aria-label="删除高亮或笔记"
-                              onClick={() =>
-                                setState((s) => ({
-                                  ...s,
-                                  annotations: s.annotations.filter(
-                                    (item) => item.id !== a.id,
-                                  ),
-                                }))
-                              }
-                            >
-                              <Trash2 size={14} />
-                            </button>
-                          </div>
+                          <button
+                            className="reader-icon"
+                            aria-label="删除高亮或笔记"
+                            onClick={() => removeAnnotation(a)}
+                          >
+                            <Trash2 size={14} />
+                          </button>
                         </div>
                       </div>
-                    );
-                  })}
+                    </div>
+                  ))}
                 </>
               )}
             </div>
@@ -945,6 +1312,7 @@ export default function Reader({
               className={`reader-icon ${currentBookmark ? "selected" : ""}`}
               aria-label={currentBookmark ? "移除当前书签" : "添加书签"}
               title="书签（B）"
+              disabled={opened !== "ready"}
               onClick={addBookmark}
             >
               {currentBookmark ? (
@@ -958,14 +1326,17 @@ export default function Reader({
                 className="reader-icon"
                 aria-label="搜索全书"
                 title="搜索全书（⌘/Ctrl+F）"
-                onClick={() => openPanel("search")}
+                onClick={() => {
+                  setSidebar(true);
+                  setPanel("search");
+                }}
               >
                 <Search size={18} />
               </button>
             )}
           </div>
-          <span className="reader-topbar-title" title={project.title}>
-            {project.title}
+          <span className="reader-topbar-title" title={meta.title}>
+            {meta.title}
           </span>
           <div className="reader-topbar-end">
             <button
@@ -996,7 +1367,7 @@ export default function Reader({
               className="reader-studio-link"
               aria-label="创作"
               title="创作"
-              onClick={() => onStudio(chapter.id)}
+              onClick={() => onStudio(chapterIdNow())}
             >
               <PencilLine size={15} />
               <span>创作</span>
@@ -1004,7 +1375,7 @@ export default function Reader({
           </div>
         </header>
         <div className="reader-running-head">
-          <span>{chapter.title}</span>
+          <span>{chapterTitle}</span>
           {focus && (
             <button
               className="reader-icon"
@@ -1019,108 +1390,29 @@ export default function Reader({
         <div className="reader-canvas">
           <div
             className="reader-viewport"
-            ref={viewport}
-            tabIndex={0}
-            aria-label="阅读正文"
-            onScroll={scheduleCapture}
-            onMouseUp={selectText}
-            onKeyUp={(e) => {
-              if (e.key === "Shift") selectText();
-            }}
-            onTouchStart={(e) => {
-              touchStart.current = {
-                x: e.touches[0].clientX,
-                y: e.touches[0].clientY,
-              };
-            }}
-            onTouchEnd={(e) => {
-              const start = touchStart.current;
-              const dx = start ? e.changedTouches[0].clientX - start.x : 0,
-                dy = start ? e.changedTouches[0].clientY - start.y : 0;
-              if (
-                settings.mode === "paged" &&
-                Math.abs(dx) > 65 &&
-                Math.abs(dx) > Math.abs(dy) * 1.5 &&
-                !window.getSelection()?.toString()
-              )
-                page(dx > 0 ? -1 : 1);
-              else selectText();
-            }}
-          >
-            <article
-              className="reader-document"
-              lang={project.language}
-              key={chapter.id}
-            >
-              {chapter.volume && (
-                <p className="reader-chapter-volume">{chapter.volume}</p>
-              )}
-              <h2>{chapter.title}</h2>
-              <IllustratedChapterBody
-                project={project}
-                chapter={chapter}
-                assetBytes={workspace.assetBytes}
-                visibleBlocks={chapter.blocks.length}
-                reader
-                renderText={(text, blockId) =>
-                  annotationSegments(text, blockId, annotations).map(
-                    (segment) =>
-                      segment.annotation ? (
-                        <mark
-                          key={segment.start}
-                          className={`reader-highlight highlight-${segment.annotation.color}`}
-                          title={segment.annotation.note || "高亮"}
-                          onClick={() => {
-                            setEditingNote(segment.annotation);
-                            setNoteDraft(segment.annotation!.note);
-                            setNoteOpen(true);
-                          }}
-                        >
-                          {segment.text}
-                        </mark>
-                      ) : (
-                        <span key={segment.start}>{segment.text}</span>
-                      ),
-                  )
-                }
-              />
-              {!chapter.blocks.length && (
-                <p className="reader-empty">此章节暂无正文。</p>
-              )}
-              {chapterIndex === project.chapters.length - 1 && (
-                <div className="reader-book-end">
-                  <span>全书完</span>
-                  <button
-                    onClick={() => {
-                      setState((s) => ({ ...s, finished: !s.finished }));
-                      setStatus(
-                        state.finished ? "已恢复为正在阅读" : "已标记为读完",
-                      );
-                    }}
-                  >
-                    <CheckCheck size={15} />
-                    {state.finished ? "已读完 · 重新阅读" : "标记为读完"}
-                  </button>
-                </div>
-              )}
-            </article>
-            <div className="reader-spread-end" aria-hidden="true" />
-          </div>
+            ref={container}
+            onWheel={(e) => onWheel(e.nativeEvent)}
+          />
+          {opened === "opening" && (
+            <p className="reader-opening" role="status">
+              正在打开《{project.title}》…
+            </p>
+          )}
         </div>
         <div className="reader-page-nav">
           <button
             className="reader-page-arrow"
             aria-label="上一页"
-            disabled={first}
-            onClick={() => page(-1)}
+            disabled={opened !== "ready"}
+            onClick={() => void viewRef.current?.goLeft()}
           >
             <ChevronLeft size={22} strokeWidth={1.5} />
           </button>
           <button
             className="reader-page-arrow"
             aria-label="下一页"
-            disabled={last}
-            onClick={() => page(1)}
+            disabled={opened !== "ready"}
+            onClick={() => void viewRef.current?.goRight()}
           >
             <ChevronRight size={22} strokeWidth={1.5} />
           </button>
@@ -1132,21 +1424,21 @@ export default function Reader({
                 ? pagesLeft
                   ? `本章剩余 ${pagesLeft} 页`
                   : "本章最后一页"
-                : `全书 ${Math.round(state.progress * 100)}%`}
+                : `全书 ${Math.round(progress * 100)}%`}
             </span>
           </div>
           <span className="reader-position-label">
             {settings.mode === "paged"
-              ? `${pagination.page + 1} / ${pagination.total} 页`
-              : `本章 ${Math.round((state.location?.fraction || 0) * 100)}%`}
+              ? `${pages.page + 1} / ${pages.total} 页`
+              : chapterTitle}
           </span>
           <div className="reader-footer-bar">
             <button
               className="reader-icon"
               aria-label="上一章"
               title="上一章"
-              disabled={chapterIndex === 0}
-              onClick={() => goChapter(chapterIndex - 1)}
+              disabled={tocIndex <= 0}
+              onClick={() => goChapter(-1)}
             >
               <ChevronsLeft size={17} />
             </button>
@@ -1154,8 +1446,8 @@ export default function Reader({
               className="reader-icon"
               aria-label="向前翻页"
               title="向前翻页"
-              disabled={first}
-              onClick={() => page(-1)}
+              disabled={opened !== "ready"}
+              onClick={() => void viewRef.current?.prev()}
             >
               <ChevronLeft size={18} />
             </button>
@@ -1165,41 +1457,30 @@ export default function Reader({
               aria-label="全书阅读进度"
               min="0"
               max="1000"
-              value={Math.round(state.progress * 1000)}
-              style={
-                {
-                  "--progress": `${state.progress * 100}%`,
-                } as CSSProperties
-              }
-              onChange={(e) => {
-                const desired = (Number(e.target.value) / 1000) * totalWords;
-                let sum = 0,
-                  index = 0;
-                while (
-                  index < chapterWeights.length - 1 &&
-                  sum + chapterWeights[index] < desired
-                )
-                  sum += chapterWeights[index++];
-                navigate({
-                  chapterId: project.chapters[index].id,
-                  blockId: "",
-                  offset: 0,
-                  fraction: Math.min(
-                    1,
-                    Math.max(0, (desired - sum) / chapterWeights[index]),
-                  ),
-                });
+              disabled={opened !== "ready"}
+              value={Math.round(progress * 1000)}
+              style={{ "--progress": `${progress * 100}%` } as CSSProperties}
+              onChange={(e) => setSlider(Number(e.target.value) / 1000)}
+              onPointerUp={() => {
+                if (slider !== undefined)
+                  void viewRef.current?.goToFraction(slider);
+                setSlider(undefined);
+              }}
+              onKeyUp={() => {
+                if (slider !== undefined)
+                  void viewRef.current?.goToFraction(slider);
+                setSlider(undefined);
               }}
             />
             <span className="reader-progress-label">
-              {Math.round(state.progress * 100)}%
+              {Math.round(progress * 100)}%
             </span>
             <button
               className="reader-icon"
               aria-label="向后翻页"
               title="向后翻页"
-              disabled={last}
-              onClick={() => page(1)}
+              disabled={opened !== "ready"}
+              onClick={() => void viewRef.current?.next()}
             >
               <ChevronRight size={18} />
             </button>
@@ -1207,8 +1488,8 @@ export default function Reader({
               className="reader-icon"
               aria-label="下一章"
               title="下一章"
-              disabled={chapterIndex === project.chapters.length - 1}
-              onClick={() => goChapter(chapterIndex + 1)}
+              disabled={tocIndex < 0 || tocIndex >= flatToc.length - 1}
+              onClick={() => goChapter(1)}
             >
               <ChevronsRight size={17} />
             </button>
@@ -1221,35 +1502,73 @@ export default function Reader({
           {status}
         </div>
       )}
-      {selection && !noteOpen && (
+      {popup && (
         <div
           className="reader-selection-toolbar"
           role="toolbar"
-          aria-label="选中文字操作"
-          style={{ left: selection.x, top: selection.y }}
+          aria-label={popup.kind === "selection" ? "选中文字操作" : "高亮操作"}
+          style={{ left: popup.x, top: popup.y }}
           onMouseDown={(e) => e.preventDefault()}
         >
           <div className="reader-selection-actions">
-            <button onClick={() => saveAnnotation()}>
-              <Highlighter size={16} />
-              高亮
-            </button>
+            {popup.kind === "selection" ? (
+              <>
+                <button onClick={() => addAnnotation(popup.cfi, popup.quote)}>
+                  <Highlighter size={16} />
+                  高亮
+                </button>
+                <button
+                  onClick={() => {
+                    setNoteTarget({ cfi: popup.cfi, quote: popup.quote });
+                    setNoteDraft("");
+                    clearSelection();
+                  }}
+                >
+                  <NotebookPen size={16} />
+                  笔记
+                </button>
+                <button
+                  aria-label="在全书中搜索选中文字"
+                  onClick={() => {
+                    setQuery(popup.quote.slice(0, 60));
+                    setPanel("search");
+                    setSidebar(true);
+                    clearSelection();
+                  }}
+                >
+                  <Search size={16} />
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  onClick={() => {
+                    setNoteTarget({ annotation: popup.annotation });
+                    setNoteDraft(popup.annotation.note);
+                    setPopup(undefined);
+                  }}
+                >
+                  <NotebookPen size={16} />
+                  {popup.annotation.note ? "编辑笔记" : "笔记"}
+                </button>
+                <button
+                  aria-label="删除高亮"
+                  onClick={() => removeAnnotation(popup.annotation)}
+                >
+                  <Trash2 size={16} />
+                </button>
+              </>
+            )}
             <button
-              onClick={() => {
-                setEditingNote(undefined);
-                setNoteDraft("");
-                setNoteOpen(true);
-              }}
-            >
-              <NotebookPen size={16} />
-              笔记
-            </button>
-            <button
-              aria-label="复制选中文字"
+              aria-label="复制文字"
               onClick={async () => {
                 try {
-                  await navigator.clipboard.writeText(selection.quote);
-                  setSelection(undefined);
+                  await navigator.clipboard.writeText(
+                    popup.kind === "selection"
+                      ? popup.quote
+                      : popup.annotation.quote,
+                  );
+                  clearSelection();
                   setStatus("已复制");
                 } catch {
                   onError("无法复制，请使用系统复制快捷键。");
@@ -1258,29 +1577,103 @@ export default function Reader({
             >
               <Copy size={16} />
             </button>
-            <button
-              aria-label="关闭选中文字操作"
-              onClick={() => {
-                setSelection(undefined);
-                window.getSelection()?.removeAllRanges();
-              }}
-            >
+            <button aria-label="关闭文字操作" onClick={clearSelection}>
               <X size={15} />
             </button>
           </div>
           <div className="reader-highlight-colors">
-            {(["yellow", "green", "blue", "pink"] as const).map((color, i) => (
-              <button
-                key={color}
-                aria-label={["黄色高亮", "绿色高亮", "蓝色高亮", "粉色高亮"][i]}
-                aria-pressed={selectionColor === color}
-                className={`highlight-${color}`}
-                onClick={() => setSelectionColor(color)}
-              >
-                {selectionColor === color && <Check size={12} />}
-              </button>
-            ))}
+            {(Object.keys(highlightColors) as HighlightColor[]).map((c) => {
+              const active =
+                popup.kind === "selection"
+                  ? color === c
+                  : popup.annotation.color === c;
+              return (
+                <button
+                  key={c}
+                  aria-label={`${colorNames[c]}高亮`}
+                  aria-pressed={active}
+                  className={`highlight-${c}`}
+                  onClick={() => {
+                    setColor(c);
+                    if (popup.kind === "annotation") {
+                      const next = { ...popup.annotation, color: c };
+                      updateAnnotation(next);
+                      setPopup({ ...popup, annotation: next });
+                    }
+                  }}
+                >
+                  {active && <Check size={12} />}
+                </button>
+              );
+            })}
+            <span className="reader-highlight-divider" aria-hidden="true" />
+            {(Object.keys(styleNames) as HighlightStyle[]).map((s) => {
+              const active =
+                popup.kind === "selection"
+                  ? highlightStyle === s
+                  : popup.annotation.style === s;
+              return (
+                <button
+                  key={s}
+                  aria-label={styleNames[s]}
+                  title={styleNames[s]}
+                  aria-pressed={active}
+                  className={`reader-style-swatch style-${s} ${active ? "selected" : ""}`}
+                  onClick={() => {
+                    setHighlightStyle(s);
+                    if (popup.kind === "annotation") {
+                      const next = { ...popup.annotation, style: s };
+                      updateAnnotation(next);
+                      setPopup({ ...popup, annotation: next });
+                    }
+                  }}
+                >
+                  A
+                </button>
+              );
+            })}
           </div>
+        </div>
+      )}
+      <div
+        className="reader-footnote"
+        role="dialog"
+        aria-label="注释"
+        hidden={!footnote}
+        style={footnote ? { left: footnote.x, top: footnote.y } : undefined}
+      >
+        <div className="reader-footnote-body" ref={footnoteBox} />
+        <button
+          className="reader-icon"
+          aria-label="关闭注释"
+          onClick={() => setFootnote(undefined)}
+        >
+          <X size={15} />
+        </button>
+      </div>
+      {footnote && (
+        <button
+          className="reader-footnote-scrim"
+          aria-label="关闭注释"
+          tabIndex={-1}
+          onClick={() => setFootnote(undefined)}
+        />
+      )}
+      {image && (
+        <div
+          className="reader-image-viewer"
+          role="dialog"
+          aria-label="查看图片"
+          onClick={() => setImage(undefined)}
+        >
+          <img src={image} alt="书中图片" />
+          <button
+            className="reader-icon"
+            aria-label="关闭图片"
+            onClick={() => setImage(undefined)}
+          >
+            <X size={18} />
+          </button>
         </div>
       )}
       {settingsOpen && (
@@ -1290,17 +1683,17 @@ export default function Reader({
           onClose={() => setSettingsOpen(false)}
         />
       )}
-      {noteOpen && (
+      {noteTarget && (
         <Dialog
-          title={editingNote ? "编辑笔记" : "添加笔记"}
-          onClose={() => {
-            setNoteOpen(false);
-            setEditingNote(undefined);
-            setSelection(undefined);
-          }}
+          title={"annotation" in noteTarget ? "编辑笔记" : "添加笔记"}
+          onClose={() => setNoteTarget(undefined)}
         >
           <div className="reader-note-editor">
-            <blockquote>{editingNote?.quote || selection?.quote}</blockquote>
+            <blockquote>
+              {"annotation" in noteTarget
+                ? noteTarget.annotation.quote
+                : noteTarget.quote}
+            </blockquote>
             <label>
               我的想法
               <textarea
@@ -1317,18 +1710,11 @@ export default function Reader({
           <footer className="dialog-footer">
             <button
               className="secondary-button"
-              onClick={() => {
-                setNoteOpen(false);
-                setSelection(undefined);
-                setEditingNote(undefined);
-              }}
+              onClick={() => setNoteTarget(undefined)}
             >
               取消
             </button>
-            <button
-              className="primary-button"
-              onClick={() => saveAnnotation(noteDraft)}
-            >
+            <button className="primary-button" onClick={saveNote}>
               保存笔记
             </button>
           </footer>
@@ -1337,26 +1723,27 @@ export default function Reader({
       {infoOpen && (
         <Dialog title="书籍信息" onClose={() => setInfoOpen(false)}>
           <div className="reader-book-details">
-            <BookCover
-              title={project.title}
-              author={project.author}
-              cover={cover}
-            />
-            <h2>{project.title}</h2>
-            <p>{project.author || "作者未填写"}</p>
+            <BookCover title={meta.title} author={meta.author} cover={cover} />
+            <h2>{meta.title}</h2>
+            <p>{meta.author || "作者未知"}</p>
             <dl>
-              <dt>章节</dt>
-              <dd>{project.chapters.length} 章</dd>
+              <dt>目录</dt>
+              <dd>{flatToc.length} 项</dd>
               <dt>字数</dt>
-              <dd>{totalWords.toLocaleString("zh-CN")} 字</dd>
+              <dd>{bookWords(project).toLocaleString("zh-CN")} 字</dd>
               <dt>文件</dt>
               <dd>{project.source.name}</dd>
+              <dt>显示</dt>
+              <dd>{edition === "source" ? "原书排版" : "Bookloom 排版"}</dd>
               <dt>阅读进度</dt>
               <dd>{Math.round(state.progress * 100)}%</dd>
             </dl>
             <button
               className="reader-text-button"
-              onClick={() => setState((s) => ({ ...s, finished: !s.finished }))}
+              onClick={() => {
+                setState((s) => ({ ...s, finished: !s.finished }));
+                setStatus(state.finished ? "已恢复为正在阅读" : "已标记为读完");
+              }}
             >
               <CheckCheck size={16} />
               {state.finished ? "恢复为正在阅读" : "标记为读完"}

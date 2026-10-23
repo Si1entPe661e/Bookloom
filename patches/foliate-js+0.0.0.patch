@@ -1,0 +1,21 @@
+diff --git a/node_modules/foliate-js/paginator.js b/node_modules/foliate-js/paginator.js
+index 8f032d7..41e51ad 100644
+--- a/node_modules/foliate-js/paginator.js
++++ b/node_modules/foliate-js/paginator.js
+@@ -4127,11 +4127,13 @@ export class Paginator extends HTMLElement {
+             if (directionChanged) {
+                 this.#destroyAllViews()
+             } else {
++                // Keep only neighbours that touch the target: a view kept
++                // across a gap (an unloaded section between) is laid out next
++                // to the target, so a spread showed two distant chapters.
+                 const keep = new Set([index])
+                 if (!this.noContinuousScroll) {
+-                    for (const [i] of this.#views) {
+-                        if (Math.abs(i - index) <= 2) keep.add(i)
+-                    }
++                    for (let i = index - 1; i >= index - 2 && this.#views.has(i); i--) keep.add(i)
++                    for (let i = index + 1; i <= index + 2 && this.#views.has(i); i++) keep.add(i)
+                 }
+                 this.#clearViewsExcept(keep)
+             }

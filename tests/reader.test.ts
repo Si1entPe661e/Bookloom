@@ -1,163 +1,321 @@
 import { afterEach, describe, expect, it } from "vitest";
+import JSZip from "jszip";
+import * as CFI from "foliate-js/epubcfi.js";
 import { importNovel } from "../src/core/import";
+import { previewEpub } from "../src/core/export";
 import {
-  annotationSegments,
   readReadingState,
   readSettings,
-  resolveLocation,
-  searchBook,
-  type ReaderAnnotation,
+  readerThemes,
+  defaultReaderSettings,
 } from "../src/core/reader";
 import {
-  pageMetrics,
-  selectionRanges,
-} from "../src/components/reader/reader-dom";
+  convertLegacy,
+  findText,
+  readerEdition,
+  reanchor,
+  sectionChapters,
+} from "../src/core/reader-book";
+import { bookStyles } from "../src/components/reader/book-styles";
+import type { Project } from "../src/core/model";
+
+afterEach(() => localStorage.clear());
 
 const novel = () =>
   importNovel(
     "潮汐.txt",
     new TextEncoder().encode(
-      "第一章 潮声\n海风吹过旧码头。海风带来了信。[a+b]。\n第二章 灯塔\n海风吹过灯塔。",
+      "第一章 潮声\n　　海风吹过旧码头。海风带来了信。\n　　林遥把信折好。\n第二章 灯塔\n　　海风吹过灯塔。",
     ),
   );
-afterEach(() => localStorage.clear());
-describe("reader search and persistent positions", () => {
-  it("finds every occurrence across chapters and treats regex punctuation literally", async () => {
-    const { project } = await novel();
-    const results = searchBook(project, "海风");
-    expect(results).toHaveLength(3);
-    expect(results.map((r) => r.offset)).toEqual([0, 8, 0]);
-    expect(results[2].chapterId).toBe(project.chapters[1].id);
-    expect(searchBook(project, "[a+b]")[0].match).toBe("[a+b]");
-    expect(searchBook(project, " ")).toEqual([]);
-    expect(searchBook(project, "海风", 2)).toHaveLength(2);
-  });
-  it("recovers deleted chapters and paragraphs and clamps an offset after shortening text", async () => {
-    const { project } = await novel();
-    expect(
-      resolveLocation(project, {
-        chapterId: "removed",
-        blockId: "removed",
-        offset: 200,
-        fraction: 0.8,
-      }),
-    ).toEqual({
-      chapterId: project.chapters[0].id,
-      blockId: "",
-      offset: 0,
-      fraction: 0,
-    });
-    const chapter = project.chapters[0],
-      block = chapter.blocks[0];
-    expect(
-      resolveLocation(project, {
-        chapterId: chapter.id,
-        blockId: block.id,
-        offset: 200,
-        fraction: 0.8,
-      }).offset,
-    ).toBe(block.text.length);
-  });
+
+// The book the reader opens, read the way foliate-js reads an EPUB: one
+// section per spine item, addressed by its itemref CFI.
+async function madeBook(project: Project) {
+  const zip = await JSZip.loadAsync(await previewEpub(project, {}));
+  const opf = new DOMParser().parseFromString(
+    await zip.file("OEBPS/content.opf")!.async("string"),
+    "application/xml",
+  );
+  const hrefs = new Map(
+    [...opf.querySelectorAll("manifest > item")].map((item) => [
+      item.getAttribute("id"),
+      item.getAttribute("href"),
+    ]),
+  );
+  const sections = [...opf.querySelectorAll("spine > itemref")].map(
+    (ref, i) => {
+      const href = hrefs.get(ref.getAttribute("idref"))!;
+      return {
+        id: `OEBPS/${href}`,
+        cfi: `epubcfi(/6/${(i + 1) * 2}[${ref.getAttribute("id")}])`,
+        size: 1,
+        createDocument: async () =>
+          new DOMParser().parseFromString(
+            await zip.file(`OEBPS/${href}`)!.async("string"),
+            "application/xhtml+xml",
+          ),
+      };
+    },
+  );
+  const documents = (index: number) => sections[index].createDocument();
+  const book: FoliateBook = {
+    sections,
+    resolveHref: () => null,
+    // As foliate-js does: the spine step names the section, the rest is the range.
+    resolveCFI: (cfi: string) => {
+      const index = sections.findIndex((s) =>
+        cfi.startsWith(s.cfi.slice(0, -1)),
+      );
+      const parts = CFI.parse(cfi) as { parent?: unknown[] } & unknown[];
+      (parts.parent ?? parts).shift();
+      return { index, anchor: (doc: Document) => CFI.toRange(doc, parts) };
+    },
+  };
+  return { book, documents, sections };
+}
+
+describe("reader settings and saved reading", () => {
   it("uses defaults for corrupt storage and rejects invalid persisted settings", () => {
     localStorage.setItem("bookloom-reader-settings", '{"fontSize":10000}');
     expect(readSettings().fontSize).toBe(22);
     localStorage.setItem("bookloom-reading:book", "{invalid");
     expect(readReadingState("book").annotations).toEqual([]);
   });
-  it("keeps search offsets in the original text when Unicode case folding changes length", async () => {
-    const { project } = await importNovel(
-      "unicode.txt",
-      new TextEncoder().encode("第一章 海风\nİ 海风 SEA sea"),
+
+  it("follows Readest: the book's own fonts, layout and colours apply unless overridden", () => {
+    expect(defaultReaderSettings).toMatchObject({
+      overrideFont: false,
+      overrideLayout: false,
+      overrideColor: false,
+      columnWidth: 720,
+      margin: 44,
+      gap: 5,
+    });
+    const light = bookStyles(defaultReaderSettings, readerThemes.light);
+    expect(light).toContain(":where(html) { font-family:");
+    expect(light).not.toContain(
+      'font-family: "LXGW WenKai GB Screen", "Noto Sans SC Variable", sans-serif !important',
     );
-    expect(searchBook(project, "海风")[0].offset).toBe(2);
-    expect(searchBook(project, "sea").map((result) => result.match)).toEqual([
-      "SEA",
-      "sea",
-    ]);
+    expect(light).toContain("font-size: 22px !important");
+    expect(light).not.toMatch(/line-height: 1\.6 !important/);
+    const overridden = bookStyles(
+      { ...defaultReaderSettings, overrideFont: true, overrideLayout: true },
+      readerThemes.light,
+    );
+    expect(overridden).toMatch(
+      /font-family: "LXGW WenKai GB Screen".* !important/,
+    );
+    expect(overridden).toContain("line-height: 1.6 !important");
+    // Dark themes recolour the page so light book backgrounds do not glare.
+    expect(bookStyles(defaultReaderSettings, readerThemes.dark)).toContain(
+      "color: #e0e0e0 !important",
+    );
   });
-});
-it("keeps valid bookmarks and notes when one stored annotation is invalid", () => {
-  const annotation = {
-    id: "a1",
-    chapterId: "c1",
-    ranges: [{ blockId: "b1", start: 0, end: 2, quote: "海风" }],
-    quote: "海风",
-    note: "保留",
-    color: "yellow",
-    createdAt: "2026-10-01T00:00:00.000Z",
-  };
-  localStorage.setItem(
-    "bookloom-reading:book",
-    JSON.stringify({
-      progress: 0.4,
-      bookmarks: [
-        {
-          id: "m1",
-          chapterId: "c1",
-          blockId: "b1",
-          offset: 0,
-          fraction: 0,
-          label: "第一章",
-          createdAt: "2026-10-01T00:00:00.000Z",
+
+  it("keeps a place that foliate-js reports a little past the end", () => {
+    localStorage.setItem(
+      "bookloom-reading:book",
+      JSON.stringify({
+        progress: 1.03,
+        location: {
+          cfi: "epubcfi(/6/4!/4/2)",
+          edition: "made",
+          fraction: 1.04,
         },
-      ],
-      annotations: [annotation, { ...annotation, id: "a2", color: "orange" }],
-    }),
-  );
-  const state = readReadingState("book");
-  expect(state.progress).toBe(0.4);
-  expect(state.bookmarks.map((b) => b.id)).toEqual(["m1"]);
-  expect(state.annotations.map((a) => a.id)).toEqual(["a1"]);
-});
-describe("annotation rendering checks", () => {
-  const annotation: ReaderAnnotation = {
-    id: "note",
-    chapterId: "chapter",
-    quote: "海风",
-    note: "记住",
-    color: "yellow",
-    createdAt: "2026-10-15",
-    ranges: [{ blockId: "block", start: 0, end: 2, quote: "海风" }],
-  };
-  it("keeps the original text exactly once with overlapping highlights", () => {
-    const overlap = {
-      ...annotation,
-      id: "overlap",
-      ranges: [{ blockId: "block", start: 1, end: 4, quote: "风吹过" }],
+      }),
+    );
+    const state = readReadingState("book");
+    expect(state.location).toMatchObject({
+      cfi: "epubcfi(/6/4!/4/2)",
+      fraction: 1,
+    });
+    expect(state.progress).toBe(1);
+  });
+
+  it("keeps valid bookmarks and notes when one stored item is invalid, and holds earlier paragraph addresses for conversion", () => {
+    const annotation = {
+      id: "a1",
+      cfi: "epubcfi(/6/4!/4/2/1:0)",
+      edition: "made",
+      quote: "海风",
+      note: "保留",
+      color: "yellow",
+      style: "underline",
+      createdAt: "2026-10-01T00:00:00.000Z",
     };
-    const segments = annotationSegments("海风吹过码头", "block", [
-      annotation,
-      overlap,
-    ]);
-    expect(segments.map((s) => s.text).join("")).toBe("海风吹过码头");
-    expect(segments.find((s) => s.start === 1)?.annotation?.id).toBe("overlap");
-  });
-  it("does not attach a saved highlight to different text after a source edit", () => {
-    expect(
-      annotationSegments("雨夜吹过码头", "block", [annotation]).every(
-        (s) => !s.annotation,
-      ),
-    ).toBe(true);
-  });
-  it("records offsets for a selection spanning paragraphs and nested highlights", () => {
-    const root = document.createElement("article");
-    root.innerHTML =
-      '<p data-reader-block="a">海<mark>风吹</mark>过</p><p data-reader-block="b">灯塔依旧</p>';
-    const range = document.createRange();
-    range.setStart(root.querySelector("mark")!.firstChild!, 1);
-    range.setEnd(root.querySelectorAll("p")[1].firstChild!, 2);
-    expect(selectionRanges(root, range)).toEqual([
-      { blockId: "a", start: 2, end: 4, quote: "吹过" },
-      { blockId: "b", start: 0, end: 2, quote: "灯塔" },
-    ]);
+    localStorage.setItem(
+      "bookloom-reading:book",
+      JSON.stringify({
+        progress: 0.4,
+        location: { chapterId: "c1", blockId: "b1", offset: 3, fraction: 0.2 },
+        bookmarks: [
+          {
+            id: "m1",
+            chapterId: "c1",
+            blockId: "b1",
+            offset: 0,
+            fraction: 0,
+            label: "第一章",
+            createdAt: "2026-10-01T00:00:00.000Z",
+          },
+        ],
+        annotations: [
+          annotation,
+          { ...annotation, id: "a2", color: "orange" },
+          {
+            id: "old",
+            chapterId: "c1",
+            ranges: [{ blockId: "b1", start: 0, end: 2, quote: "海风" }],
+            quote: "海风",
+            note: "",
+            color: "pink",
+            createdAt: "2026-10-01T00:00:00.000Z",
+          },
+        ],
+      }),
+    );
+    const state = readReadingState("book");
+    expect(state.progress).toBe(0.4);
+    expect(state.annotations.map((a) => a.id)).toEqual(["a1"]);
+    expect(state.location).toBeUndefined();
+    expect(state.legacy).toMatchObject({
+      location: { chapterId: "c1", blockId: "b1", offset: 3 },
+      bookmarks: [{ id: "m1" }],
+      annotations: [{ id: "old", color: "red" }],
+    });
   });
 });
-it("counts CSS column spreads including the inter-page gap and subpixel rounding", () => {
-  expect(pageMetrics(1000, 3128, 1064)).toEqual({
-    total: 3,
-    page: 1,
-    stride: 1064,
+
+describe("which edition the reader shows", () => {
+  it("reads an imported EPUB as published until Bookloom has made something of it", async () => {
+    const { project } = await novel();
+    expect(readerEdition(project, {})).toBe("made");
+    const epub = {
+      ...project,
+      source: { ...project.source, format: "epub" as const },
+    };
+    expect(readerEdition(epub, {})).toBe("source");
+    expect(readerEdition({ ...epub, templateId: "modern" }, {})).toBe("made");
+    const edited = structuredClone(epub);
+    edited.chapters[0].blocks[0].text = "改过的正文。";
+    expect(readerEdition(edited, {})).toBe("made");
   });
-  expect(pageMetrics(1000, 1001, 0).total).toBe(1);
-  expect(pageMetrics(1000, 1000, 999).page).toBe(0);
+});
+
+describe("finding saved places in the book shown", () => {
+  it("finds text across element boundaries and whitespace", () => {
+    const doc = new DOMParser().parseFromString(
+      '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>海风<b>吹过</b>\n 旧码头。</p></body></html>',
+      "application/xhtml+xml",
+    );
+    const range = findText(doc, "风吹过旧码");
+    expect(range?.toString().replace(/\s/g, "")).toBe("风吹过旧码");
+    expect(findText(doc, "不存在")).toBeNull();
+  });
+
+  it("converts the earlier reader's paragraph addresses into CFIs of the made book", async () => {
+    const { project } = await novel();
+    const { book, documents } = await madeBook(project);
+    const chapters = sectionChapters(project, "made", book.sections);
+    const [first, second] = project.chapters;
+    expect(chapters.filter(Boolean)).toEqual([first.id, second.id]);
+    const block = first.blocks[0];
+    const converted = await convertLegacy(
+      project,
+      "made",
+      book,
+      documents,
+      {
+        location: {
+          chapterId: second.id,
+          blockId: "",
+          offset: 0,
+          fraction: 0.5,
+        },
+        bookmarks: [
+          {
+            id: "m",
+            chapterId: first.id,
+            blockId: block.id,
+            offset: 2,
+            fraction: 0,
+            label: "第一章 潮声",
+            createdAt: "2026-10-01T00:00:00.000Z",
+          },
+        ],
+        annotations: [
+          {
+            id: "a",
+            chapterId: first.id,
+            ranges: [
+              {
+                blockId: block.id,
+                start: 2,
+                end: 6,
+                quote: block.text.slice(2, 6),
+              },
+            ],
+            quote: block.text.slice(2, 6),
+            note: "记住",
+            color: "red",
+            createdAt: "2026-10-01T00:00:00.000Z",
+          },
+          {
+            id: "gone",
+            chapterId: first.id,
+            ranges: [{ blockId: "removed", start: 0, end: 2, quote: "雨夜" }],
+            quote: "雨夜",
+            note: "原文已改",
+            color: "blue",
+            createdAt: "2026-10-01T00:00:00.000Z",
+          },
+        ],
+      },
+      chapters,
+    );
+    const annotation = converted.annotations.find((a) => a.id === "a")!;
+    expect(annotation.cfi).toContain(`[ir-c-${first.id}]`);
+    expect(annotation).toMatchObject({
+      edition: "made",
+      label: "第一章 潮声",
+      note: "记住",
+    });
+    const resolved = book.resolveCFI!(annotation.cfi);
+    expect(resolved.anchor(await documents(resolved.index))?.toString()).toBe(
+      block.text.slice(2, 6),
+    );
+    // A note whose text is gone stays in the list without a place.
+    expect(converted.annotations.find((a) => a.id === "gone")).toMatchObject({
+      cfi: "",
+      note: "原文已改",
+    });
+    expect(converted.bookmarks[0].cfi).toContain(`[ir-c-${first.id}]`);
+    expect(converted.location?.cfi).toContain(`[ir-c-${second.id}]`);
+  });
+
+  it("finds a highlight again by its text when it was made in the other edition", async () => {
+    const { project } = await novel();
+    const { book, documents } = await madeBook(project);
+    const chapters = sectionChapters(project, "made", book.sections);
+    const moved = await reanchor(
+      "made",
+      book,
+      documents,
+      {
+        cfi: "epubcfi(/6/2[original]!/4/2/1:0)",
+        edition: "source" as const,
+        fraction: 0,
+        quote: "林遥把信折好",
+        chapterId: project.chapters[0].id,
+      },
+      true,
+      chapters,
+    );
+    expect(moved.edition).toBe("made");
+    const resolved = book.resolveCFI!(moved.cfi);
+    expect(resolved.anchor(await documents(resolved.index))?.toString()).toBe(
+      "林遥把信折好",
+    );
+  });
 });

@@ -1,18 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { novelText } from "../fixtures/novel";
+import { bookShown, frameWith, importBook } from "./reader-helpers";
 
-async function openNovel(page: Page) {
-  await page.goto("/");
-  await expect(
-    page.getByRole("button", { name: "导入小说", exact: true }),
-  ).toBeEnabled();
-  await page.getByLabel("选择小说文件", { exact: true }).setInputFiles({
-    name: "潮汐来信.txt",
-    mimeType: "text/plain",
-    buffer: Buffer.from(novelText),
-  });
-  await expect(page.locator(".reader-document h2")).toBeVisible();
-}
 async function fontStyle(page: Page, selector: string) {
   return page
     .locator(selector)
@@ -27,18 +16,32 @@ async function fontStyle(page: Page, selector: string) {
       };
     });
 }
-test("reading text and all interface surfaces use readable local fonts, with weight settings surviving reload", async ({
+async function bookFont(page: Page) {
+  const frame = await frameWith(page, "林遥在旧码头");
+  return frame
+    .locator("p")
+    .filter({ hasText: "林遥在旧码头" })
+    .evaluate((p) => {
+      const css = getComputedStyle(p);
+      return {
+        family: css.fontFamily,
+        root: parseFloat(
+          getComputedStyle(p.ownerDocument.documentElement).fontSize,
+        ),
+        weight: Number(css.fontWeight),
+      };
+    });
+}
+
+test("book pages and interface surfaces use readable local fonts, with weight settings surviving reload", async ({
   page,
 }) => {
-  await openNovel(page);
+  await importBook(page, "潮汐来信.txt", novelText);
   await page.evaluate(() => document.fonts.ready);
   await page.screenshot({ path: "output/playwright/reader-fonts.png" });
-  expect(await fontStyle(page, ".reader-document")).toMatchObject({
-    family: expect.stringContaining("LXGW WenKai GB Screen"),
-    size: 22,
-    weight: 400,
-  });
-  expect(await fontStyle(page, ".reader-toc button")).toMatchObject({
+  // The reader's size sets the page's root size; the book's own font applies.
+  expect(await bookFont(page)).toMatchObject({ root: 22, weight: 400 });
+  expect(await fontStyle(page, ".reader-toc-label")).toMatchObject({
     family: expect.stringContaining("Inter"),
     size: 16,
   });
@@ -53,11 +56,22 @@ test("reading text and all interface surfaces use readable local fonts, with wei
   await page.screenshot({ path: "output/playwright/reader-font-settings.png" });
   await page.getByRole("slider", { name: "阅读字重", exact: true }).fill("700");
   await expect(page.getByLabel("当前字重")).toHaveText("700");
+  await page.getByRole("switch", { name: "覆盖书籍字体" }).check();
   await page.getByRole("button", { name: "关闭", exact: true }).click();
-  expect((await fontStyle(page, ".reader-document")).weight).toBe(700);
+  await expect
+    .poll(() => bookFont(page))
+    .toMatchObject({
+      family: expect.stringContaining("LXGW WenKai GB Screen"),
+      weight: 700,
+    });
   await page.reload();
-  await expect(page.locator(".reader-document")).toBeVisible();
-  expect((await fontStyle(page, ".reader-document")).weight).toBe(700);
+  await bookShown(page);
+  await expect
+    .poll(() => bookFont(page))
+    .toMatchObject({
+      family: expect.stringContaining("LXGW WenKai GB Screen"),
+      weight: 700,
+    });
   await page.getByRole("button", { name: "返回书架" }).click();
   await expect(page.locator(".shelf-book")).toHaveCount(1);
   expect(
@@ -86,16 +100,25 @@ test("reading text and all interface surfaces use readable local fonts, with wei
     ),
   ).toBe(true);
 });
-test("reading and Latin interface glyphs come from bundled fonts and keep working without external network access", async ({
+
+type DomNode = {
+  nodeId: number;
+  nodeName: string;
+  documentURL?: string;
+  children?: DomNode[];
+  shadowRoots?: DomNode[];
+  contentDocument?: DomNode;
+};
+test("book pages and Latin interface glyphs come from bundled fonts and keep working without external network access", async ({
   page,
   context,
 }) => {
   const external: string[] = [];
   await context.route("**/*", async (route) => {
+    const url = new URL(route.request().url());
     if (
-      !new URL(route.request().url()).hostname.match(
-        /^(127\.0\.0\.1|localhost)$/,
-      )
+      url.protocol !== "blob:" &&
+      !url.hostname.match(/^(127\.0\.0\.1|localhost)$/)
     ) {
       external.push(route.request().url());
       await route.abort();
@@ -106,17 +129,43 @@ test("reading and Latin interface glyphs come from bundled fonts and keep workin
   await client.send("CSS.enable");
   // Exercise the bundled fallback even on Macs that already have WenKai installed.
   await client.send("CSS.setLocalFontsEnabled", { enabled: false });
-  await openNovel(page);
+  await page.addInitScript(() =>
+    localStorage.setItem(
+      "bookloom-reader-settings",
+      JSON.stringify({ overrideFont: true }),
+    ),
+  );
+  await importBook(page, "潮汐来信.txt", novelText);
+  await frameWith(page, "林遥在旧码头");
   await page.evaluate(() => document.fonts.ready);
-  const { root } = await client.send("DOM.getDocument");
-  const actualFonts = async (selector: string) => {
-    const { nodeId } = await client.send("DOM.querySelector", {
-      nodeId: root.nodeId,
-      selector,
-    });
-    return (await client.send("CSS.getPlatformFontsForNode", { nodeId })).fonts;
+  const { root } = (await client.send("DOM.getDocument", {
+    depth: -1,
+    pierce: true,
+  })) as { root: DomNode };
+  const documents: DomNode[] = [];
+  const walk = (node: DomNode) => {
+    if (node.contentDocument) {
+      // foliate-js writes each book page into an srcdoc frame.
+      if (node.contentDocument.documentURL === "about:srcdoc")
+        documents.push(node.contentDocument);
+      walk(node.contentDocument);
+    }
+    for (const child of [...(node.children || []), ...(node.shadowRoots || [])])
+      walk(child);
   };
-  expect(await actualFonts(".reader-document p.paragraph span")).toEqual(
+  walk(root);
+  const fonts: { familyName: string; isCustomFont: boolean }[] = [];
+  for (const doc of documents) {
+    const { nodeIds } = await client.send("DOM.querySelectorAll", {
+      nodeId: doc.nodeId,
+      selector: "p[id^='b-']",
+    });
+    for (const nodeId of nodeIds.slice(0, 3))
+      fonts.push(
+        ...(await client.send("CSS.getPlatformFontsForNode", { nodeId })).fonts,
+      );
+  }
+  expect(fonts).toEqual(
     expect.arrayContaining([
       expect.objectContaining({
         isCustomFont: true,
@@ -124,21 +173,20 @@ test("reading and Latin interface glyphs come from bundled fonts and keep workin
       }),
     ]),
   );
+  const actualFonts = async (selector: string) => {
+    const { nodeId } = await client.send("DOM.querySelector", {
+      nodeId: root.nodeId,
+      selector,
+    });
+    return (await client.send("CSS.getPlatformFontsForNode", { nodeId })).fonts;
+  };
   // Like Readest, Chinese interface text uses the platform UI font and falls
   // back to the bundled Noto Sans SC where no such font exists.
   expect(
-    (await actualFonts(".reader-toc button span")).some(
+    (await actualFonts(".reader-toc-label")).some(
       (font) =>
         (font.isCustomFont && /Noto Sans SC/i.test(font.familyName)) ||
         /PingFang|Hiragino Sans|Microsoft YaHei/i.test(font.familyName),
-    ),
-  ).toBe(true);
-  await page.getByRole("button", { name: "返回书架" }).click();
-  await expect(page.locator(".shelf-progress span").first()).toBeVisible();
-  await page.evaluate(() => document.fonts.ready);
-  expect(
-    (await actualFonts(".shelf-progress span")).some(
-      (font) => font.isCustomFont && /Inter/i.test(font.familyName),
     ),
   ).toBe(true);
   expect(external).toEqual([]);
