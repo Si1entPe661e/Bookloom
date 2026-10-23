@@ -117,7 +117,7 @@ import type { ContentPosition } from "./core/media-schema";
 import { imageDimensions } from "./core/media";
 import { assetAllowedAt } from "./core/media";
 import { isTauri, pickDesktopFile, saveFile } from "./platform/files";
-import { demoText } from "./demo";
+import { listTestBooks, readTestBook } from "./platform/test-books";
 import "./styles.css";
 import "./reader.css";
 
@@ -200,6 +200,7 @@ export default function App() {
   const [rangeEnd, setRangeEnd] = useState(0);
   const [warningsAccepted, setWarningsAccepted] = useState(false);
   const [sample, setSample] = useState<Uint8Array>();
+  const [testBooks, setTestBooks] = useState<string[]>([]);
   const [visibleBlocks, setVisibleBlocks] = useState(160);
   const [dragging, setDragging] = useState(false);
   const importInput = useRef<HTMLInputElement>(null);
@@ -268,6 +269,15 @@ export default function App() {
     } catch {
       /* The workspace still stays available in memory. */
     }
+  }, []);
+  useEffect(() => {
+    let active = true;
+    void listTestBooks().then((names) => {
+      if (active && names.length) setTestBooks(names);
+    });
+    return () => {
+      active = false;
+    };
   }, []);
   useEffect(() => {
     let active = true;
@@ -859,6 +869,11 @@ export default function App() {
               : `已导入 ${next.project.chapters.length} 个章节`,
           );
       },
+    );
+  }
+  async function openTestBook(name: string) {
+    await run("正在读取测试书籍…", async () =>
+      acceptFile(name, await readTestBook(name)),
     );
   }
   function requestSwitch(action: () => void) {
@@ -1806,19 +1821,24 @@ export default function App() {
                       <option value="utf-16be">UTF-16 BE</option>
                     </select>
                   </label>
-                  <button
-                    className="demo-button"
-                    disabled={!!busy || !loaded}
-                    onClick={() => {
-                      void acceptFile(
-                        "潮汐来信（示例）.txt",
-                        new TextEncoder().encode(demoText),
-                      );
-                    }}
-                  >
-                    打开示例小说
-                    <ChevronRight size={14} />
-                  </button>
+                  {testBooks.length > 0 && (
+                    <div className="test-books">
+                      <span>测试书籍</span>
+                      {testBooks.map((name) => (
+                        <button
+                          key={name}
+                          className="test-book-button"
+                          disabled={!!busy || !loaded}
+                          onClick={() => {
+                            void openTestBook(name);
+                          }}
+                        >
+                          {name}
+                          <ChevronRight size={14} />
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </div>
             )}
@@ -2301,11 +2321,9 @@ export default function App() {
           onOpenProject={() => {
             void chooseFile("project");
           }}
-          onDemo={() => {
-            void acceptFile(
-              "潮汐来信（示例）.txt",
-              new TextEncoder().encode(demoText),
-            );
+          testBooks={testBooks}
+          onTestBook={(name) => {
+            void openTestBook(name);
           }}
           onError={readerError}
           onOpen={(id) => {

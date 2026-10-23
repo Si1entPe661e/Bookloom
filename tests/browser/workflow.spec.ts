@@ -1,6 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 import JSZip from "jszip";
-import { demoText } from "../../src/demo";
+import { novelText } from "../fixtures/novel";
 import { png } from "../fixtures/image";
 
 async function importDemo(page: Page) {
@@ -11,7 +11,7 @@ async function importDemo(page: Page) {
   await page.getByLabel("选择小说文件").setInputFiles({
     name: "示例小说.txt",
     mimeType: "text/plain",
-    buffer: Buffer.from(demoText),
+    buffer: Buffer.from(novelText),
   });
   await expect(
     page.getByRole("heading", { name: "第一章 潮声", exact: true }),

@@ -1,15 +1,15 @@
 import { expect, test, type Page } from "@playwright/test";
-import { demoText } from "../../src/demo";
+import { novelText } from "../fixtures/novel";
 
-async function openDemo(page: Page) {
+async function openNovel(page: Page) {
   await page.goto("/");
   await expect(
-    page.getByRole("button", { name: "打开示例小说" }),
+    page.getByRole("button", { name: "导入小说", exact: true }),
   ).toBeEnabled();
   await page.getByLabel("选择小说文件", { exact: true }).setInputFiles({
     name: "潮汐来信.txt",
     mimeType: "text/plain",
-    buffer: Buffer.from(demoText),
+    buffer: Buffer.from(novelText),
   });
   await expect(page.locator(".reader-document h2")).toBeVisible();
 }
@@ -30,7 +30,7 @@ async function fontStyle(page: Page, selector: string) {
 test("reading text and all interface surfaces use readable local fonts, with weight settings surviving reload", async ({
   page,
 }) => {
-  await openDemo(page);
+  await openNovel(page);
   await page.evaluate(() => document.fonts.ready);
   await page.screenshot({ path: "output/playwright/reader-fonts.png" });
   expect(await fontStyle(page, ".reader-document")).toMatchObject({
@@ -106,7 +106,7 @@ test("reading and Latin interface glyphs come from bundled fonts and keep workin
   await client.send("CSS.enable");
   // Exercise the bundled fallback even on Macs that already have WenKai installed.
   await client.send("CSS.setLocalFontsEnabled", { enabled: false });
-  await openDemo(page);
+  await openNovel(page);
   await page.evaluate(() => document.fonts.ready);
   const { root } = await client.send("DOM.getDocument");
   const actualFonts = async (selector: string) => {

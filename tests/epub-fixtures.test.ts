@@ -5,7 +5,7 @@ import { importNovel } from "../src/core/import";
 import { applyCleaning } from "../src/core/edit";
 import { generateEpub } from "../src/core/export";
 import { templates } from "../src/core/templates";
-import { demoText } from "../src/demo";
+import { novelText } from "./fixtures/novel";
 import { png } from "./fixtures/image";
 import { addImageAsset, attachIllustration } from "../src/core/media";
 import { applyStylePack, createStylePack } from "../src/core/styles";
@@ -18,7 +18,7 @@ describe.skipIf(!process.env.BOOKLOOM_EPUB_OUTPUT)(
       await mkdir(directory, { recursive: true });
       let workspace = await importNovel(
         "灯塔.txt",
-        new TextEncoder().encode(demoText),
+        new TextEncoder().encode(novelText),
       );
       workspace = await addImageAsset(
         workspace,
@@ -71,7 +71,7 @@ describe.skipIf(!process.env.BOOKLOOM_EPUB_OUTPUT)(
         await mkdir(directory, { recursive: true });
         const { project } = await importNovel(
           "潮汐来信（示例）.txt",
-          new TextEncoder().encode(demoText),
+          new TextEncoder().encode(novelText),
         );
         const cleaned = applyCleaning(project);
         cleaned.templateId = template.id;

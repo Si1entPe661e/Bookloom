@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { demoText } from "../../src/demo";
+import { novelText } from "../fixtures/novel";
 import { importNovel } from "../../src/core/import";
 import JSZip from "jszip";
 
@@ -55,7 +55,7 @@ test("shelf retains multiple books, filters, searches, and resumes a bookmarked 
   await page.getByRole("button", { name: "添加书签", exact: true }).click();
   await page.getByRole("button", { name: "返回书架", exact: true }).click();
   await expect(page.locator(".shelf-book")).toHaveCount(1);
-  await upload(page, demoText, "海边旧事.txt");
+  await upload(page, novelText, "海边旧事.txt");
   await page.getByRole("button", { name: "返回书架", exact: true }).click();
   await expect(page.locator(".shelf-book")).toHaveCount(2);
   await page.getByLabel("搜索书架").fill("潮汐");
@@ -181,7 +181,7 @@ test("pagination, reflow, search, keyboard navigation, focus, and narrow layouts
 test("text selection saves highlights and editable notes, exports them, and deletes them after recovery", async ({
   page,
 }, info) => {
-  await start(page, demoText);
+  await start(page, novelText);
   const paragraph = page
     .locator(".reader-document [data-reader-block]")
     .first();
@@ -234,7 +234,7 @@ test("EPUB books open in the reader and removing the active book does not resurr
 }) => {
   const workspace = await importNovel(
     "EPUB样本.txt",
-    new TextEncoder().encode(demoText),
+    new TextEncoder().encode(novelText),
   );
   const zip = new JSZip();
   zip.file("mimetype", "application/epub+zip");
@@ -296,9 +296,9 @@ test("separate pages of one long paragraph keep separate bookmarks and restore t
 test("an edit immediately followed by switching books remains in the shelf snapshot", async ({
   page,
 }) => {
-  await start(page, demoText, "第一本.txt");
+  await start(page, novelText, "第一本.txt");
   await page.getByRole("button", { name: "返回书架" }).click();
-  await upload(page, demoText, "第二本.txt");
+  await upload(page, novelText, "第二本.txt");
   await page.getByRole("button", { name: "创作" }).click();
   await page.getByLabel("更多操作").click();
   await page.getByRole("button", { name: "编辑", exact: true }).click();

@@ -32,7 +32,8 @@ export default function Library({
   onImport,
   onOpenProject,
   onOpen,
-  onDemo,
+  testBooks,
+  onTestBook,
   onError,
   onRemove,
 }: {
@@ -45,7 +46,8 @@ export default function Library({
   onImport: () => void;
   onOpenProject: () => void;
   onOpen: (id: string) => void;
-  onDemo: () => void;
+  testBooks: string[];
+  onTestBook: (name: string) => void;
   onError: (message: string) => void;
   onRemove: (id: string) => Promise<void>;
 }) {
@@ -166,7 +168,17 @@ export default function Library({
           >
             <MenuItem onSelect={onImport}>导入 TXT / EPUB…</MenuItem>
             <MenuItem onSelect={onOpenProject}>打开 Bookloom 项目…</MenuItem>
-            <MenuItem onSelect={onDemo}>打开示例小说</MenuItem>
+            {testBooks.length > 0 && (
+              <>
+                <MenuDivider />
+                <MenuSection>测试书籍</MenuSection>
+                {testBooks.map((name) => (
+                  <MenuItem key={name} onSelect={() => onTestBook(name)}>
+                    {name}
+                  </MenuItem>
+                ))}
+              </>
+            )}
             <MenuDivider />
             <MenuSection>TXT 编码</MenuSection>
             {(
@@ -318,13 +330,6 @@ export default function Library({
                 >
                   <Plus size={17} />
                   导入小说
-                </button>
-                <button
-                  className="reader-text-button"
-                  onClick={onDemo}
-                  disabled={disabled}
-                >
-                  打开示例小说
                 </button>
               </div>
             )}

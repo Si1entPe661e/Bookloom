@@ -1,5 +1,5 @@
-// Original demonstration text, bundled solely to exercise the bookmaking workflow.
-export const demoText = `第一卷 海边
+// Short synthetic novel for automated tests that cannot rely on the local test_books folder.
+export const novelText = `第一卷 海边
 第一章 潮声
 　　傍晚，林遥在旧码头捡到了一只铁盒。盒盖上的蓝漆已经剥落，边缘却擦得很干净。她把它放在膝上，听见里面有纸张轻轻滑动的声音。
 　　潮水正慢慢上涨。渔船一艘接一艘回到港口，船头的灯在水里拖出细长的影子。远处有人喊她的名字，她没有立刻回头。
