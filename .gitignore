@@ -21,3 +21,4 @@ output/diagrams/
 
 .playwright-mcp/
 output/layout-live/
+.claude/
