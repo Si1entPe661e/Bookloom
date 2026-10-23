@@ -32,6 +32,7 @@ Bookloom 是面向个人使用的开源小说阅读与创作工具，计划适�
 | [阅读器与本地书架](18-reader-and-library.md) | Readest 参考、阅读功能、本地记录与验证 |
 | [自动创作与精简界面](19-automatic-creation.md) | 分层理解、独立生图与检查、缓存、位置边界及验证范围 |
 | [排版方案](20-layout-plans.md) | 精排参考、模型方案、原文校验与真实书籍验证 |
+| [阅读引擎与 EPUB 兼容](21-reader-engine-and-epub-compatibility.md) | foliate-js 阅读、原书与成品显示、Calibre 式导出兼容与验证 |
 | [待办](TODO.md) | 已确定方向、留待后续实现的事项 |
 
 ## 当前设计原则

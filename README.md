@@ -36,11 +36,11 @@ npm run test:books          # 使用本机 test_books/ 中的两本长篇验证�
 
 ## 阅读
 
-导入 TXT／EPUB 即可阅读，书籍保存在本地书架。界面按 Readest 的布局组织：书架顶部是搜索栏、「＋」添加书籍和「⋯」视图菜单；阅读时左侧栏显示书籍、目录、笔记和书签，指针移到页面顶部或底部时出现工具栏和进度条。宽屏支持双页，窄屏自动单页。「Aa」阅读设置分为字体、布局、颜色三页，即时预览，提供 Readest 的 11 种配色。界面使用 Inter 与系统中文字体（缺少时使用随附的 Noto 黑体），阅读正文默认霞鹜文楷屏幕版 22px。
+导入 TXT／EPUB 即可阅读，书籍保存在本地书架。界面按 Readest 的布局组织：书架顶部是搜索栏、「＋」添加书籍和「⋯」视图菜单；阅读时左侧栏显示书籍、目录、笔记和书签，指针移到页面顶部或底部时出现工具栏和进度条。宽屏支持双页，窄屏自动单页。正文由 Readest 的渲染引擎 foliate-js 显示 EPUB 本身：导入的 EPUB 保留原书的样式、图片、封面和注释，TXT 与制作过的书显示 Bookloom 导出的同一个 EPUB。「Aa」阅读设置分为字体、布局、颜色三页，即时预览，提供 Readest 的 11 种配色；书籍自带的字体、版式和颜色优先，可用「覆盖书籍字体／版面布局／书籍颜色」改用阅读器设置。界面使用 Inter 与系统中文字体（缺少时使用随附的 Noto 黑体），阅读器字体默认霞鹜文楷屏幕版 22px。
 
 选中文字后可高亮或写笔记，侧栏集中查看书签与笔记，笔记可导出 Markdown。`←/→`、`PageUp/PageDown` 翻页，空格向后翻页，`Shift+空格` 向前翻页，`B` 加书签，`F` 专注阅读，`Esc` 退出专注，`⌘/Ctrl+F` 搜索全书。输入框中保留正常文本操作。
 
-书架和每本项目快照保存在当前安装或浏览器的 IndexedDB，阅读记录和阅读偏好保存在 localStorage，重启后可恢复。阅读记录暂不随 `.bookloom` 项目迁移；备份使用项目文件和单独的笔记导出。EPUB 仍按现有导入规则重新排版正文，原文件中的图片和复杂版式尚未保真接入。实现与检查见 [阅读器实施记录](design/18-reader-and-library.md)。
+书架和每本项目快照保存在当前安装或浏览器的 IndexedDB，阅读记录和阅读偏好保存在 localStorage，重启后可恢复。阅读记录暂不随 `.bookloom` 项目迁移；备份使用项目文件和单独的笔记导出。导入的 EPUB 在制作前按原书显示；制作时正文仍按导入规则重排，原书图片不进入成品。导出的 EPUB 参照 Calibre 加入 EPUB 2 兼容结构（NCX、guide、封面页、按大小拆分）。实现与检查见 [阅读器实施记录](design/18-reader-and-library.md) 与 [阅读引擎与 EPUB 兼容](design/21-reader-engine-and-epub-compatibility.md)。
 
 ## 创作
 
@@ -85,7 +85,7 @@ npm run validate:epub -- /absolute/path/to/epubcheck.jar output/real-books
 
 测试检查 TXT 的每个非空原文行、EPUB 原目录与正文段落，并重新导入全书和样章核对内容。输出文件与统计位于 `output/real-books/`。输入目录可通过 `npm run test:books -- /path/to/test_books` 指定；普通测试和 CI 使用自建的精简回归数据，不依赖本地小说文件。
 
-`sample_projects/Readest/` 保存阅读器界面与交互参考，`sample_projects/Sigil/` 保存 EPUB 编辑经验参考。产品重点是快速制作精排书，参考范围和处理思路见 [参考项目与真实书籍验证](design/09-reference-and-real-book-tests.md)。这两个本地资料目录与测试成品不进入 Git 提交。
+`sample_projects/Readest/` 保存阅读器界面与交互参考，`sample_projects/Sigil/` 保存 EPUB 编辑经验参考，`sample_projects/calibre/` 保存 EPUB 输出与检查的兼容做法参考。产品重点是快速制作精排书，参考范围和处理思路见 [参考项目与真实书籍验证](design/09-reference-and-real-book-tests.md)。这两个本地资料目录与测试成品不进入 Git 提交。
 
 ## 当前边界
 

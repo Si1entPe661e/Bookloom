@@ -26,7 +26,8 @@ EPUB 原来的图片与复杂版式暂不随重新排版成品输出。导入记
 | [Tauri 2](https://v2.tauri.app/) | 支持目标桌面平台，复用系统 WebView；原生文件操作使用官方 dialog、fs 插件，权限围绕用户选择的文件 |
 | React、TypeScript、Vite | 常见桌面 WebView 开发工具；类型检查和构建共用前端工程；不引入重型状态管理 |
 | [EPUB.js](https://github.com/futurepress/epub.js) | 复用实际应用中的 EPUB 解析和阅读引擎；只在需要导入／阅读时加载；旧 XML 依赖使用修复版本覆盖并验证兼容性 |
-| [epub-gen-memory](https://github.com/cpiber/epub-gen-memory) | 复用已有 EPUB 生成引擎与 XHTML、导航模板，支持浏览器；维护节奏较慢，独立规范校验纳入回归；导出适配层移除虚构版权声明、空元数据，并确保 mimetype 按规范存储 |
+| [epub-gen-memory](https://github.com/cpiber/epub-gen-memory) | 2026-10-23 前的 EPUB 生成引擎。为加入 Calibre 式兼容结构并提速，已改为 Bookloom 直接打包，见[阅读引擎与 EPUB 兼容](21-reader-engine-and-epub-compatibility.md) |
+| [foliate-js](https://github.com/readest/foliate-js) | 2026-10-23 起的阅读引擎，与 Readest 使用同一版本；修正一处视图保留问题（`patches/`） |
 | [JSZip](https://github.com/Stuk/jszip) | EPUB 库已有的 ZIP 依赖，同时复用到本地项目打包，不另建压缩层 |
 | [idb-keyval](https://github.com/jakearchibald/idb-keyval) | 少量结构化草稿持久化，保留原始二进制；序列化写入避免旧草稿覆盖新版本 |
 | Zod | 对打开的项目做版本、结构、内容位置和身份校验；对用户显示可理解的文件错误 |
