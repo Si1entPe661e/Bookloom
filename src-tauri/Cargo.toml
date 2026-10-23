@@ -3,6 +3,7 @@ name = "bookloom"
 version = "0.1.0"
 description = "A local novel bookmaking studio"
 authors = ["Bookloom contributors"]
+license = "AGPL-3.0-or-later"
 edition = "2021"
 
 [lib]

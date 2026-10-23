@@ -6,7 +6,7 @@
 
 ## 阅读引擎
 
-阅读器改用 Readest 的渲染引擎 [foliate-js](https://github.com/readest/foliate-js)（MIT），固定在 Readest 当前使用的提交 `a1319f4`，从 GitHub 压缩包安装。Readest 本身是 AGPL-3.0，Bookloom 是 MIT，因此界面与交互按 Readest 的做法重写，没有复制其源码。
+阅读器改用 Readest 的渲染引擎 [foliate-js](https://github.com/readest/foliate-js)（MIT），固定在 Readest 当前使用的提交 `a1319f4`，从 GitHub 压缩包安装。本轮界面与交互按 Readest 的做法重写，没有复制其源码。同日起 Bookloom 改为 AGPL-3.0-or-later，与 Readest 相同，之后可以直接复用 Readest 的代码，复用时保留其版权与许可声明。
 
 - 读者看到的是 EPUB 文件本身。导入的 EPUB 保持出版排版：自带样式、图片、封面、字体、作者、多级目录和注释都按原书显示。TXT 与已经制作过的书（排版方案、模板或风格、已审阅插图或封面、改过的正文）显示 Bookloom 导出的同一个 EPUB，与成品一致。规则见 `src/core/reader-book.ts` 的 `readerEdition`。
 - 沿用 Readest 的阅读方式：单／双页与滚动、页面左右三分之一点击翻页、滚轮翻页、键盘翻页、目录树（卷可折叠、当前章自动展开）、边看边搜的全书搜索、书签、五色高亮及底色／下划线／波浪线三种样式、笔记、注释弹窗、点图查看大图、章节剩余页数与全书进度。
