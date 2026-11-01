@@ -406,59 +406,122 @@ describe("创作的原文边界和缓存", () => {
     expect(f.image).toHaveBeenCalledTimes(1);
     expect(f.get().project.illustrations).toHaveLength(1);
   });
-  it("原文依据必须逐字匹配，人物外貌与状态不能串用", async () => {
+  it("原文依据按引文逐字定位，偏移量错误时纠正，编造的引文只丢弃该条", async () => {
     const f = await fixture(),
-      slices = bookSlices(f.get().project)[0];
-    expect(() =>
-      validateCreationOutput(
-        "read",
-        {
-          observations: [
-            {
-              subject: "林舟",
-              category: "appearance",
-              key: "eyes",
-              detail: "蓝眼睛",
-              storyTime: null,
-              evidence: [
-                {
-                  blockId: slices[0].blockId,
-                  start: 0,
-                  quote: "林舟有一双蓝色眼睛。",
-                },
-              ],
-            },
-          ],
-        },
-        slices,
-        [],
-      ),
-    ).toThrow("依据与原文不符");
+      p = f.get().project,
+      slices = bookSlices(p)[0];
+    const [first, second] = p.chapters[0].blocks;
+    const eyes = slices.find((s) => s.blockId === first.id)!,
+      coat = slices.find((s) => s.blockId === second.id)!;
+    const eyesQuote = first.text.slice(3, 7),
+      coatQuote = second.text.slice(4, 9);
+    const observation = (
+      detail: string,
+      evidence: { blockId: string; start: number; quote: string }[],
+    ) => ({
+      subject: "林舟",
+      category: "appearance" as const,
+      key: "eyes",
+      detail,
+      storyTime: null,
+      evidence,
+    });
+    const output = validateCreationOutput(
+      "read",
+      {
+        observations: [
+          // The model counted the offset wrong; the quote is in the text.
+          observation("a", [
+            { blockId: first.id, start: 40, quote: eyesQuote },
+          ]),
+          // The quote is real but sits in another paragraph.
+          observation("b", [{ blockId: first.id, start: 0, quote: coatQuote }]),
+          observation("c", [
+            { blockId: first.id, start: 0, quote: "林舟有一双蓝色眼睛。" },
+          ]),
+        ],
+      },
+      slices,
+      [],
+    ) as { observations: { detail: string; evidence: unknown[] }[] };
+    expect(output.observations.map((o) => o.detail)).toEqual(["a", "b"]);
+    expect(output.observations[0].evidence).toEqual([
+      {
+        blockId: first.id,
+        start: eyes.start + eyes.text.indexOf(eyesQuote),
+        quote: eyesQuote,
+      },
+    ]);
+    expect(output.observations[1].evidence).toEqual([
+      {
+        blockId: second.id,
+        start: coat.start + coat.text.indexOf(coatQuote),
+        quote: coatQuote,
+      },
+    ]);
     await runCreation(f.options, f.hooks);
     const allowed = observationsAt(f.get().project, f.options.boundaries[0]);
-    const state = allowed.find((o) => o.category === "state")!;
-    expect(() =>
-      validateCreationOutput(
-        "scene",
-        {
-          composition: "码头",
-          style: "水彩",
-          sourceIds: [state.id],
-          characters: [
-            {
-              subject: "林舟",
-              depiction: "外套",
-              appearanceSourceIds: [state.id],
-              stateSourceIds: [],
-            },
-          ],
-        },
-        [],
-        allowed,
-      ),
-    ).toThrow("外貌依据不一致");
+    const state = allowed.find((o) => o.category === "state")!,
+      looks = allowed.find((o) => o.category === "appearance")!;
+    // Models cite paragraph IDs or the wrong kind of observation; those
+    // citations are dropped and the passage's own states are added, rather
+    // than stopping the whole run.
+    const design = validateCreationOutput(
+      "scene",
+      {
+        composition: "码头",
+        style: "水彩",
+        sourceIds: [state.id, state.evidence[0].blockId, "future-secret"],
+        characters: [
+          {
+            subject: "林舟",
+            depiction: "外套",
+            appearanceSourceIds: [
+              state.id,
+              looks.id,
+              looks.evidence[0].blockId,
+            ],
+            stateSourceIds: [],
+          },
+        ],
+      },
+      bookSlices(f.get().project)[0],
+      allowed,
+    ) as {
+      sourceIds: string[];
+      characters: { appearanceSourceIds: string[]; stateSourceIds: string[] }[];
+    };
+    expect(design.sourceIds).toEqual([state.id]);
+    expect(design.characters[0].appearanceSourceIds).toEqual([looks.id]);
+    expect(design.characters[0].stateSourceIds).toEqual([state.id]);
+    // A note keeps only its permitted sources; one with none is dropped.
+    const notes = validateCreationOutput(
+      "context",
+      {
+        notes: [
+          {
+            subject: state.subject,
+            category: state.category,
+            detail: state.detail,
+            sourceIds: [state.id, "x"],
+          },
+          {
+            subject: state.subject,
+            category: state.category,
+            detail: "无依据",
+            sourceIds: ["x"],
+          },
+        ],
+      },
+      [],
+      allowed,
+    ) as { notes: { detail: string; sourceIds: string[] }[] };
+    expect(notes.notes.map((n) => [n.detail, n.sourceIds])).toEqual([
+      [state.detail, [state.id]],
+    ]);
     const unsafe = {
-      ...f.get().project.creation.records.find((r) => r.role === "book")!,
+      ...f.get().project.creation.records.find((r) => r.role === "read")!,
+      role: "book" as const,
     };
     unsafe.result = {
       notes: [

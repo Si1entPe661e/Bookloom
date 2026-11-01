@@ -254,63 +254,85 @@ export function validateCreationOutput(
   const result = parsed.data;
   if (role === "read") {
     const output = readingOutputSchema.parse(result);
-    for (const observation of output.observations)
-      for (const e of observation.evidence) {
-        if (
-          !slices.some(
-            (s) =>
-              s.blockId === e.blockId &&
-              e.start >= s.start &&
-              e.start + e.quote.length <= s.start + s.text.length &&
-              s.text.slice(
-                e.start - s.start,
-                e.start - s.start + e.quote.length,
-              ) === e.quote,
-          )
-        )
-          throw new Error("分析依据与原文不符，结果未采用。");
+    // Models quote reliably but count offsets poorly, so each quote is found
+    // in the supplied text: the claimed paragraph first, nearest the claimed
+    // offset. A quote absent from the text drops only its observation.
+    const locate = (e: { blockId: string; start: number; quote: string }) => {
+      let best: { blockId: string; start: number } | undefined,
+        distance = Infinity;
+      for (const sameBlock of [true, false]) {
+        for (const s of slices) {
+          if ((s.blockId === e.blockId) !== sameBlock) continue;
+          for (
+            let at = s.text.indexOf(e.quote);
+            at >= 0;
+            at = s.text.indexOf(e.quote, at + 1)
+          ) {
+            const d = Math.abs(s.start + at - e.start);
+            if (d < distance) {
+              best = { blockId: s.blockId, start: s.start + at };
+              distance = d;
+            }
+          }
+        }
+        if (best) return { ...best, quote: e.quote };
       }
-    return output;
+      return undefined;
+    };
+    return {
+      observations: output.observations.flatMap((o) => {
+        const evidence = o.evidence.flatMap((e) => locate(e) || []);
+        return evidence.length ? [{ ...o, evidence }] : [];
+      }),
+    };
   }
   const ids = new Map(allowed.map((o) => [o.id, o]));
-  const assertIds = (refs: string[]) => {
-    if (refs.some((id) => !ids.has(id)))
-      throw new Error("结果引用了范围之外的信息，已停止制作。");
-  };
-  if ("notes" in result) result.notes.forEach((n) => assertIds(n.sourceIds));
-  if ("composition" in result) {
-    assertIds(result.sourceIds);
-    for (const c of result.characters) {
-      assertIds([...c.appearanceSourceIds, ...c.stateSourceIds]);
-      for (const id of c.appearanceSourceIds)
-        if (
-          ids.get(id)?.category !== "appearance" ||
-          ids.get(id)?.subject !== c.subject
-        )
-          throw new Error("人物外貌依据不一致，已停止制作。");
-      for (const id of c.stateSourceIds)
-        if (
-          ids.get(id)?.category !== "state" ||
-          ids.get(id)?.subject !== c.subject
-        )
-          throw new Error("人物状态依据不一致，已停止制作。");
-      const localStates = allowed.filter(
-        (o) =>
-          o.subject === c.subject &&
-          o.category === "state" &&
-          o.evidence.some((e) =>
-            slices.some(
-              (s) =>
-                s.blockId === e.blockId &&
-                e.start >= s.start &&
-                e.start + e.quote.length <= s.start + s.text.length,
+  // Models sometimes cite paragraph IDs or the wrong kind of observation.
+  // Only permitted observations of the right kind are kept as citations; the
+  // model saw nothing outside the permitted material, so its text stays safe.
+  const known = (refs: string[], fits = (_: Observation) => true) => [
+    ...new Set(refs.filter((id) => ids.has(id) && fits(ids.get(id)!))),
+  ];
+  if ("notes" in result)
+    return {
+      notes: result.notes.flatMap((n) => {
+        const sourceIds = known(n.sourceIds);
+        return sourceIds.length ? [{ ...n, sourceIds }] : [];
+      }),
+    };
+  if ("composition" in result)
+    return {
+      ...result,
+      sourceIds: known(result.sourceIds),
+      characters: result.characters.map((c) => {
+        const of = (category: string) => (o: Observation) =>
+          o.category === category && o.subject === c.subject;
+        // States the passage itself states for this person are always cited,
+        // so the image check compares against them.
+        const local = allowed.filter(
+          (o) =>
+            of("state")(o) &&
+            o.evidence.some((e) =>
+              slices.some(
+                (s) =>
+                  s.blockId === e.blockId &&
+                  e.start >= s.start &&
+                  e.start + e.quote.length <= s.start + s.text.length,
+              ),
             ),
-          ),
-      );
-      if (localStates.some((o) => !c.stateSourceIds.includes(o.id)))
-        throw new Error("场景人物状态未完整引用，已停止制作。");
-    }
-  }
+        );
+        return {
+          ...c,
+          appearanceSourceIds: known(c.appearanceSourceIds, of("appearance")),
+          stateSourceIds: [
+            ...new Set([
+              ...known(c.stateSourceIds, of("state")),
+              ...local.map((o) => o.id),
+            ]),
+          ],
+        };
+      }),
+    };
   return result;
 }
 export async function creationKey(
