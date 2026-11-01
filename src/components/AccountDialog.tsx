@@ -5,6 +5,8 @@ import {
   cancelCodexLogin,
   connectCodex,
   loginCodex,
+  logoutCodex,
+  planLabel,
   usageLabel,
   type CodexConnection,
 } from "../platform/codex";
@@ -25,6 +27,7 @@ export default function AccountDialog({
   const [busy, setBusy] = useState("");
   const [message, setMessage] = useState("");
   const [loginId, setLoginId] = useState<string>();
+  const signedIn = connection?.accountType === "chatgpt";
   async function connect() {
     setBusy("正在连接…");
     setMessage("");
@@ -56,6 +59,19 @@ export default function AccountDialog({
       setBusy("");
     }
   }
+  async function logout() {
+    setBusy("正在退出登录…");
+    setMessage("");
+    try {
+      await logoutCodex();
+      onConnection(await connectCodex(path));
+      setMessage("已退出登录。");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "退出登录失败。");
+    } finally {
+      setBusy("");
+    }
+  }
   async function cancelLogin() {
     if (!loginId) return;
     setBusy("正在取消登录…");
@@ -75,9 +91,14 @@ export default function AccountDialog({
     <Dialog title="账户与模型" onClose={onClose}>
       <div className="dialog-body account-body">
         <div className="account-heading">
-          <h3>ChatGPT</h3>
+          <div>
+            <h3>ChatGPT</h3>
+            {signedIn && connection.email && (
+              <p className="account-email">{connection.email}</p>
+            )}
+          </div>
           <span>
-            {connection?.accountType === "chatgpt" ? "已登录" : "未登录"}
+            {signedIn ? planLabel(connection.plan) || "已登录" : "未登录"}
           </span>
         </div>
         {!isTauri() ? (
@@ -105,13 +126,22 @@ export default function AccountDialog({
                 {busy ? <LoaderCircle size={15} className="spin" /> : null}
                 {connection ? "刷新连接" : "连接 ChatGPT"}
               </button>
-              {connection && connection.accountType !== "chatgpt" && (
+              {connection && !signedIn && (
                 <button
                   className="secondary-button"
                   disabled={!!busy}
                   onClick={() => void login()}
                 >
                   登录 ChatGPT
+                </button>
+              )}
+              {signedIn && (
+                <button
+                  className="secondary-button"
+                  disabled={!!busy}
+                  onClick={() => void logout()}
+                >
+                  退出登录
                 </button>
               )}
             </div>
@@ -133,7 +163,7 @@ export default function AccountDialog({
           <div>
             <dt>文本分析</dt>
             <dd>
-              {connection?.accountType === "chatgpt"
+              {signedIn
                 ? connection.verifiedTextModels?.length
                   ? "已验证文本分析"
                   : "可提交分析 · 首次使用待验证"
@@ -145,7 +175,9 @@ export default function AccountDialog({
             <dd>
               {connection?.verifiedImageModels?.length
                 ? "已验证图片返回"
-                : "首次使用待验证"}
+                : connection?.plan === "free"
+                  ? "免费版不可用"
+                  : "首次使用待验证"}
             </dd>
           </div>
           <div>

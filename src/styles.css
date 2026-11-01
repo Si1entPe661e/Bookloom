@@ -1788,6 +1788,12 @@ svg {
 .account-heading span {
   color: var(--muted);
 }
+.account-email {
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
 .account-body details {
   margin: 18px 0;
 }

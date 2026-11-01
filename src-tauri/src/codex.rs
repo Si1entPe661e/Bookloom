@@ -103,6 +103,9 @@ pub struct CodexState(pub Mutex<Option<Arc<Client>>>);
 pub struct Connection {
     pub executable: String,
     pub account_type: Option<String>,
+    // Shown so the user can tell which ChatGPT account and plan is signed in.
+    pub email: Option<String>,
+    pub plan: Option<String>,
     pub models: Vec<Model>,
     pub advertised_image_generation: Option<bool>,
     pub rate_limits: Option<Value>,
@@ -543,7 +546,11 @@ impl Client {
                         let _ = reply.send(result);
                     }
                 } else if message["method"] == "account/login/completed" {
-                    *client.login_result.lock().await = message["params"]["success"].as_bool();
+                    let success = message["params"]["success"].as_bool();
+                    *client.login_result.lock().await = success;
+                    if success == Some(true) {
+                        client.stop_workers().await;
+                    }
                 } else if let Some(thread_id) = message["params"]["threadId"].as_str() {
                     if let Some(sender) = client.events.lock().await.get(thread_id) {
                         let _ = sender.send(message);
@@ -628,6 +635,16 @@ impl Client {
     async fn stop(&self) {
         let _ = self.child.lock().await.kill().await;
         let _ = std::fs::remove_dir_all(&self.directory);
+    }
+    // Worker processes keep the account they started with, so a change of
+    // account stops them; the next request starts them under the new one.
+    async fn stop_workers(&self) {
+        for slot in [&self.image_client, &self.reading_client] {
+            let worker = slot.lock().await.take();
+            if let Some(worker) = worker {
+                worker.stop().await;
+            }
+        }
     }
 }
 
@@ -718,8 +735,11 @@ pub async fn connect(
     } else {
         None
     };
+    let text = |key: &str| account["account"][key].as_str().map(str::to_owned);
     let response = Connection {
         executable: client.path.clone(),
+        email: text("email"),
+        plan: text("planType"),
         account_type,
         models,
         advertised_image_generation: advertised,
@@ -755,6 +775,20 @@ pub async fn login(state: &CodexState) -> Result<Value, BridgeError> {
         ));
     }
     Ok(json!({"authUrl": url, "loginId": result["loginId"]}))
+}
+
+// Signs the ChatGPT account out of Bookloom's credential store, so another
+// account can sign in.
+pub async fn logout(state: &CodexState) -> Result<(), BridgeError> {
+    let client = client(state).await?;
+    let _guard = client
+        .analysis_lock
+        .try_lock()
+        .map_err(|_| BridgeError::new("busy", "请等待或取消当前分析后再退出登录。"))?;
+    client.call("account/logout", json!({})).await?;
+    *client.login_result.lock().await = None;
+    client.stop_workers().await;
+    Ok(())
 }
 
 pub async fn cancel_login(state: &CodexState, login_id: String) -> Result<(), BridgeError> {

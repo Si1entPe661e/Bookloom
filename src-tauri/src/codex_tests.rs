@@ -41,6 +41,57 @@ impl Drop for Fixture {
 }
 
 #[tokio::test]
+async fn signing_out_lets_another_account_sign_in_and_restarts_workers() {
+    let fixture = Fixture::new("image");
+    let state = CodexState::default();
+    let draw = || {
+        generate(
+            &state,
+            "image-request".into(),
+            "fixture-model".into(),
+            "Draw one character".into(),
+            vec![],
+        )
+    };
+    let connection = connect(&state, Some(fixture.executable.clone()))
+        .await
+        .unwrap();
+    assert_eq!(connection.email.as_deref(), Some("reader@example.com"));
+    assert_eq!(connection.plan.as_deref(), Some("plus"));
+    draw().await.unwrap();
+
+    logout(&state).await.unwrap();
+    let signed_out = connect(&state, Some(fixture.executable.clone()))
+        .await
+        .unwrap();
+    assert!(signed_out.account_type.is_none() && signed_out.plan.is_none());
+    assert_eq!(draw().await.err().unwrap().code, "notAuthenticated");
+
+    login(&state).await.unwrap();
+    assert_eq!(
+        connect(&state, Some(fixture.executable.clone()))
+            .await
+            .unwrap()
+            .account_type
+            .as_deref(),
+        Some("chatgpt")
+    );
+    draw().await.unwrap();
+    // An image process keeps the account it started with: signing out and
+    // signing in each start the next request on a new one.
+    let image_processes = fixture
+        .calls()
+        .iter()
+        .filter_map(|c| c["argv"].as_array())
+        .filter(|argv| {
+            argv.windows(2)
+                .any(|w| w[0] == "--enable" && w[1] == "image_generation")
+        })
+        .count();
+    assert_eq!(image_processes, 3);
+    client(&state).await.unwrap().stop().await;
+}
+#[tokio::test]
 async fn refresh_does_not_destroy_pending_browser_login() {
     let fixture = Fixture::new("login");
     let state = CodexState::default();

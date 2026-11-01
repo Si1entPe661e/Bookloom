@@ -3,6 +3,8 @@ import base64, json, pathlib, sys
 logged = False
 active = False
 calls = pathlib.Path(__file__).with_suffix('.calls')
+# Shared by every process of the fixture, like the system credential store.
+signed_out = pathlib.Path(__file__).with_suffix('.signedout')
 with calls.open('a') as log:
     log.write(json.dumps({'argv': sys.argv[1:]}) + '\n')
 def emit(value):
@@ -44,14 +46,19 @@ for line in sys.stdin:
         for feature in ['shell_tool','unified_exec','plugins','apps','hooks','browser_use','multi_agent']:
             assert feature in sys.argv
     elif method == 'account/read':
-        account_type = 'apiKey' if MODE == 'api' else 'chatgpt' if logged or MODE not in ['login','login-fail'] else None
-        result = {'account': {'type':account_type} if account_type else None}
+        account_type = None if signed_out.exists() else 'apiKey' if MODE == 'api' else 'chatgpt' if logged or MODE not in ['login','login-fail'] else None
+        account = {'type':'chatgpt','email':'reader@example.com','planType':'plus'} if account_type == 'chatgpt' else {'type':account_type}
+        result = {'account': account if account_type else None}
+    elif method == 'account/logout':
+        signed_out.touch()
     elif method == 'model/list':
         result = {'data':[{'model':'fixture-model','displayName':'Fixture','isDefault':True,'supportedReasoningEfforts':[]}]}
     elif method == 'modelProvider/capabilities/read':
         result = {'imageGeneration':True}
     elif method == 'account/login/start':
         logged = MODE != "login-fail"
+        if logged:
+            signed_out.unlink(missing_ok=True)
         result = {'loginId':'fixture-login','authUrl':'https://auth.openai.com/fixture'}
     elif method == 'config/read':
         if MODE == 'oversized':
@@ -86,8 +93,8 @@ for line in sys.stdin:
         emit({'id':request['id'],'error':{'code':-1,'message':'private-token-fixture'}})
         continue
     emit({'id':request['id'],'result':result})
-    if method == 'account/login/start' and MODE == 'login-fail':
-        notification('account/login/completed', {'success':False, 'error':'private credential fixture'})
+    if method == 'account/login/start':
+        notification('account/login/completed', {'success':False, 'error':'private credential fixture'} if MODE == 'login-fail' else {'success':True})
     if method == 'turn/start':
         if MODE == 'die':
             sys.exit(0)

@@ -158,6 +158,8 @@ describe("refreshing the Codex connection", () => {
   const base = {
     executable: "/opt/homebrew/bin/codex",
     accountType: "chatgpt",
+    email: "reader@example.com",
+    plan: "free",
     models: [],
     advertisedImageGeneration: true,
     rateLimits: null,
@@ -175,6 +177,18 @@ describe("refreshing the Codex connection", () => {
         rateLimits: [{ name: null, primary: null, secondary: null }],
       }).verifiedImageModels,
     ).toEqual(["image-model"]);
+  });
+  it("starts over when another account signs in", () => {
+    // A model verified on one account may be unavailable on another plan.
+    for (const change of [
+      { email: "other@example.com" },
+      { plan: "plus" },
+      { accountType: null, email: null, plan: null },
+    ])
+      expect(refreshConnection(verified, { ...base, ...change })).toEqual({
+        ...base,
+        ...change,
+      });
   });
   it("starts over when the CLI or account type changes", () => {
     expect(

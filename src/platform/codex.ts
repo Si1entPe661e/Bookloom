@@ -12,6 +12,8 @@ const windowSchema = z
 export const connectionSchema = z.object({
   executable: z.string(),
   accountType: z.string().nullable(),
+  email: z.string().nullish(),
+  plan: z.string().nullish(),
   models: z.array(
     z.object({
       id: z.string(),
@@ -88,14 +90,16 @@ async function call<T>(
     );
   }
 }
-// A refreshed connection keeps the models already verified for the same CLI and account type.
+// A refreshed connection keeps the models already verified for the same CLI and account.
 export function refreshConnection(
   previous: CodexConnection | undefined,
   next: CodexConnection,
 ): CodexConnection {
   if (
     previous?.executable !== next.executable ||
-    previous.accountType !== next.accountType
+    previous.accountType !== next.accountType ||
+    (previous.email ?? null) !== (next.email ?? null) ||
+    (previous.plan ?? null) !== (next.plan ?? null)
   )
     return next;
   const merged = (a?: string[], b?: string[]) =>
@@ -115,6 +119,9 @@ export async function connectCodex(path?: string) {
 }
 export async function loginCodex() {
   return z.object({ loginId: z.string() }).parse(await call("codex_login"));
+}
+export async function logoutCodex() {
+  await call("codex_logout");
 }
 export async function cancelCodexLogin(loginId: string) {
   await call("codex_cancel_login", { loginId });
@@ -165,6 +172,21 @@ export async function runCodexAnalysis(
           totalTokens: numeric("totalTokens"),
         };
   return { ...result, usage };
+}
+const PLANS: Record<string, string> = {
+  free: "免费版",
+  go: "Go",
+  plus: "Plus",
+  pro: "Pro",
+  prolite: "Pro Lite",
+  team: "Team",
+  business: "Business",
+  enterprise: "Enterprise",
+  edu: "Edu",
+};
+// The ChatGPT plan as users know it; unfamiliar internal plan names are not shown.
+export function planLabel(plan: string | null | undefined) {
+  return (plan && PLANS[plan]) || null;
 }
 export function usageLabel(connection?: CodexConnection) {
   const buckets = connection?.rateLimits;

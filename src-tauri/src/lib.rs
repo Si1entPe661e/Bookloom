@@ -27,6 +27,12 @@ async fn codex_login(
     Ok(serde_json::json!({"loginId": login["loginId"]}))
 }
 #[tauri::command]
+async fn codex_logout(
+    state: tauri::State<'_, codex::CodexState>,
+) -> Result<(), codex::BridgeError> {
+    codex::logout(&state).await
+}
+#[tauri::command]
 async fn codex_cancel_login(
     state: tauri::State<'_, codex::CodexState>,
     login_id: String,
@@ -90,6 +96,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             codex_connect,
             codex_login,
+            codex_logout,
             codex_cancel_login,
             codex_analyse,
             codex_generate,
