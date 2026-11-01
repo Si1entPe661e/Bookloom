@@ -49,9 +49,7 @@ vi.mock("../src/components/Creation", () => ({
   }) => (
     <div>
       <p data-testid="progress">{props.progress}</p>
-      <p data-testid="font-size">
-        {props.workspace.project.typography.fontSize}
-      </p>
+      <p data-testid="template">{props.workspace.project.templateId}</p>
       <p data-testid="request-limit">
         {props.workspace.project.production.requestLimit}
       </p>
@@ -107,9 +105,7 @@ vi.mock("../src/components/reader/Reader", () => ({
     onStudio: (id: string) => void;
   }) => (
     <div>
-      <p data-testid="font-size">
-        {props.workspace.project.typography.fontSize}
-      </p>
+      <p data-testid="template">{props.workspace.project.templateId}</p>
       <button onClick={() => props.onStudio(props.initialChapterId)}>
         stub-studio
       </button>
@@ -194,8 +190,14 @@ async function settle(check: () => void) {
     }
   }
 }
-const fontSize = () =>
-  container.querySelector<HTMLInputElement>('input[aria-label="字号"]')!.value;
+const selectedTemplate = () =>
+  container.querySelector(".template-choice.selected")?.textContent;
+const chooseTemplate = (name: string) =>
+  act(async () =>
+    [...container.querySelectorAll<HTMLButtonElement>(".template-choice")]
+      .find((node) => node.textContent?.includes(name))!
+      .click(),
+  );
 async function type(
   element: HTMLInputElement | HTMLTextAreaElement,
   value: string,
@@ -218,44 +220,26 @@ const undoKey = (init: KeyboardEventInit = {}) =>
 
 it("undoes with ⌘Z only in the studio, without Shift and with no dialog open", async () => {
   const workspace = await draft();
-  const original = String(workspace.project.typography.fontSize);
+  const original = workspace.project.templateId;
   vi.mocked(loadDraft).mockResolvedValue(workspace);
   await render("studio");
   await click("显示设置");
-  await type(
-    container.querySelector<HTMLInputElement>('input[aria-label="字号"]')!,
-    "20",
-  );
+  await chooseTemplate("清晰阅读");
   await undoKey({ shiftKey: true });
-  expect(fontSize()).toBe("20");
+  expect(selectedTemplate()).toContain("清晰阅读");
   const dialog = document.createElement("dialog");
   dialog.setAttribute("open", "");
   document.body.append(dialog);
   await undoKey();
-  expect(fontSize()).toBe("20");
+  expect(selectedTemplate()).toContain("清晰阅读");
   dialog.remove();
   await click("开始阅读");
   await undoKey();
-  expect(testId("font-size")).toBe("20");
+  expect(testId("template")).toBe("modern");
   await click("stub-studio");
-  expect(testId("font-size")).toBe("20");
+  expect(testId("template")).toBe("modern");
   await undoKey();
-  expect(testId("font-size")).toBe(original);
-});
-
-it("treats one slider drag as one undo step", async () => {
-  const workspace = await draft();
-  const original = String(workspace.project.typography.fontSize);
-  vi.mocked(loadDraft).mockResolvedValue(workspace);
-  await render("studio");
-  await click("显示设置");
-  for (const value of ["19", "20", "21"])
-    await type(
-      container.querySelector<HTMLInputElement>('input[aria-label="字号"]')!,
-      value,
-    );
-  await undoKey();
-  expect(fontSize()).toBe(original);
+  expect(testId("template")).toBe(original);
 });
 
 it("saves a paragraph still being edited when the page is hidden", async () => {

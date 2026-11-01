@@ -11,15 +11,6 @@ export function revise(
   draft.revisions.push({ id: newId(), at: draft.updatedAt, label });
   return draft;
 }
-// True while one continuous control (a slider drag) keeps making the same change.
-export function continuesChange(
-  project: Project,
-  label: string,
-  now = Date.now(),
-) {
-  const last = project.revisions.at(-1);
-  return last?.label === label && now - Date.parse(last.at) < 1000;
-}
 export const cleanSpaces = (text: string) =>
   text.replace(/^[\t \u3000]+|[\t \u3000]+$/g, "").replace(/[\t ]{2,}/g, " ");
 export const cleaningChanges = (project: Project) =>

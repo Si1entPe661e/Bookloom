@@ -73,7 +73,6 @@ import { importNovel } from "./core/import";
 import {
   applyCleaning,
   cleaningChanges,
-  continuesChange,
   mergeNext,
   moveChapter,
   revise,
@@ -99,7 +98,7 @@ import {
   generateEpub,
   recordExport,
 } from "./core/export";
-import { designFor, fontFor, templateFor, templates } from "./core/templates";
+import { designFor, templateFor, templates } from "./core/templates";
 import { applyStylePack } from "./core/styles";
 import {
   beginImage,
@@ -418,12 +417,10 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [feedback]);
   const commit = useCallback(
-    (label: string, change: (draft: Project) => void, continuous = false) => {
+    (label: string, change: (draft: Project) => void) => {
       const current = workspaceRef.current;
       if (!current) return;
-      // Consecutive ticks of one slider drag share a single undo step.
-      if (!continuous || !continuesChange(current.project, label))
-        setHistory((previous) => [...previous.slice(-19), current.project]);
+      setHistory((previous) => [...previous.slice(-19), current.project]);
       assignWorkspace({
         ...current,
         project: revise(current.project, label, change),
@@ -1132,23 +1129,9 @@ export default function App() {
   const cover = project?.assets.find(
     (asset) => asset.id === project.coverAssetId,
   );
-  const bookStyle =
-    project && design
-      ? ({
-          "--book-font": fontFor(design.fontFamily),
-          "--paper": design.paper,
-          "--ink": design.ink,
-          "--book-accent": design.accent,
-          "--heading-ratio": design.headingSize,
-          "--heading-space": `${design.headingSpace}em`,
-          "--heading-align": design.headingAlign,
-          "--image-width": `${design.imageWidth}%`,
-          "--book-size": `${project.typography.fontSize}px`,
-          "--book-leading": project.typography.lineHeight,
-          "--paragraph-gap": `${project.typography.paragraphGap}em`,
-          "--book-indent": project.typography.indent ? "2em" : "0",
-        } as CSSProperties)
-      : {};
+  const bookStyle = design
+    ? ({ "--book-accent": design.accent } as CSSProperties)
+    : {};
 
   const isStudio = surface === "studio";
   const isReader = surface === "reader" && !!workspace;
@@ -1999,7 +1982,7 @@ export default function App() {
                   <fieldset disabled={!!busy}>
                     {project.layout.active && (
                       <div className="inspector-section layout-note">
-                        <p>正在使用创作中的排版，阅读模板和正文排版不生效。</p>
+                        <p>正在使用创作中的排版，阅读模板不生效。</p>
                         <button
                           className="quiet-button"
                           onClick={() =>
@@ -2067,84 +2050,6 @@ export default function App() {
                         applyProject((current) => applyStylePack(current, pack))
                       }
                     />
-                    <div className="inspector-section">
-                      <h2>正文排版</h2>
-                      <label className="range-label">
-                        字号<span>{project.typography.fontSize} px</span>
-                        <input
-                          type="range"
-                          aria-label="字号"
-                          min="14"
-                          max="26"
-                          value={project.typography.fontSize}
-                          onChange={(event) =>
-                            commit(
-                              "调整字号",
-                              (draft) => {
-                                draft.typography.fontSize = Number(
-                                  event.target.value,
-                                );
-                              },
-                              true,
-                            )
-                          }
-                        />
-                      </label>
-                      <label className="range-label">
-                        行距
-                        <span>{project.typography.lineHeight.toFixed(1)}</span>
-                        <input
-                          type="range"
-                          aria-label="行距"
-                          min="1.4"
-                          max="2.4"
-                          step="0.1"
-                          value={project.typography.lineHeight}
-                          onChange={(event) =>
-                            commit(
-                              "调整行距",
-                              (draft) => {
-                                draft.typography.lineHeight = Number(
-                                  event.target.value,
-                                );
-                              },
-                              true,
-                            )
-                          }
-                        />
-                      </label>
-                      <label className="select-label">
-                        段落间距
-                        <select
-                          aria-label="段落间距"
-                          value={project.typography.paragraphGap}
-                          onChange={(event) =>
-                            commit("调整段落间距", (draft) => {
-                              draft.typography.paragraphGap = Number(
-                                event.target.value,
-                              );
-                            })
-                          }
-                        >
-                          <option value="0">紧凑</option>
-                          <option value="0.3">适中</option>
-                          <option value="0.6">舒展</option>
-                          <option value="1">宽松</option>
-                        </select>
-                      </label>
-                      <label className="checkbox-label">
-                        <input
-                          type="checkbox"
-                          checked={project.typography.indent}
-                          onChange={(event) =>
-                            commit("调整首行缩进", (draft) => {
-                              draft.typography.indent = event.target.checked;
-                            })
-                          }
-                        />
-                        首行缩进两字
-                      </label>
-                    </div>
                   </fieldset>
                 ) : inspectorTab === "media" && workspace && chapter ? (
                   <MediaPanel
