@@ -27,6 +27,21 @@ const evidence = z
     quote: z.string().min(1).max(1200),
   })
   .strict();
+// What people wear is remembered at several levels: the dress of the era,
+// of a faction or army, of a unit or office, then the person's own look and
+// state. "dress" holds a group's rule at its level; "membership" says the
+// subject (a person or a group) belongs to the group named in within.
+const categories = [
+  "appearance",
+  "state",
+  "dress",
+  "membership",
+  "setting",
+  "geography",
+  "style",
+  "event",
+] as const;
+export const dressLevels = ["era", "faction", "unit"] as const;
 export const readingOutputSchema = z
   .object({
     observations: z
@@ -34,22 +49,18 @@ export const readingOutputSchema = z
         z
           .object({
             subject: z.string().min(1).max(100),
-            category: z.enum([
-              "appearance",
-              "state",
-              "setting",
-              "geography",
-              "style",
-              "event",
-            ]),
+            category: z.enum(categories),
             key: z.string().min(1).max(100),
             detail: z.string().min(1).max(600),
             storyTime: z.string().max(200).nullable(),
+            // Readings saved before dress memory have neither field.
+            level: z.enum(dressLevels).nullable().optional(),
+            within: z.string().min(1).max(100).nullable().optional(),
             evidence: z.array(evidence).min(1).max(4),
           })
           .strict(),
       )
-      .max(60),
+      .max(80),
   })
   .strict();
 export const summaryOutputSchema = z
@@ -59,14 +70,7 @@ export const summaryOutputSchema = z
         z
           .object({
             subject: z.string().min(1).max(100),
-            category: z.enum([
-              "appearance",
-              "state",
-              "setting",
-              "geography",
-              "style",
-              "event",
-            ]),
+            category: z.enum(categories),
             detail: z.string().min(1).max(600),
             sourceIds: z.array(z.string().max(100)).min(1).max(80),
           })
@@ -88,6 +92,8 @@ export const sceneOutputSchema = z
             depiction: z.string().min(1).max(1000),
             appearanceSourceIds: z.array(z.string().max(100)).max(80),
             stateSourceIds: z.array(z.string().max(100)).max(80),
+            // The dress rules and memberships the figure is dressed by.
+            dressSourceIds: z.array(z.string().max(100)).max(80).optional(),
           })
           .strict(),
       )
@@ -110,6 +116,7 @@ export const creationRecordSchema = z.object({
   requestId: z.string().uuid(),
   role: z.enum([
     "read",
+    "wardrobe",
     "section",
     "book",
     "context",

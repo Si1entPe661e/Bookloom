@@ -12,11 +12,13 @@ import {
   type CreationRecord,
   type SourceSlice,
   type ReadingOutput,
+  dressLevels,
 } from "./creation-schema";
 
-export const CREATION_VERSION = 1;
+export const CREATION_VERSION = 4;
 export const creationSchemas = {
   read: readingOutputSchema,
+  wardrobe: readingOutputSchema,
   section: summaryOutputSchema,
   book: summaryOutputSchema,
   context: summaryOutputSchema,
@@ -173,7 +175,11 @@ export function allObservations(p: Project): Observation[] {
     p.chapters.flatMap((c) => c.blocks).map((b, i) => [b.id, i]),
   );
   const observations = p.creation.records
-    .filter((r) => r.role === "read" && creationRecordCurrent(p, r))
+    .filter(
+      (r) =>
+        (r.role === "read" || r.role === "wardrobe") &&
+        creationRecordCurrent(p, r),
+    )
     .flatMap((r) => {
       const parsed = readingOutputSchema.safeParse(r.result);
       return parsed.success
@@ -205,6 +211,45 @@ export function appearanceAnchors(observations: Observation[]) {
     if (o.category === "appearance" && !anchors.has(`${o.subject}:${o.key}`))
       anchors.set(`${o.subject}:${o.key}`, o);
   return [...anchors.values()];
+}
+// The dress memory of a person or group: the groups it belongs to, followed
+// through groups that belong to larger ones, with each group's dress rules
+// from the era down to the unit, then the person's own look and state. Within
+// a level the rules keep story order, so the latest before the boundary is last.
+export function dressMemory(observations: Observation[], subject: string) {
+  const chain = new Set([subject]),
+    queue = [subject];
+  while (queue.length) {
+    const name = queue.shift()!;
+    for (const o of observations)
+      if (
+        o.category === "membership" &&
+        o.subject === name &&
+        o.within &&
+        !chain.has(o.within)
+      ) {
+        chain.add(o.within);
+        queue.push(o.within);
+      }
+  }
+  const rank = (o: Observation) =>
+    o.category === "dress"
+      ? dressLevels.indexOf(o.level!)
+      : o.category === "membership"
+        ? -1
+        : o.category === "appearance"
+          ? dressLevels.length
+          : dressLevels.length + 1;
+  return observations
+    .filter((o) =>
+      o.category === "dress" || o.category === "membership"
+        ? chain.has(o.subject)
+        : (o.category === "appearance" || o.category === "state") &&
+          o.subject === subject,
+    )
+    .map((o, i) => ({ o, i }))
+    .sort((a, b) => rank(a.o) - rank(b.o) || a.i - b.i)
+    .map(({ o }) => o);
 }
 export function observationsAt(
   p: Project,
@@ -278,7 +323,7 @@ export function validateCreationOutput(
   const parsed = creationSchemas[role].safeParse(value);
   if (!parsed.success) throw new Error("分析结果格式不完整，未采用本次结果。");
   const result = parsed.data;
-  if (role === "read") {
+  if (role === "read" || role === "wardrobe") {
     const output = readingOutputSchema.parse(result);
     // Models quote reliably but count offsets poorly, so each quote is found
     // in the supplied text: the claimed paragraph first, nearest the claimed
@@ -305,12 +350,29 @@ export function validateCreationOutput(
       }
       return undefined;
     };
-    return {
-      observations: output.observations.flatMap((o) => {
-        const evidence = o.evidence.flatMap((e) => locate(e) || []);
-        return evidence.length ? [{ ...o, evidence }] : [];
-      }),
-    };
+    const observations = output.observations.flatMap((o) => {
+      const evidence = o.evidence.flatMap((e) => locate(e) || []);
+      // A membership without its group cannot take its place in the dress
+      // memory. Dress without a level is what the subject itself wears here.
+      if (!evidence.length || (o.category === "membership" && !o.within))
+        return [];
+      const category =
+        o.category === "dress" && !o.level ? "state" : o.category;
+      return [
+        {
+          ...o,
+          category,
+          level: category === "dress" ? o.level : null,
+          within: o.category === "membership" ? o.within : null,
+          evidence,
+        },
+      ];
+    });
+    // Kept as a result, an empty reading would be reused for this position
+    // and it could never be read again. A dress lookup may find nothing.
+    if (role === "read" && !observations.length)
+      throw new Error("没有读到可用于插图的描写，未采用本次结果。");
+    return { observations };
   }
   const ids = new Map(allowed.map((o) => [o.id, o]));
   // Models sometimes cite paragraph IDs or the wrong kind of observation.
@@ -350,6 +412,10 @@ export function validateCreationOutput(
         return {
           ...c,
           appearanceSourceIds: known(c.appearanceSourceIds, of("appearance")),
+          dressSourceIds: known(
+            c.dressSourceIds ?? [],
+            (o) => o.category === "dress" || o.category === "membership",
+          ),
           stateSourceIds: [
             ...new Set([
               ...known(c.stateSourceIds, of("state")),
@@ -486,5 +552,12 @@ export function readingEffort(
 export function outputJsonSchema(
   role: Exclude<CreationRecord["role"], "paint" | "layout" | "structure">,
 ) {
-  return z.toJSONSchema(creationSchemas[role]);
+  // Optional fields only let older saved results load; structured output
+  // asks the model for every field.
+  return z.toJSONSchema(creationSchemas[role], {
+    override: ({ jsonSchema }) => {
+      if (jsonSchema.type === "object" && jsonSchema.properties)
+        jsonSchema.required = Object.keys(jsonSchema.properties);
+    },
+  });
 }

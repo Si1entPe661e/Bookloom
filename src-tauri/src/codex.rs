@@ -152,11 +152,11 @@ fn book_tools() -> Value {
         {
             "type": "function",
             "name": "search_book",
-            "description": "Search the novel text before the illustration for an exact phrase, such as a name, alias, title or place. Returns the matching paragraphs with their blockId.",
+            "description": "Search the novel text before the illustration for an exact phrase, such as a name, alias, title or place, or for several space-separated terms that must all appear in one paragraph, such as a group's name and a clothing word. Returns the matching paragraphs with their blockId.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "query": {"type": "string", "description": "Exact text to find, 1 to 50 characters."},
+                    "query": {"type": "string", "description": "Exact text to find, or space-separated terms that must all be in the paragraph; 1 to 50 characters."},
                     "from": {"type": "string", "enum": ["start", "end"], "description": "start lists the earliest matches; end lists the latest ones before the illustration."},
                     "limit": {"type": "integer", "minimum": 1, "maximum": 40}
                 },
@@ -206,14 +206,16 @@ fn book_tool(book: &[BookBlock], tool: &str, arguments: &Value) -> (String, bool
     match tool {
         "search_book" => {
             let query = arguments["query"].as_str().unwrap_or_default().trim();
-            if query.is_empty() || query.chars().count() > 50 {
+            let terms: Vec<&str> = query.split_whitespace().collect();
+            if terms.is_empty() || query.chars().count() > 50 {
                 return ("query must be 1 to 50 characters.".into(), false);
             }
             let limit = arguments["limit"].as_u64().unwrap_or(20).clamp(1, 40) as usize;
             let hits: Vec<(usize, usize)> = book
                 .iter()
                 .enumerate()
-                .filter_map(|(i, b)| b.text.find(query).map(|at| (i, at)))
+                .filter(|(_, b)| terms.iter().all(|term| b.text.contains(term)))
+                .filter_map(|(i, b)| b.text.find(terms[0]).map(|at| (i, at)))
                 .collect();
             let latest = arguments["from"] == "end";
             let shown = if latest {
@@ -229,7 +231,7 @@ fn book_tool(book: &[BookBlock], tool: &str, arguments: &Value) -> (String, bool
                 shown.len()
             );
             for &(i, at) in shown {
-                text += &line(&book[i], &excerpt(&book[i].text, at, query.len()));
+                text += &line(&book[i], &excerpt(&book[i].text, at, terms[0].len()));
             }
             (text, true)
         }
@@ -1467,6 +1469,33 @@ mod tests {
         let (text, ok) = book_tool(&book, "read_book", &json!({"blockId": "b29", "after": 5}));
         assert!(ok && text.contains("[b29]") && !text.contains("[b28]"));
         assert!(!book_tool(&book, "read_book", &json!({"blockId": "missing"})).1);
+    }
+    // A unit's uniform is rarely written next to its name as one phrase, so
+    // the agent pairs a group with a clothing word.
+    #[test]
+    fn book_search_finds_paragraphs_holding_every_term() {
+        let texts = [
+            "陈新身后的卫兵站得笔直",
+            "那卫兵身着红色的作训服，十分精神",
+            "他身着一件旧棉袍",
+            "卫兵身着",
+        ];
+        let book: Vec<BookBlock> = texts
+            .iter()
+            .enumerate()
+            .map(|(i, text)| BookBlock {
+                block_id: format!("b{i}"),
+                chapter: "第一章".into(),
+                text: (*text).into(),
+            })
+            .collect();
+        let (text, ok) = book_tool(&book, "search_book", &json!({"query": "卫兵 作训服"}));
+        assert!(ok && text.starts_with("1 paragraphs"), "{text}");
+        assert!(text.contains("[b1]"));
+        // Full-width spaces separate terms too; every term must be present.
+        let (text, _) = book_tool(&book, "search_book", &json!({"query": "卫兵　身着"}));
+        assert!(text.contains("[b1]") && text.contains("[b3]"), "{text}");
+        assert!(!text.contains("[b0]") && !text.contains("[b2]"), "{text}");
     }
     #[test]
     fn final_answer_ignores_commentary_and_tool_items() {
