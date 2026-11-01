@@ -18,10 +18,10 @@ import {
 import { creationRecordCurrent } from "../core/creation-validity";
 import { assetAllowedAt, illustrationReady } from "../core/media";
 import { critiqueOutputSchema } from "../core/creation-schema";
-import IllustratedChapterBody from "./IllustratedChapterBody";
 import AssetImage from "./AssetImage";
+import BookPreview from "./BookPreview";
 import BookCover from "./reader/BookCover";
-import { LayoutControls, LayoutPreview } from "./LayoutPanel";
+import { LayoutControls } from "./LayoutPanel";
 import type { LayoutChoices } from "../core/layout-schema";
 import "../creation.css";
 
@@ -192,7 +192,7 @@ export default function Creation({
           <BookCover title={p.title} author={p.author} cover={cover} small />
           <div>
             <h2 title={p.title}>{p.title}</h2>
-            <p>{p.author || "作者未填写"}</p>
+            <p>{p.author || "作者未知"}</p>
           </div>
         </div>
         <nav className="creation-chapters" aria-label="创作章节">
@@ -226,10 +226,7 @@ export default function Creation({
           )}
         </nav>
       </aside>
-      <main
-        className={`creation-preview${tab === "layout" ? " is-epub" : ""}`}
-        key={chapter.id}
-      >
+      <main className="creation-preview">
         <select
           className="creation-mobile-chapter"
           aria-label="选择创作章节"
@@ -245,27 +242,7 @@ export default function Creation({
             </option>
           ))}
         </select>
-        {tab === "layout" ? (
-          <LayoutPreview workspace={workspace} chapterId={chapter.id} />
-        ) : (
-          <article>
-            <h2>{chapter.title}</h2>
-            <IllustratedChapterBody
-              project={p}
-              chapter={chapter}
-              assetBytes={workspace.assetBytes}
-              visibleBlocks={visible * 2}
-            />
-            {chapter.blocks.length > visible * 2 && (
-              <button
-                className="quiet-button"
-                onClick={() => setVisible((v) => v + 160)}
-              >
-                显示更多正文
-              </button>
-            )}
-          </article>
-        )}
+        <BookPreview workspace={workspace} chapterId={chapter.id} />
       </main>
       <aside className="creation-controls">
         <h1>创作</h1>
@@ -321,7 +298,7 @@ export default function Creation({
                 {running ? (
                   <LoaderCircle size={16} className="spinner" />
                 ) : null}
-                {running ? "创作中" : "生成插图"}
+                {running ? "生成中" : "生成插图"}
               </button>
             ) : (
               <button
@@ -343,22 +320,19 @@ export default function Creation({
             )}
             <p className="creation-count">
               {ready} 张插图
-              {records.length
-                ? ` · 已保存 ${records.filter((r) => r.role === "read" && creationRecordCurrent(p, r)).length} 段阅读记录`
-                : ""}
               <span className="creation-budget">
                 本次最多 {requestLimit} 次请求
               </span>
             </p>
             {unknown && (
               <div className="creation-unknown">
-                <p>上次请求结果未确认，请先核实订阅用量。</p>
+                <p>上次请求中断，可能已计入订阅用量。</p>
                 <button
                   className="quiet-button"
                   disabled={running}
                   onClick={onRetry}
                 >
-                  已核对，允许重试
+                  已确认，可以重试
                 </button>
               </div>
             )}
@@ -393,7 +367,7 @@ export default function Creation({
                   </label>
                 )}
                 <label>
-                  阅读模型
+                  分析模型
                   <select
                     disabled={running}
                     value={readingModel || defaultReadingModel(models)}
@@ -407,7 +381,7 @@ export default function Creation({
                   </select>
                 </label>
                 <label>
-                  生图模型
+                  图片模型
                   <select
                     disabled={running}
                     value={imageModel || mainModel}
@@ -456,7 +430,7 @@ export default function Creation({
             </details>
             {!!notes.length && (
               <details className="creation-notes">
-                <summary>书籍资料</summary>
+                <summary>画面设定</summary>
                 {[
                   ...new Map(
                     notes.map((n) => [`${n.subject}:${n.detail}`, n]),
@@ -536,7 +510,7 @@ export default function Creation({
                       <span>{r.label}</span>
                       <small>
                         {r.status === "completed"
-                          ? "已保存"
+                          ? "已完成"
                           : r.status === "running"
                             ? "进行中"
                             : r.message || "未完成"}

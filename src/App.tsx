@@ -56,11 +56,10 @@ import {
   type CodexConnection,
 } from "./platform/codex";
 import Dialog from "./components/Dialog";
-import EpubPreview from "./components/EpubPreview";
+import BookPreview from "./components/BookPreview";
 import ParagraphEditor from "./components/ParagraphEditor";
 import StylePanel from "./components/StylePanel";
 import MediaPanel from "./components/MediaPanel";
-import IllustratedChapterBody from "./components/IllustratedChapterBody";
 import AssetImage from "./components/AssetImage";
 import Library from "./components/reader/Library";
 import Reader from "./components/reader/Reader";
@@ -133,7 +132,7 @@ import { listTestBooks, readTestBook } from "./platform/test-books";
 import "./styles.css";
 import "./reader.css";
 
-type View = "reading" | "editing" | "original" | "epub" | "analysis";
+type View = "reading" | "editing" | "original" | "analysis";
 type Modal = "clean" | "export" | "replace" | "split" | "structure" | null;
 const dateLabel = (date: string) =>
   new Date(date).toLocaleString("zh-CN", {
@@ -213,7 +212,6 @@ export default function App() {
   const [rangeStart, setRangeStart] = useState(0);
   const [rangeEnd, setRangeEnd] = useState(0);
   const [warningsAccepted, setWarningsAccepted] = useState(false);
-  const [sample, setSample] = useState<Uint8Array>();
   const [testBooks, setTestBooks] = useState<string[]>([]);
   const [visibleBlocks, setVisibleBlocks] = useState(160);
   const [dragging, setDragging] = useState(false);
@@ -286,8 +284,6 @@ export default function App() {
     const refreshed = { ...next, project: refreshPlans(next.project) };
     workspaceRef.current = refreshed;
     setWorkspace(refreshed);
-    setSample(undefined);
-    setView((view) => (view === "epub" ? "reading" : view));
     try {
       localStorage.setItem("bookloom-active-book", next.project.id);
     } catch {
@@ -512,7 +508,7 @@ export default function App() {
       });
     } catch (error) {
       setCreationProgress(
-        error instanceof Error ? error.message : "创作未完成。",
+        error instanceof Error ? error.message : "插图生成未完成。",
       );
     } finally {
       activeAnalysis.current = null;
@@ -533,7 +529,7 @@ export default function App() {
       return;
     analysisStarting.current = true;
     setAnalysisRunning(true);
-    setCreationProgress(revise ? "正在更新排版…" : "正在生成排版方案…");
+    setCreationProgress("");
     let cancelled = false;
     try {
       await runLayout(choices, model, revise, {
@@ -564,7 +560,7 @@ export default function App() {
       setCreationProgress("");
     } catch (error) {
       setCreationProgress(
-        error instanceof Error ? error.message : "排版方案未生成。",
+        error instanceof Error ? error.message : "排版未完成，请重试。",
       );
     } finally {
       activeAnalysis.current = null;
@@ -780,7 +776,9 @@ export default function App() {
       );
     } catch (error) {
       const message =
-        error instanceof Error ? error.message : "计划未完成，请核对记录。";
+        error instanceof Error
+          ? error.message
+          : "计划未完成，请在「制作计划」中查看。";
       const current = workspaceRef.current;
       if (
         current?.project.production.plans.some(
@@ -887,10 +885,12 @@ export default function App() {
     task.cancel = true;
     try {
       await cancelCodexAnalysis(task.requestId);
-      notify("已请求取消，正在核实本次结果。");
+      notify("正在取消…");
     } catch (error) {
       notify(
-        error instanceof Error ? error.message : "取消结果未知，请核实记录。",
+        error instanceof Error
+          ? error.message
+          : "取消未完成，请求可能已计入订阅用量。",
         true,
       );
     }
@@ -938,7 +938,7 @@ export default function App() {
       const incoming = await importNovel(name, bytes, encoding, setBusy);
       const comparison = await compareSource(initial, incoming);
       if (workspaceRef.current !== initial || analysisStarting.current)
-        throw new Error("项目已改变，请重新选择新版原文进行比较。");
+        throw new Error("项目有改动，请重新选择新版原文。");
       setSourceUpdate(comparison);
     });
   }
@@ -974,7 +974,7 @@ export default function App() {
     setSourceUpdate(undefined);
     notify(
       model
-        ? "原文已更新，增量分析计划等待确认。"
+        ? "原文已更新，请在「制作计划」中确认新的分析计划。"
         : "原文已更新，来源版本已保存。",
     );
   }
@@ -1015,7 +1015,7 @@ export default function App() {
   }
   function requestSwitch(action: () => void) {
     if (analysisStarting.current) {
-      notify("请等待或取消当前制作后再切换书籍。", true);
+      notify("请等待或暂停制作后再切换书籍。", true);
       return;
     }
     if (workspaceRef.current) {
@@ -1078,25 +1078,7 @@ export default function App() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   });
-  const selectChapter = (id: string) => {
-    setChapterId(id);
-    if (view === "epub") setView("reading");
-  };
-  async function makeSample() {
-    (document.activeElement as HTMLElement | null)?.blur();
-    const current = workspaceRef.current;
-    if (!current || !chapter) return;
-    await run("正在制作样章…", async () => {
-      const bytes = await generateEpub(current.project, {
-        chapterIds: [chapter.id],
-        assetBytes: current.assetBytes,
-      });
-      setSample(bytes);
-      setView("epub");
-      if (current.project.importWarnings.length)
-        notify(current.project.importWarnings.join("\n"));
-    });
-  }
+  const selectChapter = (id: string) => setChapterId(id);
   function showExport() {
     setWarningsAccepted(false);
     setExportRange("all");
@@ -1112,7 +1094,7 @@ export default function App() {
       chapterIds: selectedChapterIds,
       assetBytes: current.assetBytes,
     };
-    await run("正在生成并校验 EPUB…", async () => {
+    await run("正在导出 EPUB…", async () => {
       const name = `${fileName(current.project.title)}${options.chapterIds ? "（节选）" : ""}.epub`;
       const bytes = await generateEpub(current.project, options);
       const saved = await saveFile(name, bytes, "epub");
@@ -1123,9 +1105,7 @@ export default function App() {
         if (recorded) assignWorkspace(recorded);
         setModal(null);
         notify(
-          isTauri()
-            ? "EPUB 已导出，结构校验通过"
-            : "EPUB 结构校验通过，文件已交给浏览器下载",
+          isTauri() ? "EPUB 已导出" : "EPUB 结构校验通过，文件已交给浏览器下载",
         );
       }
     });
@@ -1297,7 +1277,7 @@ export default function App() {
                     ? {
                         ...r,
                         status: "cancelled",
-                        message: "已核对，允许重新请求。",
+                        message: "已确认，可以重试。",
                       }
                     : r,
                 ),
@@ -1414,7 +1394,7 @@ export default function App() {
                     <h1 title={project.title}>
                       {project.title || "未命名书籍"}
                     </h1>
-                    <p>{project.author || "作者待填写"}</p>
+                    <p>{project.author || "作者未知"}</p>
                     <span>
                       {project.chapters.length} 章 · {wordsLabel(totalWords)}
                     </span>
@@ -1576,16 +1556,6 @@ export default function App() {
                   </div>
                   <div className="workspace-actions">
                     <button
-                      className="quiet-button sample-button"
-                      disabled={!!busy}
-                      onClick={() => {
-                        void makeSample();
-                      }}
-                    >
-                      <BookOpen size={15} />
-                      制作样章
-                    </button>
-                    <button
                       className="icon-button"
                       title="撤销上一步"
                       aria-label="撤销上一步"
@@ -1610,9 +1580,8 @@ export default function App() {
                 <div className="chapter-context">
                   <div>
                     <span>
-                      {view === "epub"
-                        ? "EPUB 样章"
-                        : `第 ${Math.max(chapterIndex, 0) + 1} / ${project.chapters.length} 章`}
+                      第 {Math.max(chapterIndex, 0) + 1} /{" "}
+                      {project.chapters.length} 章
                     </span>
                     <strong>{chapter.title}</strong>
                   </div>
@@ -1709,48 +1678,18 @@ export default function App() {
                         }
                       }}
                     />
-                  ) : view === "epub" && sample ? (
-                    <EpubPreview
-                      bytes={sample}
-                      onError={(message) => {
-                        notify(message, true);
-                        setView("reading");
-                      }}
-                    />
                   ) : view === "reading" ? (
-                    <article className="book-page">
-                      <div className="page-running-head">{project.title}</div>
-                      {chapter.volume && (
-                        <p className="book-volume">{chapter.volume}</p>
-                      )}
-                      <h2>{chapter.title}</h2>
-                      <div className="chapter-ornament" aria-hidden="true">
-                        {design?.ornament}
-                      </div>
-                      <IllustratedChapterBody
-                        project={project}
-                        chapter={chapter}
-                        assetBytes={workspace?.assetBytes}
-                        visibleBlocks={visibleBlocks}
-                      />
+                    <div className="editor-preview">
                       {!chapter.blocks.length && (
                         <p className="empty-text">
                           此章节没有正文，可与下一章合并。
                         </p>
                       )}
-                      {visibleBlocks < chapter.blocks.length && (
-                        <button
-                          className="load-more"
-                          onClick={() => setVisibleBlocks(visibleBlocks + 160)}
-                        >
-                          继续显示正文（剩余{" "}
-                          {chapter.blocks.length - visibleBlocks} 段）
-                        </button>
-                      )}
-                      <div className="page-end">
-                        · {Math.max(chapterIndex, 0) + 1} ·
-                      </div>
-                    </article>
+                      <BookPreview
+                        workspace={workspace!}
+                        chapterId={chapter.id}
+                      />
+                    </div>
                   ) : view === "editing" ? (
                     <div className="text-editor">
                       <div className="chapter-edit-heading">
@@ -1874,7 +1813,7 @@ export default function App() {
                   ) : (
                     <div className="source-comparison">
                       <div className="comparison-heading">
-                        <span>导入原文</span>
+                        <span>原文</span>
                         <span>当前正文</span>
                       </div>
                       {chapter.blocks
@@ -1991,7 +1930,7 @@ export default function App() {
                     TXT / EPUB · 也可以拖入文件
                   </span>
                   <label className="encoding-select">
-                    文本编码
+                    TXT 编码
                     <select
                       value={encoding}
                       onChange={(event) => setEncoding(event.target.value)}
@@ -2060,7 +1999,7 @@ export default function App() {
                   <fieldset disabled={!!busy}>
                     {project.layout.active && (
                       <div className="inspector-section layout-note">
-                        <p>导出使用排版方案，模板和书页设置暂不生效。</p>
+                        <p>正在使用创作中的排版，阅读模板和正文排版不生效。</p>
                         <button
                           className="quiet-button"
                           onClick={() =>
@@ -2070,7 +2009,7 @@ export default function App() {
                             }))
                           }
                         >
-                          恢复默认样式
+                          恢复默认排版
                         </button>
                       </div>
                     )}
@@ -2206,19 +2145,6 @@ export default function App() {
                         首行缩进两字
                       </label>
                     </div>
-                    <div className="inspector-section sample-section">
-                      <h2>先看一章</h2>
-                      <p>将当前章节制作成 EPUB，检查实际阅读效果。</p>
-                      <button
-                        className="secondary-button"
-                        onClick={() => {
-                          void makeSample();
-                        }}
-                      >
-                        <BookOpen size={15} />
-                        制作样章
-                      </button>
-                    </div>
                   </fieldset>
                 ) : inspectorTab === "media" && workspace && chapter ? (
                   <MediaPanel
@@ -2316,7 +2242,7 @@ export default function App() {
                         <dd>{dateLabel(project.createdAt)}</dd>
                       </dl>
                       <details className="fingerprint">
-                        <summary>来源指纹</summary>
+                        <summary>SHA-256</summary>
                         <code>{project.source.sha256}</code>
                       </details>
                       <button
@@ -2604,9 +2530,7 @@ export default function App() {
         <Dialog title="切换书籍" onClose={() => setModal(null)}>
           {dialogError}
           <div className="dialog-body">
-            <p>
-              当前自动草稿将被新书替换。保存项目后，可以随时继续制作这本书。
-            </p>
+            <p>打开新书会替换当前草稿。保存项目后，可以随时继续制作这本书。</p>
           </div>
           <footer className="dialog-actions">
             <button
@@ -2618,7 +2542,7 @@ export default function App() {
                 action?.();
               }}
             >
-              继续打开
+              不保存，直接打开
             </button>
             <button
               className="primary-button"
@@ -2676,7 +2600,7 @@ export default function App() {
                   required
                 />
               </label>
-              <p className="muted">选中的段落及其后正文将移动到新章节。</p>
+              <p className="muted">此段及之后的正文会移到新章节。</p>
             </div>
             <footer className="dialog-actions">
               <button
@@ -2710,7 +2634,7 @@ export default function App() {
                     ? {
                         ...r,
                         status: "cancelled",
-                        message: "已核对，允许重新请求。",
+                        message: "已确认，可以重试。",
                       }
                     : r,
                 ),
@@ -2885,12 +2809,9 @@ export default function App() {
                       setWarningsAccepted(event.target.checked)
                     }
                   />
-                  已检查以上提示，继续导出
+                  已了解以上提示
                 </label>
               )}
-              <p className="muted export-validation-note">
-                生成后检查目录、章节与资源。兼容性仍需在目标阅读器中确认。
-              </p>
             </div>
           </div>
           <footer className="dialog-actions">

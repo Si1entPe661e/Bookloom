@@ -1,5 +1,6 @@
 import { projectSchema } from "../../src/core/model";
 import { expect, test, type Page } from "@playwright/test";
+import { previewPage } from "./reader-helpers";
 import JSZip from "jszip";
 
 const raw =
@@ -21,9 +22,7 @@ async function upload(
 async function start(page: Page) {
   await page.goto("/");
   await upload(page, raw);
-  await expect(
-    page.getByRole("heading", { name: "第一章 初见", exact: true }),
-  ).toBeVisible();
+  await previewPage(page, "第一章 初见");
 }
 
 test("source comparison preserves an unblurred edit, archives each original and supports undo and recovery", async ({
@@ -160,7 +159,7 @@ test("duplicate chapter names require an explicit match and stay usable at a nar
     .getByLabel("比较章节", { exact: true })
     .selectOption({ index: 0 });
   await dialog
-    .getByLabel("匹配来源章节", { exact: true })
+    .getByLabel("对应的原章节", { exact: true })
     .selectOption({ label: "1. 第一章 初见" });
   await expect(
     dialog.getByRole("button", { name: "应用原文更新", exact: true }),
@@ -221,7 +220,7 @@ test("incremental analysis is drafted for changed chapters without submitting a 
     .getByLabel("新版文件内容", { exact: true })
     .selectOption("append");
   await dialog
-    .getByRole("checkbox", { name: "创建增量分析计划", exact: true })
+    .getByRole("checkbox", { name: "为改动的章节新建分析计划", exact: true })
     .check();
   await dialog
     .getByRole("button", { name: "应用原文更新", exact: true })
@@ -231,7 +230,7 @@ test("incremental analysis is drafted for changed chapters without submitting a 
   await expect(page.locator(".plan-items > li")).toHaveCount(1);
   await expect(page.locator(".plan-items > li")).toContainText("第三章 渡河");
   await expect(
-    page.getByRole("button", { name: "确认计划与预留", exact: true }),
+    page.getByRole("button", { name: "确认计划", exact: true }),
   ).toBeEnabled();
   expect(
     await page.evaluate(() => (window as unknown as { calls: string[] }).calls),

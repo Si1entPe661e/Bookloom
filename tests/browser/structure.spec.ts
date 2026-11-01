@@ -88,7 +88,7 @@ test("possible headings are checked by the model and applied after confirmation"
     .getByRole("button", { name: "连接 ChatGPT", exact: true })
     .click();
   await account.getByRole("button", { name: "关闭" }).click();
-  await dialog.getByRole("button", { name: "检查结构" }).click();
+  await dialog.getByRole("button", { name: "开始检查" }).click();
   await expect(dialog.getByRole("status")).toHaveText(
     "检查完成，有 1 处建议调整。",
   );

@@ -432,7 +432,7 @@ async function parseEpub(
       warnings: [
         ...(media
           ? [
-              "原 EPUB 含图片、表格或媒体。本阶段重新排版正文，图片与媒体不随成品导出；原始 EPUB 完整保存在项目中。",
+              "原 EPUB 中的图片、表格和音视频不会随导出的书保留；原始文件已完整保存在项目中。",
             ]
           : []),
         ...(missingAnchors

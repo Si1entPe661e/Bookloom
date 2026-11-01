@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { previewPage } from "./reader-helpers";
 
 const source =
   "第一章 初见\n林舟穿着灰色旧外套。\n林舟走进旧码头。\n第二章 回溯\n十年前，林舟曾是隐秘组织的首领。";
@@ -109,18 +110,20 @@ async function importAndConnect(page: Page) {
     mimeType: "text/plain",
     buffer: Buffer.from(source),
   });
-  await expect(
-    page.getByRole("heading", { name: "第一章 初见", exact: true }),
-  ).toBeVisible();
+  await previewPage(page, "第一章 初见");
   await page.getByRole("button", { name: "账户与模型", exact: true }).click();
   await page.getByRole("button", { name: "连接 ChatGPT", exact: true }).click();
   await expect(
     page.getByText("已连接 ChatGPT 订阅账户。", { exact: true }),
   ).toBeVisible();
-  await expect(page.getByText("首次使用待验证", { exact: true })).toBeVisible();
+  await expect(
+    page
+      .locator(".account-capabilities > div", { hasText: "文本分析" })
+      .getByText("尚未使用", { exact: true }),
+  ).toBeVisible();
   await page.getByRole("button", { name: "完成", exact: true }).click();
   await page.getByRole("button", { name: "小说设定", exact: true }).click();
-  await page.getByLabel("分析截止位置").selectOption({ index: 0 });
+  await page.getByLabel("分析到").selectOption({ index: 0 });
 }
 test("grounded candidates are reviewed, corrected and saved separately from art choices", async ({
   page,
@@ -146,10 +149,13 @@ test("grounded candidates are reviewed, corrected and saved separately from art 
   await page.getByRole("button", { name: "保存并确认", exact: true }).click();
   await expect(fact).toContainText("已确认");
   await expect(fact).toContainText("初见时");
-  await page.getByRole("button", { name: "添加艺术选择", exact: true }).click();
-  await page.getByLabel("艺术选择名称").fill("林舟的发色");
-  await page.getByLabel("艺术选择内容").fill("深棕色");
-  await page.getByRole("button", { name: "确认艺术选择", exact: true }).click();
+  await page.getByRole("button", { name: "添加美术设定", exact: true }).click();
+  await page.getByLabel("美术设定名称").fill("林舟的发色");
+  await page.getByLabel("美术设定内容").fill("深棕色");
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "添加", exact: true })
+    .click();
   await expect(page.locator(".art-choice-row")).toContainText("用户确认");
   await page.setViewportSize({ width: 1200, height: 820 });
   await page.screenshot({
@@ -177,7 +183,7 @@ test("unknown cancellation stays recorded, does not reveal raw errors and is nev
   ).toBeVisible();
   await page.getByRole("button", { name: "打开项目", exact: true }).click();
   await expect(
-    page.getByText("请等待或取消当前制作后再切换书籍。", { exact: true }),
+    page.getByText("请等待或暂停制作后再切换书籍。", { exact: true }),
   ).toBeVisible();
   await expect
     .poll(() =>
@@ -191,7 +197,7 @@ test("unknown cancellation stays recorded, does not reveal raw errors and is nev
     .toBe(1);
   await page.getByRole("button", { name: "取消制作", exact: true }).click();
   await page.getByText("制作设置与记录", { exact: true }).click();
-  await expect(page.locator(".analysis-task-list")).toContainText("结果未知");
+  await expect(page.locator(".analysis-task-list")).toContainText("已中断");
   await expect(page.locator("body")).not.toContainText("raw provider detail");
   expect(
     await page.evaluate(
@@ -208,7 +214,7 @@ test("unknown cancellation stays recorded, does not reveal raw errors and is nev
   await page.reload();
   await page.getByRole("button", { name: "小说设定", exact: true }).click();
   await page.getByText("制作设置与记录", { exact: true }).click();
-  await expect(page.locator(".analysis-task-list")).toContainText("结果未知");
+  await expect(page.locator(".analysis-task-list")).toContainText("已中断");
   expect(
     await page.evaluate(
       () =>
@@ -290,11 +296,11 @@ async function prepareCharacter(page: Page) {
   await expect(
     page.getByRole("heading", { name: "原文设定", exact: true }),
   ).toHaveCount(0);
-  await page.getByText("人物艺术选择与别名", { exact: true }).click();
-  await page.getByLabel("人物艺术选择名称").fill("脸型");
-  await page.getByLabel("人物艺术选择内容").fill("椭圆脸");
-  await page.getByRole("button", { name: "保存艺术选择", exact: true }).click();
-  await page.getByRole("button", { name: "确认人物状态", exact: true }).click();
+  await page.getByText("美术设定与别名", { exact: true }).click();
+  await page.getByLabel("人物美术设定名称").fill("脸型");
+  await page.getByLabel("人物美术设定内容").fill("椭圆脸");
+  await page.getByRole("button", { name: "添加美术设定", exact: true }).click();
+  await page.getByRole("button", { name: "添加人物状态", exact: true }).click();
   await page.getByLabel("人物状态名称").fill("初见的灰色外套");
   await page.getByLabel("人物状态故事时间").fill("初见时");
   await page.getByRole("button", { name: "保存人物状态", exact: true }).click();
@@ -324,7 +330,7 @@ test("empty character view settles without repeated updates before any facts are
   await page.getByRole("tab", { name: "人物与插图", exact: true }).click();
   await expect(page.getByLabel("制作人物")).toHaveValue("");
   await expect(
-    page.getByRole("button", { name: "确认人物状态", exact: true }),
+    page.getByRole("button", { name: "添加人物状态", exact: true }),
   ).toBeDisabled();
   await expect(page.getByText("草稿已保存", { exact: true })).toBeVisible();
   expect(errors).toEqual([]);
@@ -338,7 +344,7 @@ test("character state and reviewed reference are reused in a bounded illustratio
   await expect(page.locator(".visual-result")).toContainText("等待审阅");
   await reviewCandidate(page);
   await expect(page.locator(".visual-result")).toContainText("已确认");
-  await page.getByLabel("图片制作内容").selectOption("illustration");
+  await page.getByLabel("图片类型").selectOption("illustration");
   await page.locator(".visual-reference-list input").check();
   await page.getByLabel("图片构图").fill("侧面中景，人物在左侧");
   await page.getByRole("button", { name: "生成一张候选", exact: true }).click();
@@ -411,7 +417,7 @@ test("cover requests begin before the story and omit selected character settings
   page,
 }, testInfo) => {
   await prepareCharacter(page);
-  await page.getByLabel("图片制作内容").selectOption("cover");
+  await page.getByLabel("图片类型").selectOption("cover");
   await expect(page.getByLabel("制作人物")).toHaveCount(0);
   await expect(page.getByLabel("图片阅读边界")).toBeDisabled();
   await expect(page.getByLabel("图片阅读边界")).toHaveValue("before");
@@ -476,7 +482,7 @@ test("visual state bounds are editable and expire independently of story time", 
     .getByRole("button", { name: "保存人物状态", exact: true })
     .click();
   await expect(page.getByLabel("人物剧情状态")).toContainText("v2");
-  await page.getByLabel("分析截止位置").selectOption({ index: 1 });
+  await page.getByLabel("分析到").selectOption({ index: 1 });
   await expect(page.getByLabel("人物剧情状态")).toHaveValue("");
   await page.getByText("人物状态与版本", { exact: true }).click();
   await expect(page.locator(".state-version-row")).toContainText(
@@ -495,7 +501,7 @@ test("splitting mixed identity facts retains images for review, can repair the s
 }, testInfo) => {
   await desktopFixture(page, "identities");
   await importAndConnect(page);
-  await page.getByLabel("分析截止位置").selectOption({ index: 1 });
+  await page.getByLabel("分析到").selectOption({ index: 1 });
   await page.getByRole("button", { name: "分析当前范围", exact: true }).click();
   await expect(page.locator(".fact-row")).toHaveCount(2);
   for (let i = 0; i < 2; i++)
@@ -505,12 +511,14 @@ test("splitting mixed identity facts retains images for review, can repair the s
       .getByRole("button", { name: "确认", exact: true })
       .click();
   await page.getByRole("tab", { name: "人物与插图", exact: true }).click();
-  await page.getByRole("button", { name: "确认人物状态", exact: true }).click();
+  await page.getByRole("button", { name: "添加人物状态", exact: true }).click();
   await page.getByLabel("人物状态名称").fill("码头状态");
   await page.getByRole("button", { name: "保存人物状态", exact: true }).click();
   await page.getByRole("button", { name: "生成一张候选", exact: true }).click();
   await reviewCandidate(page);
-  await page.getByRole("button", { name: "校正人物身份", exact: true }).click();
+  await page
+    .getByRole("button", { name: "合并或拆分人物", exact: true })
+    .click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("人物校正方式").selectOption("split");
   await dialog.getByLabel("拆分后人物名称").fill("林舟（码头）");
@@ -540,7 +548,9 @@ test("splitting mixed identity facts retains images for review, can repair the s
     .click();
   await expect(page.getByLabel("人物剧情状态")).toContainText("码头状态 · v3");
   await page.getByLabel("制作人物").selectOption({ index: 1 });
-  await page.getByRole("button", { name: "校正人物身份", exact: true }).click();
+  await page
+    .getByRole("button", { name: "合并或拆分人物", exact: true })
+    .click();
   await page
     .getByRole("dialog")
     .getByLabel("合并到人物")
@@ -564,11 +574,9 @@ test("editing an artistic choice preserves the old candidate and requests a fres
   await prepareCharacter(page);
   await page.getByRole("button", { name: "生成一张候选", exact: true }).click();
   await reviewCandidate(page);
-  await page.getByLabel("修改艺术选择 脸型").click();
-  await page.getByLabel("修改艺术选择内容").fill("圆脸");
-  await page
-    .getByRole("button", { name: "保存艺术选择修改", exact: true })
-    .click();
+  await page.getByLabel("修改美术设定 脸型").click();
+  await page.getByLabel("修改美术设定内容").fill("圆脸");
+  await page.getByRole("button", { name: "保存修改", exact: true }).click();
   await expect(page.locator(".visual-result img")).toHaveCount(1);
   await expect(page.locator(".visual-result")).toContainText(
     "设定变更，待复查",
@@ -582,13 +590,14 @@ test("an old generated image can be reviewed for the current state without a new
   await prepareCharacter(page);
   await page.getByRole("button", { name: "生成一张候选", exact: true }).click();
   await reviewCandidate(page);
-  await page.getByLabel("修改艺术选择 脸型").click();
-  await page.getByLabel("修改艺术选择内容").fill("圆脸");
+  await page.getByLabel("修改美术设定 脸型").click();
+  await page.getByLabel("修改美术设定内容").fill("圆脸");
+  await page.getByRole("button", { name: "保存修改", exact: true }).click();
   await page
-    .getByRole("button", { name: "保存艺术选择修改", exact: true })
-    .click();
-  await page
-    .getByRole("button", { name: "作为新参考复查 人物参考候选", exact: true })
+    .getByRole("button", {
+      name: "用作当前状态的参考图 人物参考候选",
+      exact: true,
+    })
     .click();
   await expect(page.locator(".visual-result")).toHaveCount(2);
   await expect(page.locator(".visual-result").first()).toContainText(
@@ -634,7 +643,9 @@ test("an imported reference remains reachable after its state moves to a split i
     ),
   });
   await reviewCandidate(page, "审阅参考图");
-  await page.getByRole("button", { name: "校正人物身份", exact: true }).click();
+  await page
+    .getByRole("button", { name: "合并或拆分人物", exact: true })
+    .click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("人物校正方式").selectOption("split");
   await dialog.getByLabel("拆分后人物名称").fill("码头人物");
@@ -646,7 +657,7 @@ test("an imported reference remains reachable after its state moves to a split i
   await expect(page.getByLabel("人物剧情状态")).toContainText("v2");
   await expect(page.locator(".visual-result img")).toHaveCount(1);
   await page
-    .getByRole("button", { name: "绑定当前状态复查", exact: true })
+    .getByRole("button", { name: "改用于当前状态", exact: true })
     .click();
   await expect(page.locator(".visual-result")).toHaveCount(2);
   await page

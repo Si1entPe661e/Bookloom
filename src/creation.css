@@ -48,6 +48,9 @@
 .creation-menu summary::-webkit-details-marker {
   display: none;
 }
+.creation-menu summary::after {
+  content: none;
+}
 .creation-menu > div {
   position: absolute;
   z-index: 5;
@@ -113,48 +116,20 @@
   background: var(--fill);
 }
 .creation-preview {
-  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
   background: var(--base-100);
-  padding: 40px clamp(24px, 4vw, 64px) 90px;
 }
 .creation-mobile-chapter {
   display: none;
-  width: 100%;
-  font: 400 16px var(--font-ui);
-  padding: 8px 12px;
-  margin-bottom: 28px;
-  border: 1px solid var(--line);
-  background: var(--base-100);
-  border-radius: var(--radius-field);
-}
-.creation-preview article {
-  max-width: 720px;
-  margin: 0 auto;
+  flex-shrink: 0;
+  margin: 12px 16px;
+  padding: 7px 32px 7px 10px;
+  min-height: 40px;
+  font: 400 15px var(--font-ui);
   color: var(--base-content);
-  font-family: "LXGW WenKai GB Screen", serif;
-  font-size: 22px;
-  font-weight: 400;
-  line-height: 1.7;
-}
-.creation-preview article > h2 {
-  font-size: 28px;
-  font-weight: 600;
-  margin: 0 0 36px;
-}
-.creation-preview .paragraph {
-  text-indent: 2em;
-  margin: 0 0 1em;
-}
-.creation-preview .scene-break {
-  text-align: center;
-}
-.creation-preview .book-illustration {
-  margin: 32px 0;
-}
-.creation-preview .book-illustration img {
-  display: block;
-  max-width: 100%;
-  height: auto;
 }
 .creation-controls {
   overflow: auto;
@@ -182,9 +157,15 @@
   min-height: 40px;
   font: 400 14px var(--font-ui);
   color: var(--base-content);
-  background: var(--base-100);
+  background-color: var(--base-100);
   border: 1px solid var(--line);
   border-radius: var(--radius-field);
+}
+.creation-controls select {
+  padding-right: 32px;
+}
+.creation-controls textarea:disabled {
+  opacity: 0.5;
 }
 .creation-tabs {
   display: flex;
@@ -238,21 +219,34 @@
 }
 .layout-parts legend {
   padding: 0;
-  margin-bottom: 6px;
+  margin-bottom: 4px;
   font-size: 14px;
 }
 .creation-controls .layout-parts label {
   display: flex;
   align-items: center;
-  gap: 8px;
+  justify-content: space-between;
+  gap: 12px;
   margin: 0;
-  min-height: 32px;
+  min-height: 36px;
+  color: var(--base-content);
+  cursor: pointer;
 }
-.creation-controls .layout-parts input {
-  display: inline;
-  width: auto;
+.layout-parts:disabled label {
+  opacity: 0.6;
+  cursor: default;
+}
+.creation-controls .layout-parts .settings-switch {
+  display: inline-block;
+  flex-shrink: 0;
   min-height: 0;
   margin: 0;
+  padding: 0;
+  border: 0;
+  background: var(--base-300);
+}
+.creation-controls .layout-parts .settings-switch:checked {
+  background: var(--base-content);
 }
 .layout-reset {
   width: 100%;
@@ -278,25 +272,6 @@
 .layout-versions button {
   grid-row: 1 / 3;
   grid-column: 2;
-}
-.creation-preview.is-epub {
-  display: flex;
-  justify-content: center;
-  padding: 24px clamp(16px, 3vw, 40px);
-}
-.creation-preview.is-epub .creation-mobile-chapter {
-  display: none;
-}
-.creation-preview.is-epub .epub-preview {
-  flex: 1;
-  width: 100%;
-  min-width: 0;
-  min-height: 560px;
-}
-.layout-preview-message {
-  margin-top: 40px;
-  font-size: 14px;
-  color: var(--muted);
 }
 .creation-primary {
   width: 100%;
@@ -423,16 +398,8 @@
   .creation-sidebar {
     display: none;
   }
-  .creation-mobile-chapter,
-  .creation-preview.is-epub .creation-mobile-chapter {
+  .creation-mobile-chapter {
     display: block;
-  }
-  .creation-preview.is-epub {
-    flex-direction: column;
-    justify-content: flex-start;
-  }
-  .creation-preview {
-    padding: 36px 28px 64px;
   }
 }
 @media (max-width: 650px) {
@@ -463,6 +430,7 @@
   }
   .creation-preview {
     grid-row: 3;
-    padding: 32px 24px 64px;
+    height: 80dvh;
+    min-height: 480px;
   }
 }

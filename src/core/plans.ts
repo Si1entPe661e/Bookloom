@@ -189,7 +189,7 @@ export async function addAnalysisToPlan(
         )
       ) {
         item.status = "unknown";
-        item.message = "相同输入已有结果未知的请求，请核对记录。";
+        item.message = "相同内容的上次请求中断，可能已计入订阅用量。";
       }
       items.push(item);
     }
@@ -282,7 +282,7 @@ export async function addImageToPlan(
     )
   ) {
     item.status = "unknown";
-    item.message = "相同输入已有结果未知的请求，请核对记录。";
+    item.message = "相同内容的上次请求中断，可能已计入订阅用量。";
   }
   return revise(w.project, "加入图片制作计划", (d) => {
     const target = planById(d, id);
@@ -303,7 +303,7 @@ export function approvePlan(p: Project, id: string, attemptLimit: number) {
     throw new Error("当前计划不能确认执行。");
   if (!plan.items.length) throw new Error("请先加入分析或图片任务。");
   if (plan.items.some((i) => ["unknown", "failed", "stale"].includes(i.status)))
-    throw new Error("请先核对未知、失败或已变化的任务，选择跳过或重新尝试。");
+    throw new Error("有中断、失败或正文已修改的任务，请先跳过或重试。");
   if (
     !Number.isInteger(attemptLimit) ||
     attemptLimit < 1 ||
@@ -361,10 +361,10 @@ export function cancelPlan(p: Project, id: string) {
   const plan = planById(p, id);
   if (plan.items.some((i) => i.status === "running"))
     throw new Error("请先暂停并等待当前请求结束。");
-  return revise(p, "释放制作计划预留", (d) => {
+  return revise(p, "停止制作计划", (d) => {
     const plan = planById(d, id);
     plan.status = "cancelled";
-    plan.message = "计划已停止，剩余请求预留已释放。";
+    plan.message = "计划已停止，预留的请求次数已退回。";
   });
 }
 export function changePlanItem(
@@ -383,22 +383,18 @@ export function changePlanItem(
   )
     throw new Error("当前任务不能调整。");
   if (action === "retry" && item.status === "stale")
-    throw new Error("此任务依据已变化，请更新范围或重新加入图片计划。");
-  return revise(
-    p,
-    action === "skip" ? "跳过计划任务" : "确认新的制作尝试",
-    (d) => {
-      const plan = planById(d, id),
-        item = plan.items.find((i) => i.id === itemId)!;
-      item.status = action === "skip" ? "skipped" : "queued";
-      item.repeatApproved = action === "retry";
-      item.message = null;
-      if (plan.approvedAt) {
-        plan.status = "paused";
-        plan.message = "任务已调整，请重新确认请求预留。";
-      }
-    },
-  );
+    throw new Error("此任务用到的正文已修改，请更新范围或重新加入图片计划。");
+  return revise(p, action === "skip" ? "跳过计划任务" : "重试计划任务", (d) => {
+    const plan = planById(d, id),
+      item = plan.items.find((i) => i.id === itemId)!;
+    item.status = action === "skip" ? "skipped" : "queued";
+    item.repeatApproved = action === "retry";
+    item.message = null;
+    if (plan.approvedAt) {
+      plan.status = "paused";
+      plan.message = "任务已调整，请重新确认请求预留。";
+    }
+  });
 }
 export async function beginPlanItem(w: Workspace, id: string) {
   const p = w.project,
@@ -435,7 +431,7 @@ export async function beginPlanItem(w: Workspace, id: string) {
       if (cached)
         return {
           kind: "cached" as const,
-          project: revise(p, "复用已有分析成果", (d) => {
+          project: revise(p, "沿用已有分析结果", (d) => {
             const target = planById(d, id).items.find((i) => i.id === item.id)!;
             target.status = cachedAnalysisStatus(d, cached);
             target.taskId = cached.id;
@@ -451,7 +447,7 @@ export async function beginPlanItem(w: Workspace, id: string) {
             t.status === "unknown",
         );
       if (unknown) return unknownItem(p, id, item.id, unknown.id);
-      const reserving = revise(p, "预留计划分析", (d) => {
+      const reserving = revise(p, "开始计划中的分析", (d) => {
         planById(d, id).items.find((i) => i.id === item.id)!.status = "running";
       });
       // Current results and unknown attempts were handled above. A completed
@@ -495,7 +491,7 @@ export async function beginPlanItem(w: Workspace, id: string) {
       return {
         kind: "cached" as const,
         project: refreshPlans(
-          revise(p, "复用已有图片成果", (d) => {
+          revise(p, "沿用已有图片", (d) => {
             const target = planById(d, id).items.find((i) => i.id === item.id)!;
             target.taskId = cached.id;
             target.status = "review";
@@ -508,7 +504,7 @@ export async function beginPlanItem(w: Workspace, id: string) {
         (t) => t.inputHash === input.inputHash && t.status === "unknown",
       );
     if (unknown) return unknownItem(p, id, item.id, unknown.id);
-    const reserving = revise(p, "预留计划图片", (d) => {
+    const reserving = revise(p, "开始计划中的图片", (d) => {
       planById(d, id).items.find((i) => i.id === item.id)!.status = "running";
     });
     const started = await beginImage({ ...w, project: reserving }, item, id);
@@ -528,7 +524,7 @@ export async function beginPlanItem(w: Workspace, id: string) {
   } catch (error) {
     return {
       kind: "stopped" as const,
-      project: revise(p, "暂停变化的制作计划", (d) => {
+      project: revise(p, "暂停计划（正文已修改）", (d) => {
         const plan = planById(d, id);
         const target = plan.items.find((i) => i.id === item.id)!;
         target.status =
@@ -548,12 +544,12 @@ export async function beginPlanItem(w: Workspace, id: string) {
 function unknownItem(p: Project, id: string, itemId: string, taskId: string) {
   return {
     kind: "stopped" as const,
-    project: revise(p, "核对未知制作请求", (d) => {
+    project: revise(p, "处理中断的请求", (d) => {
       const plan = planById(d, id),
         item = plan.items.find((i) => i.id === itemId)!;
       item.status = "unknown";
       item.taskId = taskId;
-      item.message = "相同输入已有结果未知的请求，请核对记录。";
+      item.message = "相同内容的上次请求中断，可能已计入订阅用量。";
       plan.status = "paused";
       plan.message = item.message;
     }),
@@ -606,7 +602,7 @@ function linkAttempt(
   taskId: string,
   hash: string,
 ) {
-  return revise(p, "保存计划尝试标识", (d) => {
+  return revise(p, "开始计划任务", (d) => {
     const target = planById(d, id).items.find((i) => i.id === itemId)!;
     target.taskId = taskId;
     target.attemptIds.push(taskId);
@@ -648,7 +644,7 @@ export function refreshPlans(p: Project) {
           : imageTaskCurrent(d, t, new Set(), context);
       if (!current) {
         item.status = "stale";
-        item.message = "制作依据已变化，旧成果保留。";
+        item.message = "正文已修改，旧成果保留。";
         continue;
       }
       item.status =
@@ -705,7 +701,7 @@ export function recoverPlans(p: Project) {
     for (const plan of draft.production.plans)
       if (plan.status === "running" || plan.status === "ready") {
         plan.status = "paused";
-        plan.message = "上次计划已停止，请核对记录后继续。";
+        plan.message = "上次计划已停止，可以继续执行。";
       }
   });
 }

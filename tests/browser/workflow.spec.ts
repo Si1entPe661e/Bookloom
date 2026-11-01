@@ -2,6 +2,7 @@ import { test, expect, type Page } from "@playwright/test";
 import JSZip from "jszip";
 import { novelText } from "../fixtures/novel";
 import { png } from "../fixtures/image";
+import { previewCount, previewPage, previewTexts } from "./reader-helpers";
 
 async function importDemo(page: Page) {
   await page.goto("/");
@@ -13,10 +14,51 @@ async function importDemo(page: Page) {
     mimeType: "text/plain",
     buffer: Buffer.from(novelText),
   });
-  await expect(
-    page.getByRole("heading", { name: "第一章 潮声", exact: true }),
-  ).toBeVisible();
+  await previewPage(page, "第一章 潮声");
   await expect(page.getByText("草稿已保存", { exact: true })).toBeVisible();
+}
+
+// A computed style of the first matching element in each preview page.
+async function previewStyle(
+  page: Page,
+  selector: string,
+  property: "textAlign",
+) {
+  const values: string[] = [];
+  for (const frame of await page
+    .locator(".book-preview foliate-view iframe")
+    .all())
+    values.push(
+      ...(await frame
+        .contentFrame()
+        .locator(selector)
+        .evaluateAll(
+          (nodes, name) =>
+            nodes
+              .slice(0, 1)
+              .map((node) => getComputedStyle(node)[name as typeof property]),
+          property,
+        )
+        .catch(() => [])),
+    );
+  return values;
+}
+
+// The loaded width of an illustration in the preview, 0 until it loads.
+async function previewImageWidth(page: Page, alt: string) {
+  for (const frame of await page
+    .locator(".book-preview foliate-view iframe")
+    .all()) {
+    const widths = await frame
+      .contentFrame()
+      .getByAltText(alt)
+      .evaluateAll((images) =>
+        images.map((image) => (image as HTMLImageElement).naturalWidth),
+      )
+      .catch(() => []);
+    if (widths.length) return widths[0];
+  }
+  return 0;
 }
 
 test("an unblurred paragraph edit survives immediate chapter reordering and draft recovery", async ({
@@ -46,21 +88,17 @@ test("an unblurred paragraph edit survives immediate chapter reordering and draf
   ).toHaveValue("编辑后保留的正文。");
 });
 
-test("a generated sample opens the chapter in the actual EPUB renderer", async ({
+test("the reading preview opens the chapter in the reader's EPUB renderer", async ({
   page,
 }) => {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await importDemo(page);
-  await page
-    .getByRole("main")
-    .getByRole("button", { name: "制作样章", exact: true })
-    .click();
-  await expect(page.locator(".epub-viewer iframe")).toBeVisible();
   await expect(
-    page
-      .frameLocator(".epub-viewer iframe")
-      .getByRole("heading", { name: "第一章 潮声", exact: true }),
+    (await previewPage(page, "第一章 潮声")).getByRole("heading", {
+      name: "第一章 潮声",
+      exact: true,
+    }),
   ).toBeVisible();
   await expect(
     page.getByRole("button", { name: "下一页", exact: true }),
@@ -77,9 +115,7 @@ test("partial EPUB export excludes later fiction and project snapshots survive u
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("radio", { name: "指定章节" }).check();
   await dialog.getByRole("combobox", { name: "结束章节" }).selectOption("0");
-  await dialog
-    .getByRole("checkbox", { name: "已检查以上提示，继续导出" })
-    .check();
+  await dialog.getByRole("checkbox", { name: "已了解以上提示" }).check();
   const exportPromise = page.waitForEvent("download");
   await dialog.getByRole("button", { name: "导出 EPUB", exact: true }).click();
   const epubDownload = await exportPromise;
@@ -112,7 +148,7 @@ test("partial EPUB export excludes later fiction and project snapshots survive u
   await page.getByRole("button", { name: "打开项目", exact: true }).click();
   await page
     .getByRole("dialog")
-    .getByRole("button", { name: "继续打开" })
+    .getByRole("button", { name: "不保存，直接打开" })
     .click();
   await page.getByLabel("选择项目文件").setInputFiles(projectPath);
   await page.getByRole("button", { name: "记录", exact: true }).click();
@@ -123,9 +159,12 @@ test("the book thumbnail stays readable and the narrow workspace does not overfl
   page,
 }) => {
   await importDemo(page);
+  // A paragraph that keeps its own leading spaces is not indented again.
   expect(
-    await page
-      .locator(".book-page p.paragraph")
+    await (
+      await previewPage(page, "第一章 潮声")
+    )
+      .locator("p.source-indent")
       .first()
       .evaluate((element) => getComputedStyle(element).textIndent),
   ).toBe("0px");
@@ -180,9 +219,7 @@ test("the book thumbnail stays readable and the narrow workspace does not overfl
     page.getByRole("button", { name: "导出 EPUB", exact: true }),
   ).toBeVisible();
   await page.getByRole("button", { name: "关闭设置", exact: true }).click();
-  await expect(
-    page.getByRole("heading", { name: "第一章 潮声", exact: true }),
-  ).toBeVisible();
+  await previewPage(page, "第一章 潮声");
 });
 
 test("a shared style previews, applies, survives recovery and returns to a built-in template", async ({
@@ -205,16 +242,10 @@ test("a shared style previews, applies, survives recovery and returns to a built
   await dialog.getByLabel("风格包章首装饰").fill("·");
   await dialog.getByRole("button", { name: "套用风格", exact: true }).click();
   await expect(page.locator(".current-style")).toContainText("海岸书页");
-  expect(
-    await page
-      .locator(".book-page")
-      .evaluate((node) => getComputedStyle(node).backgroundColor),
-  ).toBe("rgb(234, 242, 246)");
-  expect(
-    await page
-      .locator(".book-page h2")
-      .evaluate((node) => getComputedStyle(node).textAlign),
-  ).toBe("start");
+  // The reader keeps its own page colour, so the heading shows the style.
+  await expect
+    .poll(() => previewStyle(page, "h1", "textAlign"))
+    .toContain("start");
   await page.getByRole("button", { name: "保存风格包", exact: true }).click();
   dialog = page.getByRole("dialog");
   const downloadPromise = page.waitForEvent("download");
@@ -241,11 +272,9 @@ test("a shared style previews, applies, survives recovery and returns to a built
   await page.reload();
   await expect(page.locator(".current-style")).toContainText("海岸书页");
   await page.getByRole("button", { name: /清晰阅读/ }).click();
-  expect(
-    await page
-      .locator(".book-page")
-      .evaluate((node) => getComputedStyle(node).backgroundColor),
-  ).toBe("rgb(255, 255, 255)");
+  await expect
+    .poll(() => previewStyle(page, "h1", "textAlign"))
+    .not.toContain("start");
 });
 
 test("reviewed illustrations render in EPUB, persist with projects and require review after a source edit", async ({
@@ -261,41 +290,22 @@ test("reviewed illustrations render in EPUB, persist with projects and require r
   });
   const entry = page.locator(".media-entry").first();
   await expect(entry.locator("img")).toBeVisible();
-  await expect(page.locator(".pending-illustration")).toHaveText("待审阅插图");
-  expect(
-    await page
-      .locator(".pending-illustration")
-      .evaluate((node) => getComputedStyle(node).fontSize),
-  ).toBe("14px");
   await entry.getByLabel(/^图片剧情范围/).selectOption("no-spoilers");
   await entry.getByLabel(/^插图图注/).fill("灯塔与海岸");
   await entry.getByLabel(/^插图描述/).fill("海岸插图");
   await entry.getByRole("button", { name: "确认使用图片" }).click();
-  await expect(page.locator(".book-illustration img")).toBeVisible();
-  await expect(page.locator(".book-illustration figcaption")).toHaveText(
-    "灯塔与海岸",
-  );
-  await page
-    .getByRole("main")
-    .getByRole("button", { name: "制作样章" })
-    .click();
-  const renderer = page.frameLocator(".epub-viewer iframe");
-  await expect(renderer.getByAltText("海岸插图")).toHaveCount(1);
+  // The reviewed illustration appears in the EPUB page with its caption.
   await expect
-    .poll(() =>
-      renderer
-        .getByAltText("海岸插图")
-        .evaluate((node) => (node as HTMLImageElement).naturalWidth),
-    )
-    .toBe(1);
+    .poll(() => previewTexts(page, "figure figcaption"))
+    .toEqual(["灯塔与海岸"]);
+  await expect.poll(() => previewImageWidth(page, "海岸插图")).toBe(1);
   await page.getByRole("button", { name: "正文编辑", exact: true }).click();
   await page
     .getByRole("textbox", { name: "第 1 段", exact: true })
     .fill("改写后的海岸段落。");
   await page.getByRole("button", { name: "阅读预览", exact: true }).click();
   await expect(entry.locator(".media-entry-heading")).toContainText("待审阅");
-  await expect(page.locator(".book-illustration")).toHaveCount(0);
-  await expect(page.locator(".pending-illustration")).toHaveCount(1);
+  await expect.poll(() => previewCount(page, "figure")).toBe(0);
   await entry.getByRole("button", { name: "确认使用图片" }).click();
   const downloadPromise = page.waitForEvent("download");
   await page.getByRole("button", { name: "保存项目", exact: true }).click();
@@ -310,10 +320,10 @@ test("reviewed illustrations render in EPUB, persist with projects and require r
   ).toEqual(png);
   await expect(page.getByText("草稿已保存", { exact: true })).toBeVisible();
   await page.reload();
-  await expect(page.locator(".book-illustration figcaption")).toHaveText(
-    "灯塔与海岸",
-  );
-  await expect(page.locator(".book-illustration img")).toBeVisible();
+  await expect
+    .poll(() => previewTexts(page, "figure figcaption"))
+    .toEqual(["灯塔与海岸"]);
+  await expect.poll(() => previewImageWidth(page, "海岸插图")).toBe(1);
 });
 
 // Existing workflow checks explicitly exercise the production workspace.

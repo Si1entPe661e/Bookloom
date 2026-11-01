@@ -35,6 +35,6 @@ export function assertCanRequest(p: Project, planId?: string) {
     throw new BudgetError("已达到本书请求上限，请在制作设置中调整。");
   if (requestCount(p) + reservedRequests(p) >= p.production.requestLimit)
     throw new BudgetError(
-      "本书剩余请求已用完或由计划预留，请调整上限或释放计划。",
+      "本书剩余请求次数已用完或已留给计划，请提高上限或停止计划。",
     );
 }

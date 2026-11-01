@@ -54,16 +54,21 @@ import {
 import {
   convertLegacy,
   quoteAt,
+  readerBook,
   readerEdition,
   reanchor,
   sectionChapters,
 } from "../../core/reader-book";
-import { previewEpub } from "../../core/export";
 import { saveFile } from "../../platform/files";
 import Dialog from "../Dialog";
 import BookCover from "./BookCover";
 import ReaderSettings from "./ReaderSettings";
-import { bookStyles, fontFaces, footnoteStyles } from "./book-styles";
+import {
+  applyReaderSettings,
+  bookStyles,
+  fontFaces,
+  footnoteStyles,
+} from "./book-styles";
 import { themeVariables } from "./theme";
 
 type Panel = "contents" | "search" | "bookmarks" | "notes";
@@ -335,10 +340,7 @@ export default function Reader({
     const open = async () => {
       const { makeBook } = await import("foliate-js/view.js");
       const { FootnoteHandler } = await import("foliate-js/footnotes.js");
-      const bytes =
-        edition === "source"
-          ? workspace.sourceBytes
-          : await previewEpub(project, workspace.assetBytes);
+      const bytes = await readerBook(workspace, edition);
       const book = await makeBook(
         new File([new Uint8Array(bytes)], "book.epub", {
           type: "application/epub+zip",
@@ -583,28 +585,7 @@ export default function Reader({
   }, []);
 
   function applySettings(view: FoliateView) {
-    const s = settingsRef.current;
-    const r = view.renderer;
-    r.setAttribute("flow", s.mode === "scroll" ? "scrolled" : "paginated");
-    r.setAttribute("max-column-count", s.columns === "two" ? "2" : "1");
-    r.setAttribute("max-inline-size", `${s.columnWidth}px`);
-    r.setAttribute(
-      "max-block-size",
-      `${Math.max(1440, window.screen.height)}px`,
-    );
-    r.setAttribute("margin-top", `${s.margin}px`);
-    r.setAttribute("margin-bottom", `${s.margin}px`);
-    r.setAttribute("margin-left", "16px");
-    r.setAttribute("margin-right", "16px");
-    r.setAttribute("gap", `${s.gap}%`);
-    r.toggleAttribute("animated", s.animated);
-    r.setStyles(
-      bookStyles(
-        s,
-        readerThemes[s.theme],
-        fontFaces(readerFonts[s.font].value),
-      ),
-    );
+    applyReaderSettings(view, settingsRef.current);
   }
   useEffect(() => {
     if (viewRef.current) applySettings(viewRef.current);
@@ -1162,7 +1143,7 @@ export default function Reader({
                         <small>
                           {placed(b)
                             ? `${new Date(b.createdAt).toLocaleDateString("zh-CN")} · ${Math.round(b.fraction * 100)}%`
-                            : "原文已调整，位置未找到"}
+                            : "正文已修改，找不到原位置"}
                         </small>
                       </button>
                       <button
@@ -1234,7 +1215,7 @@ export default function Reader({
                               ? new Date(a.createdAt).toLocaleDateString(
                                   "zh-CN",
                                 )
-                              : "原文已调整，位置未找到"}
+                              : "正文已修改，找不到原位置"}
                           </span>
                           <button
                             className="reader-icon"
@@ -1733,7 +1714,7 @@ export default function Reader({
               <dd>{bookWords(project).toLocaleString("zh-CN")} 字</dd>
               <dt>文件</dt>
               <dd>{project.source.name}</dd>
-              <dt>显示</dt>
+              <dt>当前排版</dt>
               <dd>{edition === "source" ? "原书排版" : "Bookloom 排版"}</dd>
               <dt>阅读进度</dt>
               <dd>{Math.round(state.progress * 100)}%</dd>

@@ -238,7 +238,7 @@ export default function DiagramPanel({
             <option key={d.id} value={d.id}>
               {diagramCurrent(p, d, boundary)
                 ? d.name
-                : `图 ${i + 1} · 依据已变化`}
+                : `图 ${i + 1} · 正文已修改`}
             </option>
           ))}
         </select>
@@ -398,7 +398,7 @@ export default function DiagramPanel({
                 </ReactFlow>
               ) : (
                 <div className="analysis-empty">
-                  <p>图的原文依据已变化。</p>
+                  <p>图中引用的正文已修改。</p>
                   <button
                     className="secondary-button"
                     onClick={() =>
@@ -426,7 +426,7 @@ export default function DiagramPanel({
                   aria-label="图名"
                   disabled={!current}
                   key={d.id + d.version}
-                  defaultValue={current ? d.name : "依据已变化"}
+                  defaultValue={current ? d.name : "正文已修改"}
                   maxLength={100}
                   onBlur={(e) => {
                     if (
@@ -443,7 +443,7 @@ export default function DiagramPanel({
                 />
               </label>
               {d.kind === "map" && (
-                <p className="muted">示意布局 · 地理坐标未知</p>
+                <p className="muted">示意图，不代表实际方位</p>
               )}
               <details open>
                 <summary>添加{d.kind === "map" ? "地点" : "人物"}</summary>
@@ -548,7 +548,7 @@ export default function DiagramPanel({
                       );
                     }}
                   >
-                    <option value="">艺术连线 · 虚线</option>
+                    <option value="">无原文依据（虚线）</option>
                     {connectionFacts.map((f) => (
                       <option key={f.id} value={f.id}>
                         {f.value.slice(0, 60)}
@@ -617,7 +617,7 @@ export default function DiagramPanel({
                       “{e.quote}”
                     </button>
                   ))}
-                  {edge && !edge.basis && <p className="muted">艺术连线</p>}
+                  {edge && !edge.basis && <p className="muted">无原文依据</p>}
                   <button
                     className="quiet-button"
                     onClick={() =>

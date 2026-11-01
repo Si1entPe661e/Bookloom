@@ -165,19 +165,21 @@ export default function AccountDialog({
             <dd>
               {signedIn
                 ? connection.verifiedTextModels?.length
-                  ? "已验证文本分析"
-                  : "可提交分析 · 首次使用待验证"
-                : "待连接"}
+                  ? "可用"
+                  : "尚未使用"
+                : "未连接"}
             </dd>
           </div>
           <div>
-            <dt>图片生成／参考图制作</dt>
+            <dt>图片生成</dt>
             <dd>
-              {connection?.verifiedImageModels?.length
-                ? "已验证图片返回"
-                : connection?.plan === "free"
-                  ? "免费版不可用"
-                  : "首次使用待验证"}
+              {!signedIn
+                ? "未连接"
+                : connection.verifiedImageModels?.length
+                  ? "可用"
+                  : connection.plan === "free"
+                    ? "免费版不可用"
+                    : "尚未使用"}
             </dd>
           </div>
           <div>

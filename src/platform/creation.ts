@@ -146,11 +146,11 @@ export async function runCreation(
   const current = () => {
     const w = hooks.get();
     if (!w || w.project.id !== projectId)
-      throw new CreationStop("书籍已改变，制作已停止。");
+      throw new CreationStop("已切换到其他书，插图生成已停止。");
     return w;
   };
   const checkpoint = () => {
-    if (hooks.cancelled()) throw new ModelError("cancelled", "已暂停创作。");
+    if (hooks.cancelled()) throw new ModelError("cancelled", "已暂停。");
   };
   const publish = async (w: Workspace) => {
     hooks.set(w);
@@ -212,7 +212,7 @@ export async function runCreation(
         status: "cancelled",
         message: "已暂停，请求未发出。",
       }).catch(() => undefined);
-      throw new ModelError("cancelled", "已暂停创作。");
+      throw new ModelError("cancelled", "已暂停。");
     }
     issued++;
     return record;
@@ -330,7 +330,7 @@ export async function runCreation(
           ),
         )
       )
-        throw new Error("原文已改变，本次结果未采用。");
+        throw new Error("正文已修改，本次结果未使用。");
       await recordUpdate(record.id, {
         status: "completed",
         result: output,
@@ -376,7 +376,7 @@ export async function runCreation(
               ? error.message
               : error instanceof Error
                 ? error.message
-                : "创作未完成。",
+                : "插图生成未完成。",
         });
       throw error;
     }
@@ -508,7 +508,7 @@ export async function runCreation(
       ({ allowed, remembered } = remember());
     }
     const found = allowed.filter((o) => readIds.has(o.recordId));
-    if (!found.length) throw new Error("此位置之前没有可用的画面依据。");
+    if (!found.length) throw new Error("插入位置之前没有可用于插图的描写。");
     const contextRecords: CreationRecord[] = [];
     // Every available observation is processed, including distant geographical
     // facts. Long books are reduced in bounded groups rather than truncated.
@@ -522,7 +522,7 @@ export async function runCreation(
         next.push(
           await text(
             "context",
-            `正在整理 ${chapter.title} 的画面依据`,
+            `正在整理 ${chapter.title} 的画面设定`,
             { kind: options.kind, observations: group },
             allowed,
             contextDependencies,
@@ -793,7 +793,7 @@ export async function runCreation(
     const bytes = current().assetBytes?.[assetId];
     if (!asset || !bytes) throw new Error("图片文件缺失，请重新打开项目。");
     if (bytes.length > 6 * 1024 * 1024)
-      throw new Error("图片超过检查大小限制，已保留候选图片。");
+      throw new Error("图片过大，无法检查，已放入「待处理图片」。");
     const cited = new Set(
       design.characters.flatMap((c) => [
         ...c.appearanceSourceIds,
@@ -903,8 +903,7 @@ export async function runCreation(
       inserted++;
     }
     await publish(next);
-    if (!passed)
-      throw new Error("图片检查未通过，已保留候选。可在结果中查看。");
+    if (!passed) throw new Error("图片检查未通过，已放入「待处理图片」。");
   };
   // In a whole-book run one chapter's failure does not block the rest.
   const failures: { title: string; message: string }[] = [];
@@ -918,13 +917,13 @@ export async function runCreation(
         title:
           current().project.chapters.find((c) => c.id === chapterId)?.title ||
           "插入位置",
-        message: error instanceof Error ? error.message : "创作未完成。",
+        message: error instanceof Error ? error.message : "插图生成未完成。",
       });
     }
   if (failures.length)
     throw new Error(
       `已插入 ${inserted} 张插图，${failures.length} 章未完成。${failures[0].title}：${failures[0].message}`,
     );
-  hooks.progress(inserted ? `已插入 ${inserted} 张插图` : "已复用现有插图");
+  hooks.progress(inserted ? `已插入 ${inserted} 张插图` : "所选位置已有插图");
   return { inserted, requests: issued };
 }

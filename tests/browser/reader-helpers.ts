@@ -35,8 +35,11 @@ export const runningHead = (page: Page) =>
   page.locator(".reader-running-head > span");
 
 // The book page that currently contains the given text.
-export async function frameWith(page: Page, text: string) {
-  const frames = page.locator("foliate-view iframe");
+export async function frameWith(
+  page: Page,
+  text: string,
+  frames = page.locator("foliate-view iframe"),
+) {
   let found = -1;
   await expect
     .poll(
@@ -59,6 +62,31 @@ export async function frameWith(page: Page, text: string) {
     .toBeGreaterThanOrEqual(0);
   return frames.nth(found).contentFrame();
 }
+
+// The book pages in the 创作 and editor previews.
+export const previewFrames = (page: Page) =>
+  page.locator(".book-preview foliate-view iframe");
+
+// The preview page that shows this text, once the preview has opened it.
+export const previewPage = (page: Page, text: string) =>
+  frameWith(page, text, previewFrames(page));
+
+// The text of matching elements in the preview's loaded pages; a replaced
+// view counts until it is removed.
+export async function previewTexts(page: Page, selector: string) {
+  const texts: string[] = [];
+  for (const frame of await previewFrames(page).all())
+    texts.push(
+      ...(await frame
+        .contentFrame()
+        .locator(selector)
+        .allTextContents()
+        .catch(() => [])),
+    );
+  return texts;
+}
+export const previewCount = async (page: Page, selector: string) =>
+  (await previewTexts(page, selector)).length;
 
 // Selects text inside a book page the way a pointer drag ends.
 export async function selectText(frame: FrameLocator, text: string) {

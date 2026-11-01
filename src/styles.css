@@ -103,6 +103,144 @@ input[type="radio"] {
   flex-shrink: 0;
   margin: 0;
 }
+/* One look for form controls on macOS and Windows; only the opened
+   drop-down list stays native. */
+select {
+  -webkit-appearance: none;
+  appearance: none;
+  padding-right: 30px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-field);
+  background-color: var(--base-100);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%23808080' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 9px center;
+  background-size: 14px 14px;
+  cursor: pointer;
+  transition: border-color 0.15s;
+}
+select:hover:not(:disabled) {
+  border-color: var(--line-strong);
+}
+select:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 18px;
+  background: transparent;
+  cursor: pointer;
+}
+input[type="range"]::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--base-300);
+}
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 16px;
+  height: 16px;
+  margin-top: -6px;
+  border-radius: 999px;
+  background: var(--base-content);
+  border: 2px solid var(--base-100);
+  box-shadow: 0 0 0 1px var(--base-300);
+}
+input[type="range"]::-moz-range-track {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--base-300);
+}
+input[type="range"]::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+  background: var(--base-content);
+  border: 2px solid var(--base-100);
+}
+input[type="range"]:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+input[type="checkbox"]:not([role="switch"]),
+input[type="radio"]:not([role="switch"]) {
+  -webkit-appearance: none;
+  appearance: none;
+  display: inline-grid;
+  place-content: center;
+  width: 16px;
+  min-width: 16px;
+  height: 16px;
+  min-height: 0;
+  padding: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  background: var(--base-100);
+  cursor: pointer;
+  transition:
+    background-color 0.15s,
+    border-color 0.15s;
+}
+input[type="radio"]:not([role="switch"]) {
+  border-radius: 999px;
+}
+input[type="checkbox"]:not([role="switch"])::before {
+  content: "";
+  width: 10px;
+  height: 10px;
+  clip-path: polygon(14% 44%, 0 65%, 50% 100%, 100% 16%, 80% 0%, 43% 62%);
+  background: var(--base-100);
+  transform: scale(0);
+  transition: transform 0.1s;
+}
+input[type="radio"]::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--base-100);
+  transform: scale(0);
+  transition: transform 0.1s;
+}
+input[type="checkbox"]:not([role="switch"]):checked,
+input[type="radio"]:checked {
+  background: var(--base-content);
+  border-color: var(--base-content);
+}
+input[type="checkbox"]:not([role="switch"]):checked::before,
+input[type="radio"]:checked::before {
+  transform: scale(1);
+}
+input[type="checkbox"]:disabled,
+input[type="radio"]:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+/* Collapsible sections share one chevron instead of the browser's triangle. */
+summary {
+  list-style: none;
+  cursor: pointer;
+}
+summary::-webkit-details-marker {
+  display: none;
+}
+summary::after {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-left: 10px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  opacity: 0.55;
+  transform: translateY(-3px) rotate(45deg);
+  transition: transform 0.15s;
+}
+details[open] > summary::after {
+  transform: translateY(0) rotate(-135deg);
+}
 fieldset {
   border: 0;
   padding: 0;
@@ -558,89 +696,10 @@ svg {
   scroll-behavior: smooth;
   background: var(--base-100);
 }
-.book-page {
-  max-width: 720px;
-  min-height: 100%;
-  margin: 0 auto;
-  background: var(--paper);
-  color: var(--ink);
-  font-family: var(--book-font);
-  padding: 28px 64px 32px;
-  border: 1px solid var(--base-200);
-  border-radius: 2px;
-  box-shadow:
-    0 4px 6px -1px rgba(0, 0, 0, 0.06),
-    0 2px 4px -2px rgba(0, 0, 0, 0.06);
-}
-.page-running-head {
-  text-align: center;
-  font-size: 12px;
-  color: var(--book-accent);
-  opacity: 0.75;
-  letter-spacing: 1.2px;
-  padding-bottom: 16px;
-  border-bottom: 1px solid #7d889122;
-}
-.book-volume {
-  font-size: 14px;
-  color: var(--book-accent);
-  text-align: center;
-  margin-top: 34px;
-  letter-spacing: 1.5px;
-}
-.book-page h2 {
-  font-size: calc(var(--book-size) * var(--heading-ratio, 1.5));
-  font-weight: 500;
-  color: var(--book-accent);
-  margin: var(--heading-space, 2em) 0;
-  text-align: var(--heading-align, center);
-  line-height: 1.6;
-}
-.book-page h3 {
-  text-align: center;
-  color: var(--book-accent);
-  font-size: calc(var(--book-size) * 1.15);
-  margin: 1.8em 0 1.2em;
-  font-weight: 500;
-}
-.chapter-ornament {
-  color: var(--book-accent);
-  font-size: 14px;
-  text-align: center;
-  margin: 19px 0 34px;
-  opacity: 0.75;
-}
-.chapter-ornament:empty {
-  display: none;
-}
 .mini-book img {
   width: 100%;
   height: 100%;
   object-fit: cover;
-}
-.book-illustration {
-  width: var(--image-width, 100%);
-  margin: 1.6em auto;
-  text-align: center;
-}
-.book-illustration img {
-  display: block;
-  width: 100%;
-  height: auto;
-}
-.book-illustration figcaption {
-  margin-top: 0.6em;
-  font-size: calc(var(--book-size) * 0.8);
-  line-height: 1.6;
-  white-space: pre-wrap;
-}
-.pending-illustration {
-  color: var(--book-accent);
-  text-align: center;
-  padding: 20px;
-  margin: 24px 0;
-  border-block: 1px solid #7d889133;
-  font: 14px/1.5 var(--font-ui);
 }
 .current-style {
   font-size: 14px;
@@ -798,32 +857,6 @@ svg {
   display: flex;
   margin-top: 10px;
   color: var(--muted);
-}
-.book-page p.paragraph {
-  font-size: var(--book-size);
-  line-height: var(--book-leading);
-  margin-bottom: var(--paragraph-gap);
-  text-indent: var(--book-indent);
-  white-space: pre-wrap;
-  overflow-wrap: break-word;
-}
-.book-page p.scene-break {
-  font-size: var(--book-size);
-  line-height: var(--book-leading);
-  text-align: center;
-  letter-spacing: 0.3em;
-  margin: 1.5em 0;
-  color: var(--book-accent);
-}
-.book-page p.paragraph.source-indent {
-  text-indent: 0;
-}
-.page-end {
-  margin-top: 38px;
-  text-align: center;
-  font-size: 12px;
-  opacity: 0.5;
-  letter-spacing: 2px;
 }
 .empty-text {
   font-size: 14px;
@@ -997,9 +1030,7 @@ svg {
 .range-label input {
   grid-column: 1 / -1;
   width: 100%;
-  height: 4px;
   margin: 0;
-  cursor: pointer;
 }
 .select-label {
   display: flex;
@@ -1012,10 +1043,7 @@ svg {
 .select-label select {
   min-width: 104px;
   height: 36px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-field);
-  padding: 0 8px;
-  background: var(--base-100);
+  padding: 0 30px 0 10px;
   font-size: 14px;
 }
 .checkbox-label {
@@ -1062,12 +1090,16 @@ svg {
   min-height: 36px;
   padding: 7px 10px;
   border: 1px solid var(--line);
-  background: var(--base-100);
+  background-color: var(--base-100);
   border-radius: var(--radius-field);
   width: 100%;
   font-size: 14px;
   font-weight: 400;
   transition: border-color 0.15s;
+}
+.field-label select,
+.position-select select {
+  padding-right: 30px;
 }
 .field-label:last-child {
   margin-bottom: 0;
@@ -1247,11 +1279,13 @@ svg {
   margin-top: 22px;
 }
 .encoding-select select {
-  background: transparent;
+  padding: 0 18px 0 0;
+  background-color: transparent;
+  background-position: right 0 center;
+  background-size: 12px 12px;
   border: 0;
   color: var(--muted);
   font-size: 12px;
-  cursor: pointer;
 }
 .layout-note p {
   margin: 0 0 8px;
@@ -1446,36 +1480,69 @@ svg {
   margin-top: 12px;
   margin-left: -8px;
 }
-.workspace-scroll.epub {
-  overflow: hidden;
-  padding: 24px 30px;
-}
-.epub-preview {
+.workspace-scroll.reading {
   display: flex;
-  height: 100%;
   flex-direction: column;
-  background: var(--base-100);
-  border: 1px solid var(--line);
-  max-width: 750px;
-  margin: 0 auto;
+  overflow: hidden;
+  padding: 0;
 }
-.epub-viewer {
-  width: 100%;
+.editor-preview {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.editor-preview .empty-text {
+  margin: 12px 28px 0;
+}
+/* The page itself follows the reader's theme, as in the reader. */
+.book-preview {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  color: var(--base-content);
+  background: var(--base-100);
+}
+.book-preview-page {
+  position: relative;
   flex: 1;
   min-height: 0;
-  overflow: hidden;
 }
-.epub-controls {
+.book-preview-views,
+.book-preview-views foliate-view {
+  position: absolute;
+  inset: 0;
+  display: block;
+}
+.book-preview-message {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  font-size: 14px;
+  text-align: center;
+  color: var(--muted);
+  background: var(--base-100);
+}
+.book-preview-controls {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  border-top: 1px solid var(--line);
-  padding: 8px 20px;
-  font-size: 14px;
+  height: 44px;
+  padding: 0 12px;
+  font-size: 12px;
   color: var(--muted);
+  font-variant-numeric: tabular-nums;
 }
-.epub-controls .quiet-button {
-  font-size: 14px;
+.book-preview-controls .quiet-button {
+  color: var(--muted);
+  font-size: 13px;
+}
+.book-preview-controls .quiet-button:hover:not(:disabled) {
+  color: var(--base-content);
 }
 .dialog {
   width: 520px;
@@ -1652,11 +1719,8 @@ svg {
   min-width: 0;
   flex: 1;
   width: 0;
-  border: 1px solid var(--line);
-  border-radius: 6px;
   font-size: 14px;
-  padding: 8px;
-  background: var(--base-100);
+  padding: 8px 30px 8px 10px;
 }
 .export-range > span {
   color: var(--muted);
@@ -2262,10 +2326,7 @@ svg {
 }
 .fact-scope-select {
   margin-left: auto;
-  border: 1px solid var(--line);
-  background: var(--base-100);
-  padding: 6px 10px;
-  border-radius: var(--radius-field);
+  padding: 6px 30px 6px 10px;
   color: var(--muted);
 }
 
@@ -2587,11 +2648,6 @@ svg {
     --sidebar: 270px;
     --inspector: 300px;
   }
-  .book-page {
-    max-width: 760px;
-    padding-left: 80px;
-    padding-right: 80px;
-  }
 }
 @media (max-width: 1250px) {
   :root {
@@ -2613,10 +2669,6 @@ svg {
   }
   .workspace-scroll {
     padding: 25px 24px;
-  }
-  .book-page {
-    padding-left: 43px;
-    padding-right: 43px;
   }
   .inspector-section {
     padding: 21px 17px;
@@ -2751,13 +2803,6 @@ svg {
   }
   .chapter-context {
     padding: 9px 18px;
-  }
-  .book-page {
-    padding-left: 28px;
-    padding-right: 28px;
-  }
-  .book-page p.paragraph {
-    font-size: calc(var(--book-size) * 0.95);
   }
   .paragraph-actions {
     opacity: 1;
@@ -2915,18 +2960,6 @@ svg {
   .workspace-scroll {
     padding: 14px 12px 20px;
   }
-  .book-page {
-    padding: 22px 23px;
-  }
-  .book-page p.paragraph {
-    font-size: calc(var(--book-size) * 0.9);
-  }
-  .book-volume {
-    margin-top: 25px;
-  }
-  .chapter-ornament {
-    margin-bottom: 24px;
-  }
   .workspace-footer {
     font-size: 12px;
     padding: 0 13px;
@@ -2964,9 +2997,6 @@ svg {
   }
   .workspace-scroll.epub {
     padding: 14px 12px;
-  }
-  .epub-controls {
-    padding: 7px 10px;
   }
   .feedback {
     bottom: 43px;

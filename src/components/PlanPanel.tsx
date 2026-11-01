@@ -33,7 +33,7 @@ const itemLabels = {
   review: "等待审阅",
   completed: "已完成",
   failed: "未完成",
-  unknown: "结果未知",
+  unknown: "已中断",
   stale: "依据已变化",
   skipped: "已跳过",
 };
@@ -149,9 +149,9 @@ export default function PlanPanel({
         <span>{usageLabel(connection)}</span>
       </div>
       <label className="field-label plan-book-limit">
-        本书制作尝试上限
+        本书请求上限
         <input
-          aria-label="本书制作尝试上限"
+          aria-label="本书请求上限"
           type="number"
           min="1"
           max="10000"
@@ -273,7 +273,7 @@ export default function PlanPanel({
                 加入章节分析
               </button>
               <p className="muted plan-hint">
-                长章节按正文段落分批分析。图片在「人物与插图」选择范围和构图后加入。
+                图片任务请在「人物与插图」中加入。
               </p>
             </>
           )}
@@ -348,7 +348,7 @@ export default function PlanPanel({
                       }
                       onClick={() => setRetry(item)}
                     >
-                      重新尝试
+                      重试
                     </button>
                   )}
                   {item.status === "stale" && item.kind === "analysis" && (
@@ -408,9 +408,9 @@ export default function PlanPanel({
                 />
               </label>
               <label className="field-label">
-                计划制作尝试上限
+                本计划请求上限
                 <input
-                  aria-label="计划制作尝试上限"
+                  aria-label="本计划请求上限"
                   type="number"
                   min="1"
                   max="10000"
@@ -430,7 +430,7 @@ export default function PlanPanel({
                       )
                     }
                   >
-                    确认计划与预留
+                    确认计划
                   </button>
                 )}
               {["ready", "paused"].includes(plan.status) && (
@@ -465,7 +465,7 @@ export default function PlanPanel({
                   disabled={preparing}
                   onClick={() => change((p) => cancelPlan(p, plan.id))}
                 >
-                  释放剩余预留
+                  停止计划
                 </button>
               )}
             </div>
@@ -478,12 +478,10 @@ export default function PlanPanel({
         </p>
       )}
       {retry && plan && (
-        <Dialog title="重新尝试制作" onClose={() => setRetry(undefined)}>
+        <Dialog title="重试" onClose={() => setRetry(undefined)}>
           <div className="dialog-body">
             <p>{retry.label}</p>
-            <p>
-              将增加一次请求。结果未知的旧请求仍可能计入订阅用量，请先核对记录。
-            </p>
+            <p>重试会再发出一次请求。上次中断的请求也可能已计入订阅用量。</p>
           </div>
           <footer className="dialog-actions">
             <button
@@ -499,7 +497,7 @@ export default function PlanPanel({
                 setRetry(undefined);
               }}
             >
-              确认新的尝试
+              重试
             </button>
           </footer>
         </Dialog>

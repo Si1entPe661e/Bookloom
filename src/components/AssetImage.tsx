@@ -25,6 +25,6 @@ export default function AssetImage({
   return url ? (
     <img src={url} alt={alt} width={asset.width} height={asset.height} />
   ) : (
-    <span className="asset-missing">图片资源未找到</span>
+    <span className="asset-missing">图片文件缺失</span>
   );
 }

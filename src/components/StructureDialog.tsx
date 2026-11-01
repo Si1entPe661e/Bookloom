@@ -59,9 +59,9 @@ export default function StructureDialog({
         {!running && message && <p className="import-warning">{message}</p>}
         {unknown && !running && (
           <div className="structure-unknown">
-            <p>上次检查的结果未确认，请先核实订阅用量。</p>
+            <p>上次检查中断，可能已计入订阅用量。</p>
             <button className="quiet-button" onClick={onRetry}>
-              已核对，允许重试
+              已确认，可以重试
             </button>
           </div>
         )}
@@ -118,7 +118,7 @@ export default function StructureDialog({
               disabled={unknown}
               onClick={onCheck}
             >
-              {reviewed ? "继续检查" : "检查结构"}
+              {reviewed ? "继续检查" : "开始检查"}
             </button>
           )
         )}

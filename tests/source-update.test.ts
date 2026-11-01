@@ -430,7 +430,7 @@ it("rejects duplicate baseline positions and conflicting metadata for a single s
     id: crypto.randomUUID(),
     source: { ...next.project.source, byteLength: 1 },
   });
-  expect(() => validateProject(next.project)).toThrow("来源");
+  expect(() => validateProject(next.project)).toThrow("原文文件不一致");
   const duplicate = structuredClone(w.project);
   duplicate.sourceBaseline![0].blocks.push(
     structuredClone(duplicate.sourceBaseline![0].blocks[0]),

@@ -106,7 +106,7 @@ export default function MediaPanel({
               className="quiet-button"
               onClick={() => setExpanded([...expanded, asset.id])}
             >
-              审阅原图（可能含后续剧情）
+              显示图片（可能剧透）
             </button>
           )}
         </div>
@@ -160,11 +160,11 @@ export default function MediaPanel({
               </p>
             )}
             <details className="media-provenance">
-              <summary>图片来源与使用说明</summary>
+              <summary>来源与授权</summary>
               {(
                 [
                   ["source", "图片来源"],
-                  ["license", "使用说明"],
+                  ["license", "授权"],
                 ] as const
               ).map(([key, label]) => (
                 <label className="field-label" key={key}>
@@ -176,7 +176,7 @@ export default function MediaPanel({
                     maxLength={1000}
                     onBlur={(event) => {
                       if (event.target.value !== asset[key])
-                        onChange("记录图片来源与使用说明", (draft) => {
+                        onChange("记录图片来源与授权", (draft) => {
                           draft.assets.find((item) => item.id === asset.id)![
                             key
                           ] = event.target.value;
@@ -280,7 +280,7 @@ export default function MediaPanel({
             )}
             {!allowed && asset.knowledge !== "unreviewed" && (
               <p className="media-warning">
-                图片的位置早于其剧情范围，请移动图片或重新确认剧情范围。
+                图片放在了它涉及的剧情之前，请往后移动或修改剧情范围。
               </p>
             )}
             <button
@@ -390,7 +390,7 @@ export default function MediaPanel({
             assetEditor(asset, item)
           ) : (
             <p className="media-warning" key={item.id}>
-              插图资源缺失
+              插图文件缺失
             </p>
           );
         })}
@@ -399,7 +399,7 @@ export default function MediaPanel({
         <label className="checkbox-label">
           <input
             type="checkbox"
-            aria-label="完整设定模式（允许后续剧情）"
+            aria-label="允许插图透露后续剧情"
             checked={project.spoilerMode === "full"}
             onChange={(event) =>
               onChange("切换图片剧情范围模式", (draft) => {
@@ -407,7 +407,7 @@ export default function MediaPanel({
               })
             }
           />
-          完整设定模式（允许后续剧情）
+          允许插图透露后续剧情
         </label>
       </div>
     </fieldset>

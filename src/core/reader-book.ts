@@ -1,7 +1,8 @@
 import * as CFI from "foliate-js/epubcfi.js";
 import type { Project, Workspace } from "./model";
 import { activeLayout } from "./layout";
-import { assetAllowedAt, illustrationReady } from "./media";
+import { readerMedia } from "./media";
+import { previewEpub } from "./export";
 import { defaultTypography } from "./templates";
 import type {
   LegacyReading,
@@ -37,6 +38,7 @@ export function readerEdition(
 ): ReaderEdition {
   if (project.source.format !== "epub") return "made";
   const t = project.typography;
+  const media = readerMedia(project, assetBytes);
   const made =
     !!activeLayout(project) ||
     !!project.stylePack ||
@@ -45,18 +47,68 @@ export function readerEdition(
     t.lineHeight !== defaultTypography.lineHeight ||
     t.paragraphGap !== defaultTypography.paragraphGap ||
     t.indent !== defaultTypography.indent ||
-    project.illustrations.some(
-      (item) => illustrationReady(project, item) && assetBytes?.[item.assetId],
-    ) ||
-    project.assets.some(
-      (asset) =>
-        asset.id === project.coverAssetId &&
-        asset.review === "confirmed" &&
-        assetAllowedAt(project, asset, null) &&
-        assetBytes?.[asset.id],
-    ) ||
+    !!media.illustrations.length ||
+    !!media.cover ||
     textEdited(project);
   return made ? "made" : "source";
+}
+
+// The EPUB the reader opens for this edition.
+export async function readerBook(
+  workspace: Workspace,
+  edition: ReaderEdition,
+): Promise<Uint8Array> {
+  return edition === "source"
+    ? workspace.sourceBytes
+    : previewEpub(workspace.project, workspace.assetBytes);
+}
+
+const objectKeys = new WeakMap<object, number>();
+let lastObjectKey = 0;
+const objectKey = (value: object | undefined) => {
+  if (!value) return "";
+  if (!objectKeys.has(value)) objectKeys.set(value, ++lastObjectKey);
+  return String(objectKeys.get(value));
+};
+
+// Changes whenever the book the reader opens would change, so a preview is
+// rebuilt only then and not for every task record or progress update.
+export function readerBookKey(
+  project: Project,
+  assetBytes: Workspace["assetBytes"],
+) {
+  const edition = readerEdition(project, assetBytes);
+  if (edition === "source") return edition;
+  const layout = activeLayout(project);
+  const media = readerMedia(project, assetBytes);
+  return [
+    edition,
+    project.title,
+    project.author,
+    project.language,
+    objectKey(project.chapters),
+    objectKey(project.typography),
+    project.templateId,
+    objectKey(project.stylePack),
+    layout ? `${layout.record.id}:${layout.lastChapterId}` : "",
+    media.cover?.id || "",
+    ...media.illustrations.map((item) => objectKey(item)),
+  ].join("\n");
+}
+
+// The first page of a chapter, or of the next chapter that has one: a chapter
+// can be part of another page, such as a volume title on its volume page.
+export function chapterSection(
+  project: Project,
+  sections: (string | undefined)[],
+  chapterId: string,
+) {
+  const from = project.chapters.findIndex((c) => c.id === chapterId);
+  for (const chapter of project.chapters.slice(Math.max(0, from))) {
+    const index = sections.indexOf(chapter.id);
+    if (index >= 0) return index;
+  }
+  return -1;
 }
 
 const normalizedPath = (value: string) => {

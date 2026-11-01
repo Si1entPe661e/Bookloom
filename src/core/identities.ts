@@ -206,21 +206,21 @@ export function updateArtChoice(
 ) {
   const c = p.knowledge.artChoices.find((c) => c.id === id);
   if (!c || !resolvePosition(p, allowedFrom))
-    throw new Error("艺术选择或适用位置无效。");
+    throw new Error("美术设定或适用位置无效。");
   const updated = artChoiceSchema.safeParse({
     ...c,
     label: label.trim(),
     value: value.trim(),
     allowedFrom,
   });
-  if (!updated.success) throw new Error("请填写有效的艺术选择名称与内容。");
+  if (!updated.success) throw new Error("请填写有效的美术设定名称与内容。");
   if (
     c.label === label.trim() &&
     c.value === value.trim() &&
     JSON.stringify(c.allowedFrom) === JSON.stringify(allowedFrom)
   )
     return p;
-  return revise(p, "修改艺术选择", (d) => {
+  return revise(p, "修改美术设定", (d) => {
     const c = d.knowledge.artChoices.find((c) => c.id === id)!;
     snapshotChoice(c);
     Object.assign(c, { label: label.trim(), value: value.trim(), allowedFrom });

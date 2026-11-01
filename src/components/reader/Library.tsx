@@ -268,7 +268,7 @@ export default function Library({
                     />
                     <div className="shelf-book-info">
                       <h2 title={book.title}>{book.title}</h2>
-                      <p>{book.author || "作者未填写"}</p>
+                      <p>{book.author || "作者未知"}</p>
                       <div className="shelf-progress">
                         <span>
                           {state.finished

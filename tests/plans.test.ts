@@ -99,7 +99,7 @@ it("reserves shared requests and converts one reservation to one durable attempt
   expect(reservedRequests(w.project)).toBe(2);
   await expect(
     beginAnalysis(w.project, w.project.chapters[0].id, "other"),
-  ).rejects.toThrow("预留");
+  ).rejects.toThrow("已留给计划");
   const next = await beginPlanItem(
     { ...w, project: startPlan(w.project, id) },
     id,
@@ -136,7 +136,7 @@ it("stops after the current response, preserves unknown attempts, and never runs
   const unknown = recoverPlans(recoverAnalysis(next.project));
   expect(unknown.production.plans[0].items[0].status).toBe("unknown");
   expect(unknown.production.tasks).toHaveLength(1);
-  expect(() => startPlan(unknown, id)).toThrow("未知");
+  expect(() => startPlan(unknown, id)).toThrow("中断");
   p = changePlanItem(
     unknown,
     id,

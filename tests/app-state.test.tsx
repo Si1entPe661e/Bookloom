@@ -116,8 +116,17 @@ vi.mock("../src/components/reader/Reader", () => ({
     </div>
   ),
 }));
-vi.mock("../src/components/EpubPreview", () => ({
-  default: () => <p data-testid="sample">sample</p>,
+// The book preview opens EPUBs with foliate-js, which jsdom cannot render;
+// the stand-in shows the chapter's text.
+vi.mock("../src/components/BookPreview", () => ({
+  default: (props: { workspace: Workspace; chapterId: string }) => (
+    <p data-testid="preview">
+      {props.workspace.project.chapters
+        .find((c) => c.id === props.chapterId)
+        ?.blocks.map((b) => b.text)
+        .join("")}
+    </p>
+  ),
 }));
 
 const book = (name: string, text: string) =>
@@ -206,20 +215,6 @@ const undoKey = (init: KeyboardEventInit = {}) =>
       new KeyboardEvent("keydown", { key: "z", metaKey: true, ...init }),
     );
   });
-
-it("returns to the reading view when a change replaces the EPUB sample", async () => {
-  vi.mocked(loadDraft).mockResolvedValue(await draft());
-  await render("studio");
-  await click("制作样章");
-  await settle(() => expect(testId("sample")).toBe("sample"));
-  await click("显示设置");
-  await type(
-    container.querySelector<HTMLInputElement>('input[aria-label="字号"]')!,
-    "20",
-  );
-  expect(testId("sample")).toBeUndefined();
-  expect(button("阅读预览").getAttribute("aria-pressed")).toBe("true");
-});
 
 it("undoes with ⌘Z only in the studio, without Shift and with no dialog open", async () => {
   const workspace = await draft();

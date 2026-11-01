@@ -165,6 +165,27 @@ export function illustrationReady(project: Project, item: Illustration) {
   );
 }
 
+// The illustrations and cover the reader shows: reviewed, allowed where they
+// stand, and with their image at hand.
+export function readerMedia(
+  project: Project,
+  assetBytes: Workspace["assetBytes"],
+) {
+  return {
+    illustrations: project.illustrations.filter(
+      (item) =>
+        illustrationReady(project, item) && !!assetBytes?.[item.assetId],
+    ),
+    cover: project.assets.find(
+      (asset) =>
+        asset.id === project.coverAssetId &&
+        asset.review === "confirmed" &&
+        assetAllowedAt(project, asset, null) &&
+        !!assetBytes?.[asset.id],
+    ),
+  };
+}
+
 export function attachIllustration(
   project: Project,
   assetId: string,
@@ -226,7 +247,7 @@ export async function validateAssets(
       source.byteLength !== asset.byteLength ||
       (await sha256(source)) !== asset.sha256
     )
-      throw new Error(`图片「${asset.name}」缺失或与项目指纹不一致。`);
+      throw new Error(`图片「${asset.name}」缺失或已损坏。`);
     if (imageMime(source) !== asset.mime)
       throw new Error(`图片「${asset.name}」格式不一致。`);
   }

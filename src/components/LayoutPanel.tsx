@@ -1,17 +1,15 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { LoaderCircle } from "lucide-react";
-import type { Project, Workspace } from "../core/model";
+import type { Project } from "../core/model";
 import { layoutPlanSchema, type LayoutChoices } from "../core/layout-schema";
-import { activeLayout, layoutDocuments, moodLabels } from "../core/layout";
-import { generateEpub } from "../core/export";
-import EpubPreview from "./EpubPreview";
+import { activeLayout, moodLabels } from "../core/layout";
 
 const parts: [keyof LayoutChoices, string][] = [
   ["titlePage", "扉页"],
   ["intro", "内容简介"],
   ["volumePages", "卷首页"],
   ["twoLineHeadings", "章节标题分两行"],
-  ["endMark", "书末「完」"],
+  ["endMark", "书末加「完」"],
 ];
 
 export function LayoutControls({
@@ -58,7 +56,7 @@ export function LayoutControls({
         </div>
       )}
       <label>
-        书的气质
+        风格
         <select
           disabled={running}
           value={choices.mood}
@@ -77,22 +75,24 @@ export function LayoutControls({
         </select>
       </label>
       <fieldset className="layout-parts" disabled={running}>
-        <legend>包含</legend>
+        <legend>版式</legend>
         {parts.map(([key, label]) => (
           <label key={key}>
+            {label}
             <input
+              className="settings-switch"
               type="checkbox"
+              role="switch"
               checked={choices[key] as boolean}
               onChange={(e) =>
                 setChoices({ ...choices, [key]: e.target.checked })
               }
             />
-            {label}
           </label>
         ))}
       </fieldset>
       <label>
-        想要的样子
+        其他要求
         <textarea
           disabled={running}
           rows={3}
@@ -111,7 +111,7 @@ export function LayoutControls({
           onClick={() => onLayout(choices, !!layout)}
         >
           {running ? <LoaderCircle size={16} className="spinner" /> : null}
-          {running ? "排版中" : layout ? "更新排版" : "生成排版方案"}
+          {running ? "排版中" : layout ? "修改排版" : "开始排版"}
         </button>
       ) : (
         <button className="primary-button creation-primary" onClick={onAccount}>
@@ -130,9 +130,9 @@ export function LayoutControls({
       )}
       {unknown && (
         <div className="creation-unknown">
-          <p>上次请求结果未确认，请先核实订阅用量。</p>
+          <p>上次请求中断，可能已计入订阅用量。</p>
           <button className="quiet-button" disabled={running} onClick={onRetry}>
-            已核对，允许重试
+            已确认，可以重试
           </button>
         </div>
       )}
@@ -142,7 +142,7 @@ export function LayoutControls({
           disabled={running}
           onClick={() => onUse(null)}
         >
-          恢复默认样式
+          恢复默认排版
         </button>
       )}
       {versions.length > 1 && (
@@ -178,58 +178,5 @@ export function LayoutControls({
         </details>
       )}
     </>
-  );
-}
-
-// The actual EPUB for this chapter, rendered by the same reader engine as the export.
-export function LayoutPreview({
-  workspace,
-  chapterId,
-}: {
-  workspace: Workspace;
-  chapterId: string;
-}) {
-  const p = workspace.project;
-  const chapter = p.chapters.find((c) => c.id === chapterId) || p.chapters[0];
-  const layout = activeLayout(p);
-  const [result, setResult] = useState<{ bytes?: Uint8Array; error?: string }>(
-    {},
-  );
-  const start = useMemo(
-    () =>
-      layout &&
-      layoutDocuments(p, layout.plan, [chapter], layout.lastChapterId).find(
-        (d) => d.kind !== "title",
-      )?.filename,
-    [layout, p, chapter],
-  );
-  useEffect(() => {
-    let alive = true;
-    generateEpub(p, {
-      chapterIds: [chapter.id],
-      assetBytes: workspace.assetBytes,
-    }).then(
-      (bytes) => alive && setResult({ bytes }),
-      (error) =>
-        alive &&
-        setResult({
-          error: error instanceof Error ? error.message : "无法生成预览。",
-        }),
-    );
-    return () => {
-      alive = false;
-    };
-    // Regenerate when the plan, this chapter or the book's title page changes.
-  }, [layout?.record.id, chapter, p.title, p.author]);
-  if (result.error)
-    return <p className="layout-preview-message">{result.error}</p>;
-  if (!result.bytes)
-    return <p className="layout-preview-message">正在生成预览…</p>;
-  return (
-    <EpubPreview
-      bytes={result.bytes}
-      start={start}
-      onError={(error) => setResult({ error })}
-    />
   );
 }

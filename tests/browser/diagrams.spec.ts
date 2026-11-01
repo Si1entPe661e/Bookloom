@@ -1,5 +1,6 @@
 import { projectSchema } from "../../src/core/model";
 import { expect, test, type Page } from "@playwright/test";
+import { previewFrames } from "./reader-helpers";
 import { diagramFixture } from "../fixtures/diagrams";
 import { serializeWorkspace } from "../../src/core/project";
 import JSZip from "jszip";
@@ -120,18 +121,21 @@ test("relationship canvas draws grounded labels, persists dragged positions and 
   await page.getByRole("tab", { name: "地图与关系图" }).click();
   await expect(page.locator(".react-flow__node")).toHaveCount(2);
   await page.getByRole("button", { name: "阅读预览", exact: true }).click();
-  await expect(page.locator(".book-illustration img")).toBeVisible();
-  await page
-    .getByRole("main")
-    .getByRole("button", { name: "制作样章", exact: true })
-    .click();
-  await expect(
-    page.frameLocator(".epub-viewer iframe").getByAltText("人物关系图"),
-  ).toHaveCount(1);
-  await page.getByRole("button", { name: "下一页", exact: true }).click();
-  await expect(
-    page.frameLocator(".epub-viewer iframe").getByAltText("人物关系图"),
-  ).toBeVisible();
+  // The diagram is in the chapter's EPUB page, as the reader shows it.
+  await expect
+    .poll(async () => {
+      for (const frame of await previewFrames(page).all())
+        if (
+          await frame
+            .contentFrame()
+            .getByAltText("人物关系图")
+            .count()
+            .catch(() => 0)
+        )
+          return true;
+      return false;
+    })
+    .toBe(true);
   await page.screenshot({ path: info.outputPath("relationship-epub.png") });
   await page.getByRole("button", { name: "导出 EPUB", exact: true }).click();
   const exportDialog = page.getByRole("dialog", {
@@ -142,9 +146,7 @@ test("relationship canvas draws grounded labels, persists dragged positions and 
   await exportDialog
     .getByRole("combobox", { name: "结束章节" })
     .selectOption("0");
-  await exportDialog
-    .getByRole("checkbox", { name: "已检查以上提示，继续导出" })
-    .check();
+  await exportDialog.getByRole("checkbox", { name: "已了解以上提示" }).check();
   const epubDownload = page.waitForEvent("download");
   await exportDialog
     .getByRole("button", { name: "导出 EPUB", exact: true })
@@ -170,7 +172,7 @@ test("relationship canvas draws grounded labels, persists dragged positions and 
 
   await page.getByRole("button", { name: "小说设定", exact: true }).click();
   await page.getByRole("tab", { name: "地图与关系图" }).click();
-  await page.getByLabel("分析截止位置").selectOption({ index: 0 });
+  await page.getByLabel("分析到").selectOption({ index: 0 });
   await expect(page.locator(".react-flow__node")).toHaveCount(0);
   await expect(page.getByLabel("已保存的图").locator("option")).toHaveCount(1);
   expect(errors).toEqual([]);
@@ -184,7 +186,7 @@ test("map shows unknown positions and a stale diagram conceals labels until rebu
   await node(page, "旧码头");
   await node(page, "石城", 1);
   await expect(
-    page.getByText("示意布局 · 地理坐标未知", { exact: true }),
+    page.getByText("示意图，不代表实际方位", { exact: true }),
   ).toBeVisible();
   await page.setViewportSize({ width: 950, height: 850 });
   await page.screenshot({ path: info.outputPath("map-narrow.png") });
@@ -200,7 +202,7 @@ test("map shows unknown positions and a stale diagram conceals labels until rebu
   await page.getByRole("button", { name: "小说设定", exact: true }).click();
   await page.getByRole("tab", { name: "地图与关系图" }).click();
   await expect(
-    page.getByText("图的原文依据已变化。", { exact: true }),
+    page.getByText("图中引用的正文已修改。", { exact: true }),
   ).toBeVisible();
   await expect(page.locator(".react-flow__node")).toHaveCount(0);
   await expect(

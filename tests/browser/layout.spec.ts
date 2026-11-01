@@ -1,4 +1,12 @@
 import { test, expect, type Page } from "@playwright/test";
+import {
+  frameWith,
+  importBook,
+  previewCount,
+  previewFrames,
+  previewTexts,
+  styledEpub,
+} from "./reader-helpers";
 
 // Stands in for the model: answers layout requests with a plan built from the
 // request data, as a model would, so the panel and EPUB can be checked offline.
@@ -90,7 +98,11 @@ const novel = `《雨舟》
 第二章 归来（大结局）
 　　多年后，林舟又回到这座码头。
 　　江水仍旧向东流。`;
-const frame = (page: Page) => page.frameLocator(".epub-viewer iframe");
+// The preview's page that shows this text, once a replaced view is gone.
+async function previewWith(page: Page, text: string) {
+  await expect(page.locator(".book-preview foliate-view")).toHaveCount(1);
+  return frameWith(page, text, previewFrames(page));
+}
 
 test("the model's layout plan shapes the EPUB preview, can be revised, and can be turned off", async ({
   page,
@@ -115,8 +127,8 @@ test("the model's layout plan shapes the EPUB preview, can be revised, and can b
     .getByRole("button", { name: "连接 ChatGPT", exact: true })
     .click();
   await page.getByRole("dialog").getByRole("button", { name: "关闭" }).click();
-  await page.getByLabel("想要的样子").fill("章名用深红色");
-  await page.getByRole("button", { name: "生成排版方案", exact: true }).click();
+  await page.getByLabel("其他要求").fill("章名用深红色");
+  await page.getByRole("button", { name: "开始排版", exact: true }).click();
   await expect(
     page
       .locator(".layout-current")
@@ -140,13 +152,20 @@ test("the model's layout plan shapes the EPUB preview, can be revised, and can b
     .getByRole("navigation", { name: "创作章节" })
     .getByRole("button", { name: "第一章 初见" })
     .click();
-  await expect(frame(page).locator(".bl-volume-name")).toHaveText("江南");
-  await page.getByRole("button", { name: "下一页" }).click();
-  await expect(frame(page).locator(".bl-chapter-label")).toHaveText("第一章");
-  await expect(frame(page).locator(".bl-chapter-name")).toHaveText("初见");
-  await expect(frame(page).locator("p", { hasText: "林舟穿着" })).toHaveText(
+  // The preview opens the chosen chapter of the made book, as the reader does.
+  await expect
+    .poll(() => previewCount(page, ".bl-chapter-name"))
+    .toBeGreaterThan(0);
+  const chapterPage = await previewWith(page, "林舟穿着");
+  await expect(chapterPage.locator(".bl-chapter-label")).toHaveText("第一章");
+  await expect(chapterPage.locator(".bl-chapter-name")).toHaveText("初见");
+  await expect(chapterPage.locator("p", { hasText: "林舟穿着" })).toHaveText(
     "林舟穿着灰色旧外套，沿着码头向前走。",
   );
+  await page.getByRole("button", { name: "上一页" }).click();
+  await expect
+    .poll(() => previewTexts(page, ".bl-volume-name"))
+    .toEqual(["江南"]);
   await page.screenshot({ path: "output/playwright/layout.png" });
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.getByRole("tab", { name: "排版" })).toBeVisible();
@@ -155,22 +174,24 @@ test("the model's layout plan shapes the EPUB preview, can be revised, and can b
       () => document.documentElement.scrollWidth <= window.innerWidth,
     ),
   ).toBe(true);
-  await page.locator(".epub-viewer").scrollIntoViewIfNeeded();
-  await expect(page.locator(".epub-viewer")).toBeInViewport();
-  await expect(frame(page).locator(".bl-chapter-name")).toHaveText("初见");
+  await page.locator(".book-preview").scrollIntoViewIfNeeded();
+  await expect(page.locator(".book-preview")).toBeInViewport();
+  await expect(
+    (await previewWith(page, "林舟穿着")).locator(".bl-chapter-name"),
+  ).toHaveText("初见");
   // The preview follows the narrower screen instead of keeping its first width.
   await expect
     .poll(() =>
       page
-        .locator(".epub-preview")
+        .locator(".book-preview foliate-view")
         .evaluate((e) => e.getBoundingClientRect().right),
     )
     .toBeLessThanOrEqual(390);
   await page.screenshot({ path: "output/playwright/layout-mobile.png" });
   await page.setViewportSize({ width: 1440, height: 920 });
 
-  await page.getByLabel("想要的样子").fill("卷首页用深色底");
-  await page.getByRole("button", { name: "更新排版", exact: true }).click();
+  await page.getByLabel("其他要求").fill("卷首页用深色底");
+  await page.getByRole("button", { name: "修改排版", exact: true }).click();
   await expect(
     page.locator(".layout-current").getByText("古典雅致：卷首页改为深色底。"),
   ).toBeVisible();
@@ -179,14 +200,51 @@ test("the model's layout plan shapes the EPUB preview, can be revised, and can b
   expect(second).toContain('"previous":{"summary":"古典雅致：宋体正文');
   await expect(page.getByText("历史版本 · 2")).toBeVisible();
 
-  await page.getByRole("button", { name: "恢复默认样式", exact: true }).click();
+  await page.getByRole("button", { name: "恢复默认排版", exact: true }).click();
   await expect(
     page.locator(".layout-current").getByText("古典雅致：卷首页改为深色底。"),
   ).toHaveCount(0);
   await expect(
-    page.getByRole("button", { name: "生成排版方案", exact: true }),
+    page.getByRole("button", { name: "开始排版", exact: true }),
   ).toBeVisible();
-  await expect(frame(page).locator(".bl-chapter-title")).toHaveCount(0);
+  await expect.poll(() => previewCount(page, ".bl-chapter-title")).toBe(0);
+  await previewWith(page, "林舟穿着");
   // Replacing the preview while it is still opening must not break the page.
+  expect(errors).toEqual([]);
+});
+
+test("创作 previews the book as the reader shows it, with the book's own styles and the reading settings", async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await importBook(page, "海港纪事.epub", await styledEpub());
+  const reading = await frameWith(page, "港口的灯一盏盏亮起来");
+  const fontSize = await reading
+    .locator("html")
+    .evaluate((h) => getComputedStyle(h).fontSize);
+  await page.getByRole("button", { name: "创作", exact: true }).click();
+  const preview = await previewWith(page, "港口的灯一盏盏亮起来");
+  expect(
+    await preview
+      .locator("h1.title")
+      .evaluate((h) => [
+        getComputedStyle(h).color,
+        getComputedStyle(h).textAlign,
+      ]),
+  ).toEqual(["rgb(160, 32, 32)", "center"]);
+  expect(
+    await preview.locator("html").evaluate((h) => getComputedStyle(h).fontSize),
+  ).toBe(fontSize);
+  // Both tabs show the same book.
+  await page.getByRole("tab", { name: "插图" }).click();
+  await expect(preview.locator("h1.title")).toHaveText("第一章 灯火");
+  await page
+    .getByRole("navigation", { name: "创作章节" })
+    .getByRole("button", { name: "第二章 地图" })
+    .click();
+  await expect(
+    (await previewWith(page, "她在桌上摊开那张旧地图")).locator("img.map"),
+  ).toBeAttached();
   expect(errors).toEqual([]);
 });

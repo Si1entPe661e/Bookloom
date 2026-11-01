@@ -1325,17 +1325,16 @@ label.settings-row {
 .settings-select {
   height: 36px;
   max-width: 60%;
-  padding: 0 8px;
+  padding: 0 28px 0 8px;
   border: 0;
   border-radius: 6px;
-  background: transparent;
+  background-color: transparent;
   font: inherit;
   text-align: end;
-  cursor: pointer;
 }
 .settings-select:hover,
 .settings-select:focus {
-  background: var(--hover-strong);
+  background-color: var(--hover-strong);
 }
 .settings-stepper {
   display: inline-flex;

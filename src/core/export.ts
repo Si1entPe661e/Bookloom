@@ -3,7 +3,7 @@ import { newId, sha256, type Project, type Workspace } from "./model";
 import { bookCss, chapterHtml, designFor } from "./templates";
 import {
   assetAllowedAt,
-  illustrationReady,
+  readerMedia,
   resolvePosition,
   validateAssets,
 } from "./media";
@@ -74,7 +74,7 @@ export function checkExport(
   if (!project.author.trim())
     issues.push({
       level: "warning",
-      message: "尚未填写作者，成品将不包含作者信息。",
+      message: "未填写作者，导出的书不含作者信息。",
     });
   for (const chapter of chapters) {
     if (!chapter.title.trim())
@@ -135,7 +135,8 @@ export function checkExport(
     )
       issues.push({
         level: "error",
-        message: "封面包含阅读前尚未揭示的信息，请更换封面或选择完整设定模式。",
+        message:
+          "封面可能透露剧情，请更换封面，或在插图设置中允许透露后续剧情。",
       });
   }
   if (
@@ -146,7 +147,7 @@ export function checkExport(
   if (project.layout.active && !activeLayout(project))
     issues.push({
       level: "warning",
-      message: "排版方案无法使用，将按默认样式导出。",
+      message: "排版无法使用，将按默认排版导出。",
     });
   for (const item of media.illustrations) {
     const asset = project.assets.find((asset) => asset.id === item.assetId);
@@ -157,7 +158,7 @@ export function checkExport(
     )
       issues.push({
         level: "error",
-        message: "插图说明或替代文字含无效字符，请修改后导出。",
+        message: "图注或图片描述含无效字符，请修改后导出。",
         chapterId: location?.chapterId || item.position.chapterId,
       });
     if (!asset || !location)
@@ -170,7 +171,7 @@ export function checkExport(
       if (!assetAllowedAt(project, asset, item.position))
         issues.push({
           level: "error",
-          message: "插图的位置早于其剧情范围，请移动图片或重新审阅。",
+          message: "有插图放在它涉及的剧情之前，请移动图片或修改剧情范围。",
           chapterId: location.chapterId,
         });
       if (
@@ -216,18 +217,10 @@ export async function previewEpub(
   project: Project,
   assetBytes: Workspace["assetBytes"],
 ) {
-  const cover = project.assets.find(
-    (asset) =>
-      asset.id === project.coverAssetId &&
-      asset.review === "confirmed" &&
-      assetAllowedAt(project, asset, null) &&
-      assetBytes?.[asset.id],
-  );
+  const { illustrations, cover } = readerMedia(project, assetBytes);
   const { bytes } = await buildEpub(project, {
     assetBytes,
-    illustrations: project.illustrations.filter(
-      (item) => illustrationReady(project, item) && assetBytes?.[item.assetId],
-    ),
+    illustrations,
     coverAssetId: cover?.id,
     lenient: true,
   });
@@ -382,7 +375,8 @@ function placeIllustrations(
       const anchor = document.querySelector(
         `[id="b-${item.position.blockId}"]`,
       );
-      if (!anchor) throw new Error("插图位置未进入成品，请检查章节结构。");
+      if (!anchor)
+        throw new Error("导出的正文中找不到插图位置，请检查章节结构。");
       const key = `${item.position.blockId}:${item.position.edge}`;
       const previous = previousAtAnchor.get(key);
       if (previous) previous.after(figure);
@@ -471,7 +465,7 @@ export async function validateEpub(
           url.origin !== "https://bookloom.invalid" ||
           !zip.file(decodeURIComponent(url.pathname.slice(1)))
         )
-          throw new Error("EPUB 插图资源缺失。");
+          throw new Error("插图文件缺失。");
       }
     }
   }

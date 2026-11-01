@@ -1,5 +1,6 @@
 import {
   readerFonts,
+  readerThemes,
   type ReaderSettings,
   type ReaderTheme,
 } from "../../core/reader";
@@ -129,6 +130,25 @@ a:any-link { color: ${theme.primary} !important; }`
 a:any-link { text-decoration: none; }
 ${theme.dark ? "img { filter: brightness(0.9); }" : ""}
 `;
+}
+
+// Puts the reading settings on a foliate-js view: page flow, columns, margins
+// and the stylesheet added to every page.
+export function applyReaderSettings(view: FoliateView, s: ReaderSettings) {
+  const r = view.renderer;
+  r.setAttribute("flow", s.mode === "scroll" ? "scrolled" : "paginated");
+  r.setAttribute("max-column-count", s.columns === "two" ? "2" : "1");
+  r.setAttribute("max-inline-size", `${s.columnWidth}px`);
+  r.setAttribute("max-block-size", `${Math.max(1440, window.screen.height)}px`);
+  r.setAttribute("margin-top", `${s.margin}px`);
+  r.setAttribute("margin-bottom", `${s.margin}px`);
+  r.setAttribute("margin-left", "16px");
+  r.setAttribute("margin-right", "16px");
+  r.setAttribute("gap", `${s.gap}%`);
+  r.toggleAttribute("animated", s.animated);
+  r.setStyles(
+    bookStyles(s, readerThemes[s.theme], fontFaces(readerFonts[s.font].value)),
+  );
 }
 
 // The footnote popup shows only the note, without the book's page spacing.

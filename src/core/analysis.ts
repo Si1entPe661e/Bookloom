@@ -327,7 +327,7 @@ export async function beginAnalysis(
     matches.some((t) => ["completed", "unknown"].includes(t.status))
   )
     throw new RepeatAttemptError(
-      "此范围已有成果或结果未知的请求，请核对记录并确认重复分析。",
+      "此范围已分析过或上次请求中断，请勾选「允许重新分析此范围」。",
     );
   const task: AnalysisTask = {
     id: newId(),
@@ -525,7 +525,7 @@ export function recoverAnalysis(project: Project) {
   for (const task of draft.production.tasks)
     if (task.status === "running") {
       task.status = "unknown";
-      task.message = "上次运行已中断，请核实结果后再重试。";
+      task.message = "上次运行已中断，可能已计入订阅用量。";
     }
   return draft;
 }
@@ -576,7 +576,7 @@ export function addArtChoice(
     !resolvePosition(project, allowedFrom)
   )
     throw new Error("请填写有效的艺术设定与适用位置。");
-  return revise(project, "确认艺术选择", (d) =>
+  return revise(project, "添加美术设定", (d) =>
     d.knowledge.artChoices.push({
       id: newId(),
       entityId,

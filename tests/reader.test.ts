@@ -10,8 +10,11 @@ import {
   defaultReaderSettings,
 } from "../src/core/reader";
 import {
+  chapterSection,
   convertLegacy,
   findText,
+  readerBook,
+  readerBookKey,
   readerEdition,
   reanchor,
   sectionChapters,
@@ -200,6 +203,64 @@ describe("which edition the reader shows", () => {
     const edited = structuredClone(epub);
     edited.chapters[0].blocks[0].text = "改过的正文。";
     expect(readerEdition(edited, {})).toBe("made");
+  });
+});
+
+describe("the 创作 preview opens the reader's book", () => {
+  it("uses the imported EPUB itself until Bookloom has made something of it", async () => {
+    const w = await novel();
+    const epub = {
+      ...w,
+      project: {
+        ...w.project,
+        source: { ...w.project.source, format: "epub" as const },
+      },
+    };
+    expect(await readerBook(epub, readerEdition(epub.project, {}))).toBe(
+      epub.sourceBytes,
+    );
+    const made = await readerBook(w, readerEdition(w.project, {}));
+    const zip = await JSZip.loadAsync(made);
+    expect(zip.file("OEBPS/content.opf")).toBeTruthy();
+  });
+
+  it("is rebuilt when the book changes, not for task records", async () => {
+    const { project } = await novel();
+    const key = readerBookKey(project, {});
+    expect(
+      readerBookKey(
+        {
+          ...project,
+          creation: { ...project.creation, records: [] },
+        },
+        {},
+      ),
+    ).toBe(key);
+    expect(
+      readerBookKey(
+        { ...project, chapters: structuredClone(project.chapters) },
+        {},
+      ),
+    ).not.toBe(key);
+    expect(readerBookKey({ ...project, templateId: "modern" }, {})).not.toBe(
+      key,
+    );
+    expect(readerBookKey({ ...project, title: "新书名" }, {})).not.toBe(key);
+    const epub = {
+      ...project,
+      source: { ...project.source, format: "epub" as const },
+    };
+    expect(readerBookKey(epub, {})).toBe(
+      readerBookKey({ ...epub, title: "新书名" }, {}),
+    );
+  });
+
+  it("opens a chapter's page, or the next chapter's when it has none", async () => {
+    const { project } = await novel();
+    const [first, second] = project.chapters.map((c) => c.id);
+    expect(chapterSection(project, [undefined, first, second], second)).toBe(2);
+    expect(chapterSection(project, [undefined, second], first)).toBe(1);
+    expect(chapterSection(project, [undefined], second)).toBe(-1);
   });
 });
 

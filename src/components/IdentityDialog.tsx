@@ -52,7 +52,7 @@ export default function IdentityDialog({
     /* Incomplete form. */
   }
   return (
-    <Dialog title="校正人物身份" onClose={onClose}>
+    <Dialog title="合并或拆分人物" onClose={onClose}>
       <div className="dialog-body">
         <p>{entityNameAt(project, entityId, boundary)}</p>
         <label className="field-label">
@@ -112,7 +112,7 @@ export default function IdentityDialog({
             </fieldset>
             {art.length > 0 && (
               <fieldset className="state-evidence">
-                <legend>移给新人物的艺术选择</legend>
+                <legend>移给新人物的美术设定</legend>
                 {art.map((c) => (
                   <label key={c.id} className="check-label">
                     <input
@@ -126,11 +126,11 @@ export default function IdentityDialog({
               </fieldset>
             )}
             <p className="muted">
-              所选设定全部属于新人物的状态一并转移。混合了两位人物设定的状态需要重新确认。
+              只用到所选设定的人物状态会一起移给新人物；同时用到两人设定的状态需要重新确认。
             </p>
           </>
         )}
-        <p className="muted">校正从当前阅读位置确认，旧素材与制作记录保留。</p>
+        <p className="muted">从当前位置起生效，已有图片和记录会保留。</p>
         {impact.length > 0 && (
           <details open>
             <summary>{impact.length} 张图片需要复查</summary>

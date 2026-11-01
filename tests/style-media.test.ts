@@ -175,10 +175,10 @@ describe("image assets and portable project v2", () => {
     zip.file(`assets/${id}`, png.slice(0, -1));
     await expect(
       openWorkspace(await zip.generateAsync({ type: "uint8array" })),
-    ).rejects.toThrow("指纹");
+    ).rejects.toThrow("已损坏");
     const missing = structuredClone(workspace.project);
     missing.assets = [];
-    expect(() => validateProject(missing)).toThrow("插图资源缺失");
+    expect(() => validateProject(missing)).toThrow("插图文件缺失");
   });
   it("retains exported image versions when the current illustration has been undone", async () => {
     const workspace = await illustrated();
@@ -265,7 +265,9 @@ describe("reading positions, review and spoiler boundaries", () => {
     asset.revealedAt = { chapterId: project.chapters[1].id, edge: "before" };
     expect(assetAllowedAt(project, asset, item.position)).toBe(false);
     expect(
-      checkExport(project).some((issue) => issue.message.includes("早于")),
+      checkExport(project).some((issue) =>
+        issue.message.includes("涉及的剧情之前"),
+      ),
     ).toBe(true);
     project.spoilerMode = "full";
     expect(assetAllowedAt(project, asset, item.position)).toBe(true);

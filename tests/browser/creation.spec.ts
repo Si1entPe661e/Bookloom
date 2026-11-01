@@ -1,5 +1,29 @@
 import { test, expect, type Page } from "@playwright/test";
-import { bookShown } from "./reader-helpers";
+import {
+  bookShown,
+  frameWith,
+  previewCount,
+  previewFrames,
+} from "./reader-helpers";
+
+// The made book in the 创作 preview shows a loaded illustration.
+const previewImage = (page: Page) =>
+  expect
+    .poll(async () => {
+      for (const frame of await previewFrames(page).all())
+        if (
+          await frame
+            .contentFrame()
+            .locator("figure img")
+            .evaluateAll((images: HTMLImageElement[]) =>
+              images.some((img) => img.complete && img.naturalWidth > 0),
+            )
+            .catch(() => false)
+        )
+          return true;
+      return false;
+    })
+    .toBe(true);
 
 async function setup(page: Page, reject = false) {
   await page.addInitScript(
@@ -162,9 +186,7 @@ test("一次操作完成阅读、设计、实际图片检查和插入，再次�
 }) => {
   await setup(page);
   await page.getByRole("button", { name: "生成插图", exact: true }).click();
-  await expect(
-    page.locator(".creation-preview .book-illustration img"),
-  ).toBeVisible();
+  await previewImage(page);
   await expect(page.locator(".creation-progress")).toHaveText(
     "已插入 1 张插图",
   );
@@ -199,7 +221,9 @@ test("一次操作完成阅读、设计、实际图片检查和插入，再次�
       .references![0],
   ).toMatch(/^data:image\/png;base64,/);
   await page.getByRole("button", { name: "生成插图", exact: true }).click();
-  await expect(page.locator(".creation-progress")).toHaveText("已复用现有插图");
+  await expect(page.locator(".creation-progress")).toHaveText(
+    "所选位置已有插图",
+  );
   expect(
     await page.evaluate(
       () => (window as unknown as { calls: unknown[] }).calls.length,
@@ -207,9 +231,7 @@ test("一次操作完成阅读、设计、实际图片检查和插入，再次�
   ).toBe(calls.length);
   await page.screenshot({ path: "output/playwright/creation.png" });
   await page.reload();
-  await expect(
-    page.locator(".creation-preview .book-illustration img"),
-  ).toBeVisible();
+  await previewImage(page);
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.getByLabel("选择创作章节")).toBeVisible();
   expect(
@@ -245,9 +267,8 @@ test("检查不通过时保留图片，不要求勾选六项，也不插入正�
   await setup(page, true);
   await page.getByRole("button", { name: "生成插图", exact: true }).click();
   await expect(page.locator(".creation-progress")).toContainText("检查未通过");
-  await expect(
-    page.locator(".creation-preview .book-illustration"),
-  ).toHaveCount(0);
+  await frameWith(page, "林舟", previewFrames(page));
+  expect(await previewCount(page, "figure")).toBe(0);
   await page.getByText("待处理图片 · 1", { exact: true }).click();
   await expect(page.getByText("衣着与原文不符", { exact: true })).toBeVisible();
   await expect(page.getByRole("checkbox")).toHaveCount(0);
@@ -260,18 +281,16 @@ test("撤销创作之前的书籍编辑保留自动插图和已返回记录", as
   await page.getByLabel("作者", { exact: true }).fill("测试作者");
   await page.getByRole("button", { name: "创作", exact: true }).click();
   await page.getByRole("button", { name: "生成插图", exact: true }).click();
-  await expect(
-    page.locator(".creation-preview .book-illustration img"),
-  ).toBeVisible();
+  await previewImage(page);
   await page.getByLabel("更多操作").click();
   await page.getByRole("button", { name: "编辑", exact: true }).click();
   await page.getByRole("button", { name: "撤销上一步", exact: true }).click();
   await page.getByRole("button", { name: "创作", exact: true }).click();
-  await expect(
-    page.locator(".creation-preview .book-illustration img"),
-  ).toBeVisible();
+  await previewImage(page);
   await page.getByRole("button", { name: "生成插图", exact: true }).click();
-  await expect(page.locator(".creation-progress")).toHaveText("已复用现有插图");
+  await expect(page.locator(".creation-progress")).toHaveText(
+    "所选位置已有插图",
+  );
   expect(
     await page.evaluate(
       () =>

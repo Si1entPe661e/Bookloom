@@ -256,7 +256,7 @@ it("counts analysis, reference, failed and unknown attempts together and never r
   recovered.production.requestLimit = 10;
   await expect(
     beginImage({ ...w, project: recovered }, request),
-  ).rejects.toThrow("核对记录");
+  ).rejects.toThrow("上次请求中断");
   const second = await beginImage(
     { ...w, project: recovered },
     { ...request, repeatApproved: true },

@@ -32,7 +32,7 @@ const statusLabel = {
   completed: "等待审阅",
   failed: "未完成",
   cancelled: "已取消",
-  unknown: "结果未知",
+  unknown: "已中断",
 };
 export default function AnalysisPanel({
   workspace,
@@ -255,9 +255,9 @@ export default function AnalysisPanel({
         <>
           <div className="analysis-controls">
             <label className="field-label">
-              截止位置
+              分析到
               <select
-                aria-label="分析截止位置"
+                aria-label="分析到"
                 value={blockId}
                 disabled={running}
                 onChange={(e) => {
@@ -317,8 +317,8 @@ export default function AnalysisPanel({
             <>
               <div className="analysis-meta">
                 <span>
-                  {requestCount(project)} / {project.production.requestLimit}{" "}
-                  次制作尝试
+                  已用 {requestCount(project)} /{" "}
+                  {project.production.requestLimit} 次请求
                 </span>
                 <span>{usageLabel(connection)}</span>
                 <span>{confirmed} 条已确认</span>
@@ -327,9 +327,9 @@ export default function AnalysisPanel({
                 <summary>制作设置与记录</summary>
                 <div className="analysis-settings-fields">
                   <label className="field-label">
-                    本书制作尝试上限
+                    本书请求上限
                     <input
-                      aria-label="本书制作尝试上限"
+                      aria-label="本书请求上限"
                       type="number"
                       min="1"
                       max="10000"
@@ -360,13 +360,12 @@ export default function AnalysisPanel({
                         disabled={running}
                         onChange={(e) => setRepeat(e.target.checked)}
                       />
-                      已核对记录，允许重复分析此范围
+                      允许重新分析此范围
                     </label>
                   )}
                 </div>
                 <p className="muted">
-                  每次操作最多提交一个请求。同一范围最多尝试 3
-                  次；取消或结果未知的请求仍可能计入订阅用量。
+                  同一范围最多分析 3 次。取消或中断的请求也可能计入订阅用量。
                 </p>
                 {tasks.length ? (
                   <ol className="analysis-task-list">
@@ -409,7 +408,7 @@ export default function AnalysisPanel({
             onChange={(e) => setFactScope(e.target.value as typeof factScope)}
           >
             <option value="chapter">本章设定</option>
-            <option value="known">已读设定</option>
+            <option value="known">截至此处的设定</option>
             {reviewTaskId && <option value="task">本次分析候选</option>}
           </select>
           <span>{facts.length ? `${facts.length} 条` : ""}</span>
@@ -467,7 +466,7 @@ export default function AnalysisPanel({
               </p>
               {connection?.accountType !== "chatgpt" && (
                 <button className="secondary-button" onClick={onAccount}>
-                  连接 ChatGPT / Codex
+                  连接 ChatGPT
                 </button>
               )}
             </div>
@@ -480,7 +479,7 @@ export default function AnalysisPanel({
                   <span>{kindLabel[f.kind]}</span>
                   <span className="fact-status">
                     {!factCurrent(project, f, context)
-                      ? "依据已变化"
+                      ? "正文已修改"
                       : f.review === "confirmed"
                         ? "已确认"
                         : f.certainty === "uncertain"
@@ -550,7 +549,7 @@ export default function AnalysisPanel({
             </button>
           )}
           <div className="analysis-list-heading">
-            <h3>艺术选择</h3>
+            <h3>美术设定</h3>
             <button
               className="quiet-button"
               onClick={() => {
@@ -560,7 +559,7 @@ export default function AnalysisPanel({
                 setError("");
               }}
             >
-              添加艺术选择
+              添加美术设定
             </button>
           </div>
           {choices.length ? (
@@ -602,7 +601,7 @@ export default function AnalysisPanel({
               />
             </label>
             <p className="muted">
-              请依据引用修正。原文未写明的外观，请保存为艺术选择。
+              请按引用的原文修正；原文没写明的外观，请添加为美术设定。
             </p>
             {error && <p role="alert">{error}</p>}
           </div>
@@ -635,12 +634,12 @@ export default function AnalysisPanel({
         </Dialog>
       )}
       {artDialog && (
-        <Dialog title="添加艺术选择" onClose={() => setArtDialog(false)}>
+        <Dialog title="添加美术设定" onClose={() => setArtDialog(false)}>
           <div className="dialog-body">
             <label className="field-label">
               名称
               <input
-                aria-label="艺术选择名称"
+                aria-label="美术设定名称"
                 maxLength={100}
                 value={artLabel}
                 onChange={(e) => setArtLabel(e.target.value)}
@@ -650,16 +649,14 @@ export default function AnalysisPanel({
             <label className="field-label">
               内容
               <textarea
-                aria-label="艺术选择内容"
+                aria-label="美术设定内容"
                 rows={4}
                 maxLength={1000}
                 value={artValue}
                 onChange={(e) => setArtValue(e.target.value)}
               />
             </label>
-            <p className="muted">
-              作为用户确认的设计选择保存，适用位置从当前截止段落开始。
-            </p>
+            <p className="muted">从当前分析位置起生效。</p>
             {error && <p role="alert">{error}</p>}
           </div>
           <footer className="dialog-actions">
@@ -683,7 +680,7 @@ export default function AnalysisPanel({
                 }
               }}
             >
-              确认艺术选择
+              添加
             </button>
           </footer>
         </Dialog>

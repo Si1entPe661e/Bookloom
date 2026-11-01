@@ -252,9 +252,9 @@ export default function SourceUpdateDialog({
           </label>
           {entry && (
             <label className="field-label">
-              匹配来源章节
+              对应的原章节
               <select
-                aria-label="匹配来源章节"
+                aria-label="对应的原章节"
                 value={overrides[entry.incoming.id] ?? "auto"}
                 onChange={(e) => {
                   const next = { ...overrides };
@@ -265,9 +265,9 @@ export default function SourceUpdateDialog({
               >
                 <option value="auto">
                   {entry.ambiguous
-                    ? "请选择匹配章节"
+                    ? "请选择对应章节"
                     : entry.baseline
-                      ? `自动匹配：${entry.baseline.title}`
+                      ? `自动对应：${entry.baseline.title}`
                       : "自动识别为新章节"}
                 </option>
                 <option value="">作为新章节</option>
@@ -356,11 +356,11 @@ export default function SourceUpdateDialog({
             <label className="check-label">
               <input
                 type="checkbox"
-                aria-label="创建增量分析计划"
+                aria-label="为改动的章节新建分析计划"
                 checked={makePlan}
                 onChange={(e) => setMakePlan(e.target.checked)}
               />
-              创建增量分析计划
+              为改动的章节新建分析计划
             </label>
             {makePlan && (
               <label className="field-label">

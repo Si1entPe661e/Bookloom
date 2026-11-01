@@ -39,7 +39,7 @@ export async function runLayout(
   const current = () => {
     const w = hooks.get();
     if (!w || w.project.id !== projectId)
-      throw new CreationStop("书籍已改变，排版已停止。");
+      throw new CreationStop("已切换到其他书，排版已停止。");
     return w;
   };
   const publish = async (w: Workspace) => {
@@ -83,7 +83,7 @@ export async function runLayout(
   const data = layoutRequestData(initial.project, choices, previous);
   const prompt = layoutPrompt(data);
   if (new TextEncoder().encode(prompt).length > PROMPT_BYTES)
-    throw new Error("书籍信息过长，无法生成排版方案。");
+    throw new Error("书籍信息过长，无法排版。");
   const key = await creationKey("layout", model, data);
   const cached = initial.project.creation.records.find(
     (r) =>
@@ -97,7 +97,7 @@ export async function runLayout(
     role: "layout",
     model,
     key,
-    label: previous ? "更新排版" : "生成排版方案",
+    label: previous ? "修改排版" : "排版",
     dependencies: [],
     boundary: null,
     slices: [],
@@ -165,7 +165,7 @@ export async function runLayout(
     if (saved?.status === "running")
       await recordUpdate(record.id, {
         status: failedStatus(error),
-        message: error instanceof Error ? error.message : "排版方案未生成。",
+        message: error instanceof Error ? error.message : "排版未完成。",
       });
     throw error;
   }

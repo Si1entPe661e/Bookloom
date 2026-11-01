@@ -238,7 +238,7 @@ export default function VisualPanel({
     completed: "等待审阅",
     failed: "未完成",
     cancelled: "已取消",
-    unknown: "结果未知",
+    unknown: "已中断",
   };
   function change(fn: (p: Project) => Project) {
     try {
@@ -378,7 +378,7 @@ export default function VisualPanel({
               disabled={!entityId || running}
               onClick={() => edit()}
             >
-              确认人物状态
+              添加人物状态
             </button>
             <button
               className="quiet-button"
@@ -393,7 +393,7 @@ export default function VisualPanel({
               disabled={!entityId || running}
               onClick={() => setIdentityOpen(true)}
             >
-              校正人物身份
+              合并或拆分人物
             </button>
           </div>
           <button
@@ -434,7 +434,7 @@ export default function VisualPanel({
               ))}
           </details>
           <details className="visual-details">
-            <summary>人物艺术选择与别名</summary>
+            <summary>美术设定与别名</summary>
             {entityFacts.map((f) => (
               <p key={f.id} className="muted">
                 原文 · {f.value}
@@ -442,11 +442,11 @@ export default function VisualPanel({
             ))}
             {art.map((c) => (
               <p key={c.id} className="art-choice-line">
-                艺术选择 · {c.label}：{c.value}
+                美术设定 · {c.label}：{c.value}
                 <button
                   className="quiet-button"
                   disabled={running}
-                  aria-label={`修改艺术选择 ${c.label}`}
+                  aria-label={`修改美术设定 ${c.label}`}
                   onClick={() => {
                     setArtEditing(c);
                     setArtFrom(c.allowedFrom);
@@ -461,14 +461,14 @@ export default function VisualPanel({
             ))}
             <div className="visual-inline-fields">
               <input
-                aria-label="人物艺术选择名称"
+                aria-label="人物美术设定名称"
                 value={artLabel}
                 onChange={(e) => setArtLabel(e.target.value)}
                 maxLength={100}
                 placeholder="例如：脸型"
               />
               <input
-                aria-label="人物艺术选择内容"
+                aria-label="人物美术设定内容"
                 value={artValue}
                 onChange={(e) => setArtValue(e.target.value)}
                 maxLength={1000}
@@ -488,7 +488,7 @@ export default function VisualPanel({
                   }
                 }}
               >
-                保存艺术选择
+                添加美术设定
               </button>
             </div>
             <div className="visual-inline-fields">
@@ -515,9 +515,9 @@ export default function VisualPanel({
       )}
       <div className="visual-controls">
         <label className="field-label">
-          制作内容
+          图片类型
           <select
-            aria-label="图片制作内容"
+            aria-label="图片类型"
             value={kind}
             disabled={running}
             onChange={(e) => setKind(e.target.value as ImageRequest["kind"])}
@@ -529,16 +529,16 @@ export default function VisualPanel({
           </select>
         </label>
         <label className="field-label">
-          允许的信息
+          剧情范围
           <select
             aria-label="图片阅读边界"
             value={kind === "cover" ? "before" : edge}
             disabled={running || kind === "cover"}
             onChange={(e) => setEdge(e.target.value as typeof edge)}
           >
-            <option value="after">截至所选段落之后</option>
+            <option value="after">含所选段落</option>
             <option value="before">
-              {kind === "cover" ? "开始阅读之前" : "截至所选段落之前"}
+              {kind === "cover" ? "不含剧情" : "不含所选段落"}
             </option>
           </select>
         </label>
@@ -627,8 +627,8 @@ export default function VisualPanel({
       <details className="visual-details">
         <summary>制作限制</summary>
         <p className="muted">
-          每次制作一张候选。同样输入最多尝试 3
-          次，分析、参考与插图共用本书请求上限。图片质量与尺寸由订阅工具决定；取消仍可能占用额度。
+          同样的设置最多生成 3 次，与分析共用本书请求上限。图片质量和尺寸由
+          ChatGPT 决定，取消后仍可能计入额度。
         </p>
         <label className="check-label">
           <input
@@ -637,7 +637,7 @@ export default function VisualPanel({
             onChange={(e) => setRepeat(e.target.checked)}
             disabled={running}
           />
-          已核对记录，允许同样输入制作新候选
+          允许用相同设置再生成
         </label>
       </details>
       {error && (
@@ -649,7 +649,9 @@ export default function VisualPanel({
         <h3>图片候选与记录</h3>
       </div>
       {!tasks.length && kind !== "cover" && (
-        <p className="muted">确认人物状态后，可制作主参考，再用于场景插图。</p>
+        <p className="muted">
+          先添加人物状态并生成人物参考图，再用于场景插图。
+        </p>
       )}
       {importedRefs.map((a) => (
         <article className="visual-result" key={a.id}>
@@ -695,7 +697,7 @@ export default function VisualPanel({
                 disabled={!stateId || running || importing}
                 onClick={() => void rebind(a.id)}
               >
-                绑定当前状态复查
+                改用于当前状态
               </button>
             )}
           </div>
@@ -759,10 +761,10 @@ export default function VisualPanel({
                   disabled={
                     !stateId || running || importing || a.role === "cover"
                   }
-                  aria-label={`作为新参考复查 ${a.name}`}
+                  aria-label={`用作当前状态的参考图 ${a.name}`}
                   onClick={() => void rebind(a.id)}
                 >
-                  作为新参考复查
+                  用作当前状态的参考图
                 </button>
               )}
             </div>
@@ -771,7 +773,7 @@ export default function VisualPanel({
       })}
       {editing !== undefined && (
         <Dialog
-          title={editing ? "修改人物状态" : "确认人物状态"}
+          title={editing ? "修改人物状态" : "添加人物状态"}
           onClose={() => setEditing(undefined)}
           wide
         >
@@ -840,7 +842,7 @@ export default function VisualPanel({
               ))}
             </fieldset>
             <fieldset className="state-evidence">
-              <legend>已确认艺术选择</legend>
+              <legend>美术设定</legend>
               {editedChoices.length ? (
                 editedChoices.map((c) => (
                   <label className="check-label" key={c.id}>
@@ -858,7 +860,7 @@ export default function VisualPanel({
                   </label>
                 ))
               ) : (
-                <p className="muted">可先保存人物的脸型、发色等艺术选择。</p>
+                <p className="muted">可先保存人物的脸型、发色等美术设定。</p>
               )}
             </fieldset>
             {stateImpact.length > 0 && (
@@ -918,12 +920,12 @@ export default function VisualPanel({
         />
       )}
       {artEditing && (
-        <Dialog title="修改艺术选择" onClose={() => setArtEditing(undefined)}>
+        <Dialog title="修改美术设定" onClose={() => setArtEditing(undefined)}>
           <div className="dialog-body">
             <label className="field-label">
               名称
               <input
-                aria-label="修改艺术选择名称"
+                aria-label="修改美术设定名称"
                 value={editArtLabel}
                 maxLength={100}
                 onChange={(e) => setEditArtLabel(e.target.value)}
@@ -932,7 +934,7 @@ export default function VisualPanel({
             <label className="field-label">
               内容
               <input
-                aria-label="修改艺术选择内容"
+                aria-label="修改美术设定内容"
                 value={editArtValue}
                 maxLength={1000}
                 onChange={(e) => setEditArtValue(e.target.value)}
@@ -940,12 +942,12 @@ export default function VisualPanel({
             </label>
             <PositionSelect
               project={project}
-              label="艺术选择最早位置"
+              label="美术设定最早位置"
               value={artFrom}
               onChange={setArtFrom}
             />
             <p className="muted">
-              旧版本与图片保留，依赖这一选择的素材需要复查。
+              旧版本和图片会保留，用到这项设定的图片需要重新审阅。
             </p>
             {error && <p role="alert">{error}</p>}
           </div>
@@ -974,7 +976,7 @@ export default function VisualPanel({
                   setArtEditing(undefined);
               }}
             >
-              保存艺术选择修改
+              保存修改
             </button>
           </footer>
         </Dialog>

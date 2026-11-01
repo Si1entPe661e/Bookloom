@@ -75,7 +75,7 @@ describe("grounded editable book diagrams", () => {
   });
   it("marks geographical coordinates unknown and distinguishes artistic connections", async () => {
     const { w, d } = await graph("map");
-    expect(diagramSvg(w.project, d)).toContain("地理坐标未知");
+    expect(diagramSvg(w.project, d)).toContain("方位仅供参考");
     const p = addDiagramEdge(w.project, d.id, {
       source: d.nodes[1].id,
       target: d.nodes[0].id,
@@ -163,7 +163,7 @@ describe("grounded editable book diagrams", () => {
     const { w, d } = await graph();
     w.project.chapters[0].blocks[1].text += "新添一个路标。";
     expect(diagramCurrent(w.project, d)).toBe(false);
-    expect(() => diagramSvg(w.project, d)).toThrow("依据已变化");
+    expect(() => diagramSvg(w.project, d)).toThrow("正文已修改");
   });
   it("lays out disconnected nodes and cycles with readable long labels, bounded history and stable identities", async () => {
     const { w, d } = await graph();

@@ -44,7 +44,7 @@ export async function runStructureReview(
   const current = () => {
     const w = hooks.get();
     if (!w || w.project.id !== projectId)
-      throw new CreationStop("书籍已改变，检查已停止。");
+      throw new CreationStop("已切换到其他书，检查已停止。");
     return w;
   };
   const publish = async (w: Workspace) => {

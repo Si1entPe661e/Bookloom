@@ -146,7 +146,7 @@ describe("layout plan safety", () => {
     expect(data.front.blocks[0].text).toBe("《潮汐来信》");
     expect(data.titles).toContain("第二章 灯塔");
     expect(data.volumes).toEqual([{ name: "第一卷 海边", chapters: 3 }]);
-    expect(data.choices.mood).toBe("由模型判断");
+    expect(data.choices.mood).toBe("自动");
     expect(JSON.stringify(data).length).toBeLessThan(8000);
     expect(data.front).toMatchObject({ chapterId: "c0" });
     expect(data.front.blocks.map((b) => b.id).slice(0, 2)).toEqual([

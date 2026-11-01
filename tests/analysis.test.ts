@@ -184,7 +184,7 @@ describe("bounded subscription attempts and portable production records", () => 
     expect(restored.production.tasks[0].status).toBe("unknown");
     await expect(
       beginAnalysis(restored, project.chapters[0].id, "fixture"),
-    ).rejects.toThrow("核对记录");
+    ).rejects.toThrow("上次请求中断");
     const retried = await beginAnalysis(
       restored,
       project.chapters[0].id,
@@ -293,7 +293,7 @@ it("confirming current-range candidates reuses the same analysis fingerprint", a
       workspace.project.chapters[0].id,
       "fixture-model",
     ),
-  ).rejects.toThrow("已有成果");
+  ).rejects.toThrow("已分析过");
 });
 
 it("EPUB excerpts exclude production notes, model records and future facts", async () => {

@@ -46,7 +46,7 @@ export function imagePlanReadiness(
   verifiedModels: string[] = [],
 ) {
   if (!verifiedModels.includes(model))
-    return "此图片模型尚未验证，请先生成一张候选或导入图片。";
+    return "这个图片模型还没有生成过图片，请先单独生成一张试试。";
   const reviewed = p.production.imageTasks.some(
     (t) =>
       t.model === model &&
@@ -60,7 +60,7 @@ export function imagePlanReadiness(
           assetAllowedAt(p, a, t.boundary),
       ),
   );
-  return reviewed ? null : "请先审阅并确认一张样图，再扩大制作。";
+  return reviewed ? null : "请先确认一张样图，再批量生成。";
 }
 
 // A provider call happens exactly once, after its durable reservation. Result
@@ -97,7 +97,7 @@ export async function executeAttempt(
       };
       const current = hooks.get();
       if (!current || current.project.id !== initial.project.id)
-        throw new Error("书籍已改变，本次结果未覆盖当前项目。");
+        throw new Error("已切换到其他书，本次结果未保存。");
       const candidates = analysisCandidates(
         current.project,
         attempt.task,
@@ -159,7 +159,9 @@ export async function executeAttempt(
     };
   } catch (error) {
     const message =
-      error instanceof Error ? error.message : "制作未完成，请核对记录。";
+      error instanceof Error
+        ? error.message
+        : "制作未完成，请在「制作计划」中查看。";
     const current = hooks.get();
     if (registered && current?.project.id === initial.project.id) {
       const existing =

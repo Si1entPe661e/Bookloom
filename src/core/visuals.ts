@@ -490,7 +490,7 @@ export async function beginImage(
     matches.some((t) => t.status === "completed" || t.status === "unknown")
   )
     throw new RepeatAttemptError(
-      "同样输入已有成果或结果未知，请核对记录后允许新候选。",
+      "同样的设置已生成过或上次请求中断，请勾选「允许用相同设置再生成」。",
     );
   const task: ImageTask = {
     id: newId(),
@@ -583,7 +583,7 @@ export function recoverImages(project: Project) {
     for (const t of d.production.imageTasks)
       if (t.status === "running") {
         t.status = "unknown";
-        t.message = "应用中断，图片结果未知，请核实后再决定是否重试。";
+        t.message = "应用中断，图片请求可能已计入订阅用量。";
         t.finishedAt = new Date().toISOString();
       }
   });

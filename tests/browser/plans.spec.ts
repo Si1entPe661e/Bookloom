@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { previewPage } from "./reader-helpers";
 
 async function setup(
   page: Page,
@@ -91,9 +92,7 @@ async function setup(
       "第一章 初见\n林舟穿着灰色旧外套。\n林舟走进码头。\n第二章 后来\n林舟是组织首领。",
     ),
   });
-  await expect(
-    page.getByRole("heading", { name: "第一章 初见", exact: true }),
-  ).toBeVisible();
+  await previewPage(page, "第一章 初见");
   await connect(page);
   await page.getByRole("button", { name: "小说设定", exact: true }).click();
 }
@@ -110,10 +109,8 @@ async function plan(page: Page) {
   await page.getByRole("button", { name: "新建计划", exact: true }).click();
   await page.getByRole("button", { name: "加入章节分析", exact: true }).click();
   await expect(page.locator(".plan-items > li")).toHaveCount(2);
-  await page.getByLabel("计划制作尝试上限").fill("2");
-  await page
-    .getByRole("button", { name: "确认计划与预留", exact: true })
-    .click();
+  await page.getByLabel("本计划请求上限").fill("2");
+  await page.getByRole("button", { name: "确认计划", exact: true }).click();
 }
 async function calls(page: Page, command = "codex_analyse") {
   return page.evaluate(
@@ -147,7 +144,7 @@ test("serial analysis reserves requests, reviews every range and completes only 
   );
   expect(prompts[0]).not.toContain("组织首领");
   const timeBox = await page.getByLabel("计划执行时间上限").boundingBox();
-  const limitBox = await page.getByLabel("计划制作尝试上限").boundingBox();
+  const limitBox = await page.getByLabel("本计划请求上限").boundingBox();
   expect(
     Math.abs(timeBox!.y + timeBox!.height - limitBox!.y - limitBox!.height),
   ).toBeLessThan(1);
@@ -209,7 +206,7 @@ test("unknown outcomes stop the plan, survive reload, and require an explicit ne
   await plan(page);
   await page.getByRole("button", { name: "执行计划", exact: true }).click();
   await expect(page.locator(".plan-items > li").first()).toContainText(
-    "结果未知",
+    "已中断",
   );
   expect(await calls(page)).toBe(1);
   await expect(page.getByText("草稿已保存", { exact: true })).toBeVisible();
@@ -218,23 +215,24 @@ test("unknown outcomes stop the plan, survive reload, and require an explicit ne
   await page.getByRole("tab", { name: "制作计划", exact: true }).click();
   await expect(page.locator(".plan-heading")).toContainText("已暂停");
   await expect(page.locator(".plan-items > li").first()).toContainText(
-    "结果未知",
+    "已中断",
   );
   expect(await calls(page)).toBe(0);
   await connect(page);
   await page.getByRole("button", { name: "继续计划", exact: true }).click();
-  await expect(page.getByRole("alert")).toContainText("未知");
+  await expect(page.getByRole("alert")).toContainText("中断");
   expect(await calls(page)).toBe(0);
-  await page.getByRole("button", { name: "重新尝试", exact: true }).click();
-  await expect(page.getByRole("dialog")).toContainText("将增加一次请求");
+  await page.getByRole("button", { name: "重试", exact: true }).click();
+  await expect(page.getByRole("dialog")).toContainText("重试会再发出一次请求");
   await page.screenshot({
     path: info.outputPath("plan-retry.png"),
     fullPage: true,
   });
-  await page.getByRole("button", { name: "确认新的尝试", exact: true }).click();
   await page
-    .getByRole("button", { name: "确认计划与预留", exact: true })
+    .getByRole("dialog")
+    .getByRole("button", { name: "重试", exact: true })
     .click();
+  await page.getByRole("button", { name: "确认计划", exact: true }).click();
   await expect(page.locator(".plan-panel [role=alert]")).toContainText(
     "上限不足",
   );
@@ -261,28 +259,24 @@ test("image plans wait for a verified sample and retain candidates for review", 
 }) => {
   await setup(page);
   await page.getByRole("tab", { name: "人物与插图", exact: true }).click();
-  await page.getByLabel("图片制作内容").selectOption("cover");
+  await page.getByLabel("图片类型").selectOption("cover");
   await page.getByLabel("图片构图").fill("雨中的船");
   await page.getByRole("button", { name: "加入制作计划", exact: true }).click();
-  await page
-    .getByRole("button", { name: "确认计划与预留", exact: true })
-    .click();
+  await page.getByRole("button", { name: "确认计划", exact: true }).click();
   await page.getByRole("button", { name: "执行计划", exact: true }).click();
-  await expect(page.locator(".plan-message")).toContainText("尚未验证");
+  await expect(page.locator(".plan-message")).toContainText("还没有生成过图片");
   expect(await calls(page, "codex_generate")).toBe(0);
-  await page.getByRole("button", { name: "释放剩余预留", exact: true }).click();
+  await page.getByRole("button", { name: "停止计划", exact: true }).click();
   await page.getByRole("tab", { name: "人物与插图", exact: true }).click();
-  await page.getByLabel("图片制作内容").selectOption("cover");
+  await page.getByLabel("图片类型").selectOption("cover");
   await page.getByLabel("图片构图").fill("雨中的船");
   await page.getByRole("button", { name: "生成一张候选", exact: true }).click();
   await expect(page.locator(".visual-result")).toContainText("等待审阅");
   await page.getByLabel("图片构图").fill("渡口旁的孤舟");
   await page.getByRole("button", { name: "加入制作计划", exact: true }).click();
-  await page
-    .getByRole("button", { name: "确认计划与预留", exact: true })
-    .click();
+  await page.getByRole("button", { name: "确认计划", exact: true }).click();
   await page.getByRole("button", { name: "执行计划", exact: true }).click();
-  await expect(page.locator(".plan-message")).toContainText("请先审阅");
+  await expect(page.locator(".plan-message")).toContainText("请先确认一张样图");
   expect(await calls(page, "codex_generate")).toBe(1);
   await page.getByRole("tab", { name: "人物与插图", exact: true }).click();
   await page.getByRole("button", { name: "审阅图片", exact: true }).click();

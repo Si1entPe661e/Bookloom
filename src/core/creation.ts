@@ -455,7 +455,7 @@ export function reserveCreation(
 ): CreationRecord {
   const previous = p.creation.records.filter((r) => r.key === input.key);
   if (previous.some((r) => r.status === "running" || r.status === "unknown"))
-    throw new CreationStop("有请求的结果尚未确认，请先核对记录后重试。");
+    throw new CreationStop("上次请求中断，确认后才能重试。");
   if (previous.length >= 3)
     throw new Error("此任务已尝试三次，请调整后再制作。");
   assertCanRequest(p);
@@ -482,7 +482,7 @@ export function recoverCreation(p: Project): Project {
           ? {
               ...r,
               status: "unknown",
-              message: "上次请求的结果未确认，请核对后重试。",
+              message: "上次请求中断，可能已计入订阅用量。",
             }
           : r,
       ),

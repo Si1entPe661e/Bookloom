@@ -147,7 +147,7 @@ export function sourceFilesMetadata(project: Project) {
       files.has(source.sha256) &&
       files.get(source.sha256)!.byteLength !== source.byteLength
     )
-      throw new Error("同一来源指纹的文件大小不一致。");
+      throw new Error("项目中的原文文件不一致，文件可能已损坏。");
     files.set(source.sha256, source);
   }
   return [...files.values()];
@@ -291,6 +291,6 @@ export function validateProject(input: unknown): Project {
       (item) => !project.assets.some((asset) => asset.id === item.assetId),
     )
   )
-    throw new Error("项目插图资源缺失。");
+    throw new Error("项目插图文件缺失。");
   return project;
 }

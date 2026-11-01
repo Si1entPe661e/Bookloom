@@ -38,7 +38,7 @@ export async function portableStyleAnchor(
       quote.end <= quote.start ||
       b.text.slice(quote.start, quote.end) !== quote.quote)
   )
-    throw new Error("原文依据已变化，请复查设定。");
+    throw new Error("引用的正文已修改，请复查设定。");
   const ch = p.chapters.find((c) => c.id === resolved!.chapterId)!;
   return {
     fileHash: b.source.fileHash || p.source.sha256,
@@ -148,7 +148,7 @@ export async function createStyleBundle(
   }
   for (const id of selected.artIds || []) {
     const c = p.knowledge.artChoices.find((c) => c.id === id && c.confirmed);
-    if (!c) throw new Error("只可分享已确认的艺术选择。");
+    if (!c) throw new Error("只可分享已确认的美术设定。");
     const pid = newId();
     artMap.set(id, pid);
     const subject = c.entityId
@@ -158,7 +158,7 @@ export async function createStyleBundle(
       c.entityId &&
       !factsAt(p, c.allowedFrom).some((f) => f.entityId === c.entityId)
     )
-      throw new Error("艺术选择的人物尚未在适用范围确认。");
+      throw new Error("美术设定的人物尚未在适用范围确认。");
     out.manifest.settings.push({
       id: pid,
       type: "art",
@@ -177,7 +177,7 @@ export async function createStyleBundle(
       s.factIds.some((id) => !factMap.has(id)) ||
       s.artChoiceIds.some((id) => !artMap.has(id))
     )
-      throw new Error("分享人物阶段时，请同时选择它的原文设定和艺术选择。");
+      throw new Error("分享人物阶段时，请同时选择它的原文设定和美术设定。");
     out.manifest.settings.push({
       id: newId(),
       type: "state",

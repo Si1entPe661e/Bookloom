@@ -48,7 +48,7 @@ it("counts automatic creation requests against the book request limit", async ()
       ),
     );
     expect(container.querySelector(".analysis-meta")?.textContent).toContain(
-      "2 / 10 次制作尝试",
+      "已用 2 / 10 次请求",
     );
   } finally {
     act(() => root.unmount());

@@ -308,18 +308,18 @@ export default function StylePanel({
                   />
                 </label>
                 <label className="field-label">
-                  许可证／使用说明
+                  授权
                   <input
-                    aria-label="风格包使用说明"
+                    aria-label="风格包授权"
                     value={pack.license}
                     maxLength={500}
                     onChange={(e) => patch("license", e.target.value)}
                   />
                 </label>
                 <label className="field-label">
-                  视觉方向
+                  画风
                   <textarea
-                    aria-label="风格包视觉方向"
+                    aria-label="风格包画风"
                     value={pack.visualDirection}
                     maxLength={8000}
                     onChange={(e) => patch("visualDirection", e.target.value)}

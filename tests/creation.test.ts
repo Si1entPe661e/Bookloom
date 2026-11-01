@@ -431,7 +431,9 @@ describe("创作的原文边界和缓存", () => {
     f.analyse.mockRejectedValueOnce(new ModelError("unknown", "结果未知"));
     await expect(runCreation(f.options, f.hooks)).rejects.toThrow("结果未知");
     expect(f.get().project.creation.records[0].status).toBe("unknown");
-    await expect(runCreation(f.options, f.hooks)).rejects.toThrow("尚未确认");
+    await expect(runCreation(f.options, f.hooks)).rejects.toThrow(
+      "上次请求中断",
+    );
     expect(f.analyse).toHaveBeenCalledTimes(1);
     const running = structuredClone(f.get().project);
     running.creation.records[0].status = "running";
