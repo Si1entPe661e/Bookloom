@@ -349,17 +349,20 @@ test("character state and reviewed reference are reused in a bounded illustratio
   await page.getByLabel("图片构图").fill("侧面中景，人物在左侧");
   await page.getByRole("button", { name: "生成一张候选", exact: true }).click();
   await expect(page.locator(".visual-result")).toHaveCount(2);
-  const calls = await page.evaluate(() =>
-    (
-      window as unknown as {
-        fixtureCalls: {
-          command: string;
-          args: { prompt: string; references: string[] };
-        }[];
-      }
-    ).fixtureCalls.filter((c) => c.command === "codex_generate"),
-  );
-  expect(calls).toHaveLength(2);
+  // A result is saved before its request is sent, so wait for the request.
+  const generated = () =>
+    page.evaluate(() =>
+      (
+        window as unknown as {
+          fixtureCalls: {
+            command: string;
+            args: { prompt: string; references: string[] };
+          }[];
+        }
+      ).fixtureCalls.filter((c) => c.command === "codex_generate"),
+    );
+  await expect.poll(async () => (await generated()).length).toBe(2);
+  const calls = await generated();
   expect(calls[0].args.references).toHaveLength(0);
   expect(calls[1].args.references).toHaveLength(1);
   expect(calls[1].args.prompt).toContain("椭圆脸");
