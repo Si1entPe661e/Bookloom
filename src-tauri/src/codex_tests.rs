@@ -183,6 +183,165 @@ async fn cancellation_waits_for_the_actual_interrupted_result_and_rejects_concur
     client(&state).await.unwrap().stop().await;
 }
 #[tokio::test]
+async fn book_tools_let_the_agent_search_and_read_only_the_supplied_text() {
+    let fixture = Fixture::new("agent");
+    let state = CodexState::default();
+    connect(&state, Some(fixture.executable.clone()))
+        .await
+        .unwrap();
+    let block = |id: &str, chapter: &str, text: &str| BookBlock {
+        block_id: id.into(),
+        chapter: chapter.into(),
+        text: text.into(),
+    };
+    let make_book = || {
+        vec![
+            block("b1", "第一章", "林舟有一双黑色眼睛。"),
+            block("b2", "第一章", "林舟走进码头。"),
+            block("b3", "第二章", "东岸与码头之间隔着一条河。"),
+        ]
+    };
+    let book = make_book();
+    // The fake agent searches for this query, then reads from b2 with one
+    // following paragraph (see fake_codex.py).
+    let (query, read_from, read_after) = ("码头", "b2", 1);
+    let result = analyse_with_images(
+        &state,
+        "fixture-request".into(),
+        "fixture-model".into(),
+        "source".into(),
+        json!({}),
+        vec![],
+        None,
+        Some(make_book()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(result.output, json!({"facts":[]}));
+    let calls = fixture.calls();
+    let answer = |id: u64| {
+        calls
+            .iter()
+            .find(|c| c["id"] == id && c.get("method").is_none())
+            .unwrap_or_else(|| panic!("tool call {id} was not answered"))["result"]
+            .clone()
+    };
+    // Paragraphs are cited by blockId, which the agent passes back to read_book.
+    let cites = |text: &str, b: &BookBlock| text.contains(&format!("[{}]", b.block_id));
+    let search = answer(901);
+    assert_eq!(search["success"], true);
+    let found = search["contentItems"][0]["text"].as_str().unwrap();
+    for b in &book {
+        assert_eq!(cites(found, b), b.text.contains(query), "{found}");
+    }
+    let read = answer(902);
+    assert_eq!(read["success"], true);
+    let passage = read["contentItems"][0]["text"].as_str().unwrap();
+    let start = book.iter().position(|b| b.block_id == read_from).unwrap();
+    for (i, b) in book.iter().enumerate() {
+        let wanted = (start..=start + read_after).contains(&i);
+        assert_eq!(passage.contains(&b.text), wanted, "{passage}");
+        assert_eq!(cites(passage, b), wanted, "{passage}");
+    }
+    // Only the two book tools exist; anything else is refused.
+    assert_eq!(answer(903)["success"], false);
+    // Codex reaches client tools through its code-mode host. Only the reading
+    // agent's own CLI process keeps it; the shared one has it disabled.
+    let hosts: Vec<bool> = calls
+        .iter()
+        .filter_map(|c| c["argv"].as_array())
+        .map(|argv| {
+            !argv
+                .windows(2)
+                .any(|w| w[0] == "--disable" && w[1] == "code_mode_host")
+        })
+        .collect();
+    assert_eq!(hosts, [false, true]);
+    client(&state).await.unwrap().stop().await;
+}
+#[tokio::test]
+async fn a_turn_ends_on_time_even_when_the_cli_stops_reading() {
+    let fixture = Fixture::new("wedged");
+    let state = CodexState::default();
+    connect(&state, Some(fixture.executable.clone()))
+        .await
+        .unwrap();
+    let book: Vec<BookBlock> = (0..30)
+        .map(|i| BookBlock {
+            block_id: format!("b{i}"),
+            chapter: "第一章".into(),
+            text: "雨".repeat(4000),
+        })
+        .collect();
+    // A two-second turn limit stands in for the real one.
+    TURN_LIMIT_OVERRIDE.store(2, Ordering::SeqCst);
+    let result = tokio::time::timeout(
+        Duration::from_secs(20),
+        analyse_with_images(
+            &state,
+            "fixture-request".into(),
+            "fixture-model".into(),
+            "source".into(),
+            json!({}),
+            vec![],
+            None,
+            Some(book),
+        ),
+    )
+    .await;
+    TURN_LIMIT_OVERRIDE.store(0, Ordering::SeqCst);
+    let error = result
+        .expect("the request hung after its turn limit")
+        .err()
+        .unwrap();
+    assert_eq!(error.code, "unknown");
+    client(&state).await.unwrap().stop().await;
+}
+#[tokio::test]
+async fn reading_effort_is_sent_with_the_turn() {
+    let fixture = Fixture::new("normal");
+    let state = CodexState::default();
+    connect(&state, Some(fixture.executable.clone()))
+        .await
+        .unwrap();
+    for effort in [Some("low".to_owned()), None] {
+        analyse_with_images(
+            &state,
+            "fixture-request".into(),
+            "fixture-model".into(),
+            "source".into(),
+            json!({}),
+            vec![],
+            effort,
+            None,
+        )
+        .await
+        .unwrap();
+    }
+    let turns: Vec<_> = fixture
+        .calls()
+        .into_iter()
+        .filter(|c| c["method"] == "turn/start")
+        .collect();
+    assert_eq!(turns[0]["params"]["effort"], "low");
+    assert!(turns[1]["params"].get("effort").is_none());
+    let error = analyse_with_images(
+        &state,
+        "fixture-request".into(),
+        "fixture-model".into(),
+        "source".into(),
+        json!({}),
+        vec![],
+        Some("low\nhigh".into()),
+        None,
+    )
+    .await
+    .err()
+    .unwrap();
+    assert_eq!(error.code, "invalidInput");
+    client(&state).await.unwrap().stop().await;
+}
+#[tokio::test]
 async fn disconnection_after_submission_is_unknown_and_never_retried() {
     let fixture = Fixture::new("die");
     let state = CodexState::default();
@@ -286,6 +445,164 @@ async fn credential_store_failure_is_visible_without_raw_authentication_errors()
     client(&state).await.unwrap().stop().await;
 }
 
+// Serves the real bridge commands over local HTTP so the app running in a
+// browser can make real subscription requests end to end; only the Tauri IPC
+// is replaced. POST /invoke {cmd, args}; POST /stop ends it.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "User-authorized live end-to-end check; serves real subscription requests on 127.0.0.1:1437"]
+async fn live_http_bridge() {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let state = Arc::new(CodexState::default());
+    let handle = tokio::runtime::Handle::current();
+    let listener = std::net::TcpListener::bind("127.0.0.1:1437").unwrap();
+    println!("bridge listening on 127.0.0.1:1437");
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let serving = stop.clone();
+    tokio::task::spawn_blocking(move || {
+        for stream in listener.incoming() {
+            if serving.load(Ordering::SeqCst) {
+                break;
+            }
+            let Ok(mut stream) = stream else { continue };
+            let (state, handle, serving) = (state.clone(), handle.clone(), serving.clone());
+            std::thread::spawn(move || {
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut first = String::new();
+                reader.read_line(&mut first).unwrap_or_default();
+                let mut length = 0;
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                        break;
+                    }
+                    if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                        length = value.trim().parse().unwrap_or(0);
+                    }
+                }
+                let mut body = vec![0; length];
+                reader.read_exact(&mut body).unwrap_or_default();
+                let reply = if first.starts_with("OPTIONS") {
+                    String::new()
+                } else if first.starts_with("POST /stop") {
+                    serving.store(true, Ordering::SeqCst);
+                    "{}".into()
+                } else {
+                    let request: Value = serde_json::from_slice(&body).unwrap_or_default();
+                    let args = &request["args"];
+                    let text = |key: &str| args[key].as_str().unwrap_or_default().to_owned();
+                    let strings = |key: &str| -> Vec<String> {
+                        serde_json::from_value(args[key].clone()).unwrap_or_default()
+                    };
+                    let result: Result<Value, BridgeError> = handle.block_on(async {
+                        match request["cmd"].as_str().unwrap_or_default() {
+                            "codex_connect" => {
+                                connect(&state, args["path"].as_str().map(str::to_owned))
+                                    .await
+                                    .map(|c| serde_json::to_value(c).unwrap())
+                            }
+                            "codex_analyse" => analyse_with_images(
+                                &state,
+                                text("requestId"),
+                                text("model"),
+                                text("prompt"),
+                                args["schema"].clone(),
+                                strings("references"),
+                                args["effort"].as_str().map(str::to_owned),
+                                serde_json::from_value(args["book"].clone()).ok(),
+                            )
+                            .await
+                            .map(|r| serde_json::to_value(r).unwrap()),
+                            "codex_generate" => generate(
+                                &state,
+                                text("requestId"),
+                                text("model"),
+                                text("prompt"),
+                                strings("references"),
+                            )
+                            .await
+                            .map(|r| serde_json::to_value(r).unwrap()),
+                            "codex_cancel_analysis" => cancel_analysis(&state, text("requestId"))
+                                .await
+                                .map(|_| Value::Null),
+                            other => Err(BridgeError {
+                                code: "unsupported",
+                                message: format!("{other} is not served by the test bridge."),
+                                diagnostic: None,
+                            }),
+                        }
+                    });
+                    let reply = match result {
+                        Ok(value) => json!({"ok": value}),
+                        Err(error) => json!({"err": error}),
+                    };
+                    println!(
+                        "{} -> {}",
+                        request["cmd"],
+                        if reply.get("ok").is_some() {
+                            "ok"
+                        } else {
+                            "error"
+                        }
+                    );
+                    reply.to_string()
+                };
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 {}\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: POST, OPTIONS\r\nAccess-Control-Allow-Headers: content-type\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    if reply.is_empty() { "204 No Content" } else { "200 OK" },
+                    reply.len(),
+                    reply
+                );
+            });
+        }
+    });
+    let deadline = std::time::Instant::now() + Duration::from_secs(40 * 60);
+    while !stop.load(Ordering::SeqCst) && std::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    // Wake the accept loop so it sees the stop flag.
+    let _ = std::net::TcpStream::connect("127.0.0.1:1437");
+}
+
+#[tokio::test]
+#[ignore = "User-authorized live subscription verification; submits one reading-agent request with book tools"]
+async fn live_book_agent() {
+    // The request comes from the app itself (runCreation), captured into
+    // output/codex-protocol/live-book-agent-request.json beforehand.
+    let request: Value = serde_json::from_str(
+        &std::fs::read_to_string("../output/codex-protocol/live-book-agent-request.json").unwrap(),
+    )
+    .unwrap();
+    let book: Vec<BookBlock> = serde_json::from_value(request["book"].clone()).unwrap();
+    let state = CodexState::default();
+    let connection = connect(&state, None).await.unwrap();
+    assert_eq!(connection.account_type.as_deref(), Some("chatgpt"));
+    let start = std::time::Instant::now();
+    let result = analyse_with_images(
+        &state,
+        format!("live-{}", chrono_id()),
+        request["model"].as_str().unwrap().into(),
+        request["prompt"].as_str().unwrap().into(),
+        request["schema"].clone(),
+        vec![],
+        request["effort"].as_str().map(str::to_owned),
+        Some(book),
+    )
+    .await;
+    let seconds = start.elapsed().as_secs_f64();
+    std::fs::write(
+        "../output/codex-protocol/live-book-agent-result.json",
+        serde_json::to_vec_pretty(&match &result {
+            Ok(r) => json!({"seconds": seconds, "result": r}),
+            Err(e) => json!({"seconds": seconds, "error": e}),
+        })
+        .unwrap(),
+    )
+    .unwrap();
+    let result = result.unwrap();
+    assert!(!result.output["observations"].as_array().unwrap().is_empty());
+    client(&state).await.unwrap().stop().await;
+}
 #[tokio::test]
 #[ignore = "User-authorized live subscription verification; submits exactly one text request"]
 async fn live_subscription_analysis() {
@@ -409,6 +726,18 @@ async fn image_generation_stops_after_one_result_and_never_reads_saved_paths() {
             .unwrap()["params"]["config"]["features"]["image_generation"],
         true
     );
+    // Codex calls its image tool through the code-mode host, so the image
+    // process keeps it while the shared one has it disabled.
+    let hosts: Vec<bool> = calls
+        .iter()
+        .filter_map(|c| c["argv"].as_array())
+        .map(|argv| {
+            !argv
+                .windows(2)
+                .any(|w| w[0] == "--disable" && w[1] == "code_mode_host")
+        })
+        .collect();
+    assert_eq!(hosts, [false, true]);
     client(&state).await.unwrap().stop().await;
 }
 
@@ -476,6 +805,8 @@ async fn image_review_supplies_pixels_without_enabling_image_generation_or_host_
         "Review this illustration against the supplied passage".into(),
         json!({}),
         vec![image.into()],
+        None,
+        None,
     )
     .await
     .unwrap();
@@ -513,6 +844,8 @@ async fn image_review_rejects_file_urls_before_submitting() {
         "Review".into(),
         json!({}),
         vec!["file:///private/credentials".into()],
+        None,
+        None,
     )
     .await
     .err()

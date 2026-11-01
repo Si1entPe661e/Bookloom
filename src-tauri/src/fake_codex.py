@@ -3,6 +3,8 @@ import base64, json, pathlib, sys
 logged = False
 active = False
 calls = pathlib.Path(__file__).with_suffix('.calls')
+with calls.open('a') as log:
+    log.write(json.dumps({'argv': sys.argv[1:]}) + '\n')
 def emit(value):
     try:
         print(json.dumps(value), flush=True)
@@ -21,6 +23,15 @@ for line in sys.stdin:
     method = request.get('method')
     params = request.get('params', {})
     if method is None:
+        if MODE == 'agent':
+            # Each answer to a book tool call is followed by the next call.
+            following = {901: ('read_book', {'blockId': 'b2', 'after': 1}), 902: ('write_file', {'path': '/etc/hosts'})}
+            if request['id'] in following:
+                tool, arguments = following[request['id']]
+                emit({'id': request['id'] + 1, 'method': 'item/tool/call', 'params': {'threadId': 'fixture-thread', 'turnId': 'fixture-turn', 'callId': f"call-{request['id'] + 1}", 'tool': tool, 'arguments': arguments}})
+            else:
+                completed()
+            continue
         assert request['error']['code'] == -32601
         completed()
         continue
@@ -55,6 +66,8 @@ for line in sys.stdin:
         assert params['config']['features']['image_generation'] == MODE.startswith('image')
         assert params['permissions'] == 'bookloom_analysis' and 'sandbox' not in params
         assert params['config']['permissions']['bookloom_analysis']['filesystem'][':minimal'] == 'read'
+        tools = [t['name'] for t in params.get('dynamicTools') or []]
+        assert tools == (['search_book', 'read_book'] if MODE in ['agent', 'wedged'] else [])
         result = {'thread':{'id':'fixture-thread'}}
     elif method == 'turn/start':
         assert 'permissions' not in params and 'sandboxPolicy' not in params
@@ -80,6 +93,15 @@ for line in sys.stdin:
             sys.exit(0)
         if MODE == 'normal':
             emit({'id':900,'method':'item/tool/call','params':{'threadId':'fixture-thread','tool':'shell'}})
+        if MODE == 'agent':
+            emit({'id':901,'method':'item/tool/call','params':{'threadId':'fixture-thread','turnId':'fixture-turn','callId':'call-901','tool':'search_book','arguments':{'query':'码头'}}})
+        if MODE == 'wedged':
+            # Asks for long passages, then stops reading its input, as a CLI
+            # stuck on a stalled connection may: the answers fill the pipe.
+            for i in range(3):
+                emit({'id':910 + i,'method':'item/tool/call','params':{'threadId':'fixture-thread','turnId':'fixture-turn','callId':f'call-{i}','tool':'read_book','arguments':{'blockId':'b0','after':20}}})
+            import time
+            time.sleep(600)
         if MODE.startswith('image'):
             assert params['outputSchema'] is None
             notification('item/started', {'threadId':'fixture-thread','item':{'type':'imageGeneration','id':'image-1','status':'in_progress','result':''}})

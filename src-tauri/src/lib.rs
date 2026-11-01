@@ -41,13 +41,20 @@ async fn codex_analyse(
     prompt: String,
     schema: serde_json::Value,
     references: Option<Vec<String>>,
+    effort: Option<String>,
+    book: Option<Vec<codex::BookBlock>>,
 ) -> Result<codex::AnalysisResult, codex::BridgeError> {
-    match references {
-        Some(images) if !images.is_empty() => {
-            codex::analyse_with_images(&state, request_id, model, prompt, schema, images).await
-        }
-        _ => codex::analyse(&state, request_id, model, prompt, schema).await,
-    }
+    codex::analyse_with_images(
+        &state,
+        request_id,
+        model,
+        prompt,
+        schema,
+        references.unwrap_or_default(),
+        effort,
+        book,
+    )
+    .await
 }
 #[tauri::command]
 async fn codex_generate(

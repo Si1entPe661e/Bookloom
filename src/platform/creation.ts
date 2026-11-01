@@ -13,11 +13,11 @@ import {
   bookSlices,
   creationKey,
   CreationStop,
+  bookBefore,
   locatePosition,
   observationsAt,
   outputJsonSchema,
   reserveCreation,
-  safeNotesAt,
   scopeStructure,
   validateCreationOutput,
   type Observation,
@@ -39,6 +39,8 @@ type TextRole = Exclude<
 >;
 export type CreationOptions = {
   readingModel: string;
+  // Used by the reading and summarizing roles; scenes and checks keep the default.
+  readingEffort?: string;
   imageModel: string;
   reviewModel: string;
   boundaries: ContentPosition[];
@@ -120,6 +122,9 @@ function stopsRun(error: unknown) {
       !["invalidOutput", "invalidImage"].includes(error.code))
   );
 }
+// Added to the reading instruction when the agent has the book tools.
+const SEARCH =
+  "The slices are the passage before the illustration. With search_book and read_book, look up the people and places in it in the earlier text: how each is first described (stable features) and the latest clothing, injuries, age and equipment before this point, plus geography and style. Search aliases and titles as well. Return observations from the slices and from the passages you read, each quoting the text verbatim with its blockId.";
 const PROMPT_BYTES = 190000;
 const promptBytes = (role: TextRole, data: unknown) =>
   new TextEncoder().encode(`${INSTRUCTIONS[role]}\n${JSON.stringify(data)}`)
@@ -218,13 +223,13 @@ export async function runCreation(
     boundary: ContentPosition | null = null,
     slices: SourceSlice[] = [],
     images: string[] = [],
+    // The text before the illustration, which the agent searches with tools.
+    book?: ReturnType<typeof bookBefore>,
   ) => {
     checkpoint();
     hooks.progress(label);
-    const model =
-      role === "scene" || role === "critic"
-        ? options.reviewModel
-        : options.readingModel;
+    const designing = role === "scene" || role === "critic";
+    const model = designing ? options.reviewModel : options.readingModel;
     const key = await creationKey(role, model, {
       data,
       dependencies,
@@ -254,7 +259,7 @@ export async function runCreation(
         : {}),
     });
     try {
-      const prompt = `${INSTRUCTIONS[role]}\n${JSON.stringify(data)}`;
+      const prompt = `${INSTRUCTIONS[role]}${book ? ` ${SEARCH}` : ""}\n${JSON.stringify(data)}`;
       if (new TextEncoder().encode(prompt).length > PROMPT_BYTES)
         throw new Error("本次上下文过长，已停止制作。");
       const result = await (hooks.analyse || runCodexAnalysis)(
@@ -263,13 +268,49 @@ export async function runCreation(
         prompt,
         outputJsonSchema(role),
         images,
+        designing ? undefined : options.readingEffort,
+        book?.map(({ blockId, chapter, text }) => ({ blockId, chapter, text })),
       );
+      const paragraphs = new Map(book?.map((b) => [b.blockId, b]));
       const output = validateCreationOutput(
         role,
         result.output,
-        slices,
+        [
+          ...slices,
+          ...[...paragraphs.values()].map((b) => ({
+            chapterId: b.chapterId,
+            blockId: b.blockId,
+            start: 0,
+            text: b.text,
+            blockLength: b.text.length,
+          })),
+        ],
         allowed,
       );
+      // Quotes the agent found by searching are kept with the record, so a
+      // later edit to those paragraphs invalidates this reading.
+      const found =
+        book && "observations" in output
+          ? output.observations.flatMap((o) =>
+              o.evidence
+                .filter(
+                  (e) =>
+                    !slices.some(
+                      (s) =>
+                        s.blockId === e.blockId &&
+                        e.start >= s.start &&
+                        e.start + e.quote.length <= s.start + s.text.length,
+                    ),
+                )
+                .map((e) => ({
+                  chapterId: paragraphs.get(e.blockId)!.chapterId,
+                  blockId: e.blockId,
+                  start: e.start,
+                  text: e.quote,
+                  blockLength: paragraphs.get(e.blockId)!.text.length,
+                })),
+            )
+          : [];
       hooks.verified?.("text", model);
       if (
         current().project.chapters !== initial.project.chapters &&
@@ -287,6 +328,20 @@ export async function runCreation(
       await recordUpdate(record.id, {
         status: "completed",
         result: output,
+        ...(found.length && {
+          slices: [
+            ...record.slices,
+            ...found.filter(
+              (f, i) =>
+                found.findIndex(
+                  (g) =>
+                    g.blockId === f.blockId &&
+                    g.start === f.start &&
+                    g.text === f.text,
+                ) === i,
+            ),
+          ],
+        }),
         threadId: result.threadId,
         turnId: result.turnId,
         usage: result.usage,
@@ -320,87 +375,6 @@ export async function runCreation(
       throw error;
     }
   };
-  const chunks = bookSlices(initial.project),
-    readRecords: CreationRecord[] = [];
-  for (let i = 0; i < chunks.length; i++) {
-    const chapter = initial.project.chapters.find(
-      (c) => c.id === chunks[i][0].chapterId,
-    )!;
-    readRecords.push(
-      await text(
-        "read",
-        `正在阅读 ${chapter.title}（${i + 1}/${chunks.length}）`,
-        { slices: chunks[i] },
-        [],
-        [],
-        null,
-        chunks[i],
-      ),
-    );
-  }
-  const readIds = new Set(readRecords.map((r) => r.id));
-  const observations = allObservations(current().project).filter((o) =>
-    readIds.has(o.recordId),
-  );
-  if (!observations.length)
-    throw new Error("未找到有原文依据的画面信息，请选择其他段落。");
-  const sections: CreationRecord[] = [];
-  const regions = new Map<string, Observation[]>(),
-    chapterIndexes = new Map(initial.project.chapters.map((c, i) => [c.id, i]));
-  for (const o of observations) {
-    const located = locatePosition(initial.project, {
-      chapterId: initial.project.chapters[0].id,
-      blockId: o.evidence[0].blockId,
-      edge: "after",
-    });
-    const index = chapterIndexes.get(located?.chapterId || "") ?? -1;
-    const chapter = initial.project.chapters[index];
-    const region = chapter.volume || `chapters-${Math.floor(index / 8)}`;
-    regions.set(region, [...(regions.get(region) || []), o]);
-  }
-  for (const group of regions.values())
-    for (const part of pack(group))
-      sections.push(
-        await text(
-          "section",
-          "正在整理章节风格与人物",
-          { observations: part },
-          part,
-          [...new Set(part.map((o) => o.recordId))],
-        ),
-      );
-  const notesOf = (records: CreationRecord[]) =>
-    records.flatMap((r) => summaryOutputSchema.parse(r.result).notes);
-  let summaries = sections;
-  try {
-    for (let depth = 0; depth < 12; depth++) {
-      const notes = notesOf(summaries);
-      const groups = pack(notes);
-      if (!groups.length) break;
-      const next: CreationRecord[] = [];
-      for (const group of groups)
-        next.push(
-          await text(
-            "book",
-            "正在整理全书风格与人物",
-            { notes: group },
-            observations,
-            summaries.map((r) => r.id),
-          ),
-        );
-      summaries = next;
-      // Progress is measured by size: a level may keep its group count while
-      // shrinking, and a level that does not shrink cannot converge.
-      if (
-        next.length === 1 ||
-        JSON.stringify(notesOf(next)).length >= JSON.stringify(notes).length
-      )
-        break;
-    }
-  } catch (error) {
-    // The book summary only adds style notes; section notes remain available.
-    if (stopsRun(error)) throw error;
-  }
   let inserted = 0;
   const illustrate = async (boundary: ContentPosition) => {
     checkpoint();
@@ -408,46 +382,41 @@ export async function runCreation(
       position = locatePosition(p, boundary);
     if (!position) throw new Error("插入位置已不存在。");
     const chapter = p.chapters.find((c) => c.id === position.chapterId)!;
-    const prefix = {
+    // One agent request reads the passage before the insertion point and
+    // searches the earlier text itself for the people and places in it.
+    const nearby = bookSlices({
       ...p,
-      chapters: p.chapters
-        .slice(0, p.chapters.indexOf(chapter) + 1)
-        .map((c) => ({
-          ...c,
-          blocks: c.blocks.filter(
+      chapters: [
+        {
+          ...chapter,
+          blocks: chapter.blocks.filter(
             (b) =>
               (locatePosition(p, {
-                chapterId: c.id,
+                chapterId: chapter.id,
                 blockId: b.id,
                 edge: "after",
               })?.ordinal ?? Infinity) <= position.ordinal,
           ),
-        })),
-    };
-    const prefixRecords: CreationRecord[] = [];
-    for (const slices of bookSlices(prefix))
-      prefixRecords.push(
-        await text(
-          "read",
-          `正在核对 ${chapter.title} 的可用范围`,
-          { slices },
-          [],
-          [],
-          null,
-          slices,
-        ),
-      );
-    const prefixIds = new Set(prefixRecords.map((r) => r.id));
+        },
+      ],
+    }).at(-1);
+    if (!nearby) throw new Error("插入位置之前没有正文。");
+    const read = await text(
+      "read",
+      `正在阅读${chapter.title}并查找前文`,
+      { slices: nearby },
+      [],
+      [],
+      boundary,
+      nearby,
+      [],
+      bookBefore(p, boundary),
+    );
+    const readIds = new Set([read.id]);
     const allowed = observationsAt(current().project, boundary).filter((o) =>
-      prefixIds.has(o.recordId),
+      readIds.has(o.recordId),
     );
     if (!allowed.length) throw new Error("此位置之前没有可用的画面依据。");
-    const safeSummaries = safeNotesAt(
-      current().project,
-      [...summaries, ...sections],
-      boundary,
-      allowed,
-    );
     const contextRecords: CreationRecord[] = [];
     // Every available observation is processed, including distant geographical
     // facts. Long books are reduced in bounded groups rather than truncated.
@@ -530,24 +499,20 @@ export async function runCreation(
       kind: options.kind,
       passage,
       notes: contextGroups[0],
-      style: safeSummaries.filter((n) => n.category === "style").slice(0, 25),
+      style: allowed
+        .filter((o) => o.category === "style")
+        .slice(0, 25)
+        .map((o) => ({
+          subject: o.subject,
+          category: o.category,
+          detail: o.detail,
+          sourceIds: [o.id],
+        })),
       appearance: anchors,
       establishedStyle: establishedDesign.success
         ? establishedDesign.data.style
         : null,
     };
-    const visibleReadIds = prefixRecords
-      .filter((r) =>
-        r.slices.some((s) => {
-          const at = locatePosition(p, {
-            chapterId: s.chapterId,
-            blockId: s.blockId,
-            edge: "after",
-          });
-          return !!at && at.ordinal <= position.ordinal;
-        }),
-      )
-      .map((r) => r.id);
     const scene = await text(
       "scene",
       `正在设计 ${chapter.title} 的插图`,
@@ -555,7 +520,7 @@ export async function runCreation(
       allowed,
       [
         ...new Set([
-          ...visibleReadIds,
+          ...readIds,
           ...contextRecords.map((r) => r.id),
           ...(establishedScene ? [establishedScene.id] : []),
         ]),

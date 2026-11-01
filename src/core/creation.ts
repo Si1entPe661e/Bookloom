@@ -127,6 +127,32 @@ export function bookSlices(p: Project): SourceSlice[][] {
   }
   return chunks;
 }
+// The text the reading agent may search for an illustration: every
+// paragraph up to the insertion point, so nothing after it reaches the model.
+export function bookBefore(p: Project, boundary: ContentPosition) {
+  const end = locatePosition(p, boundary);
+  if (!end) return [];
+  const last = p.chapters.findIndex((c) => c.id === end.chapterId);
+  return p.chapters.slice(0, last + 1).flatMap((c, i) =>
+    c.blocks
+      .filter(
+        (b) =>
+          b.text &&
+          (i < last ||
+            (locatePosition(p, {
+              chapterId: c.id,
+              blockId: b.id,
+              edge: "after",
+            })?.ordinal ?? Infinity) <= end.ordinal),
+      )
+      .map((b) => ({
+        chapterId: c.id,
+        blockId: b.id,
+        chapter: c.title,
+        text: b.text,
+      })),
+  );
+}
 export function scopeStructure(p: Project, boundary: ContentPosition) {
   const location = locatePosition(p, boundary);
   if (!location) throw new Error("插入位置已不存在。");
@@ -446,6 +472,16 @@ export function defaultReadingModel(
     models[0]?.id ||
     ""
   );
+}
+// Reading extracts quoted facts, so it asks for low effort instead of the
+// account's Codex default, when the model offers it.
+export function readingEffort(
+  models: { id: string; efforts: string[] }[],
+  model: string,
+) {
+  return models.find((m) => m.id === model)?.efforts.includes("low")
+    ? "low"
+    : undefined;
 }
 export function outputJsonSchema(
   role: Exclude<CreationRecord["role"], "paint" | "layout" | "structure">,

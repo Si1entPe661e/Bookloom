@@ -183,7 +183,9 @@ test("一次操作完成阅读、设计、实际图片检查和插入，再次�
     (c) =>
       c.command === "codex_analyse" && c.args.prompt?.startsWith("Extract"),
   );
-  expect(reads).toHaveLength(2);
+  // Only the illustrated chapter is read; it is the first, so nothing earlier
+  // is searched.
+  expect(reads).toHaveLength(1);
   expect(reads.every((c) => c.args.model === "fast-mini")).toBe(true);
   for (const c of calls.filter(
     (c) =>

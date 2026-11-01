@@ -4,6 +4,7 @@ import { join } from "node:path";
 import JSZip from "jszip";
 import { decodeText, importNovel } from "../src/core/import";
 import { generateEpub } from "../src/core/export";
+import { bookBefore } from "../src/core/creation";
 import { sha256, type Workspace } from "../src/core/model";
 
 const directory = process.env.BOOKLOOM_TEST_BOOKS;
@@ -105,6 +106,24 @@ describe.skipIf(!directory)("local user-supplied novels", () => {
     expect(workspace.sourceBytes.length).toBe(bytes.length);
     expect(await sha256(workspace.sourceBytes)).toBe(await sha256(bytes));
     await exportAndCheck(workspace, "txt-novel");
+
+    // The reading agent for the last chapter may search everything before it.
+    const target = chapters.at(-1)!;
+    const boundary = {
+      chapterId: target.id,
+      blockId: target.blocks[0].id,
+      edge: "after" as const,
+    };
+    const start = performance.now();
+    const book = bookBefore(workspace.project, boundary);
+    expect(performance.now() - start).toBeLessThan(2000);
+    expect(book.at(-1)!.blockId).toBe(target.blocks[0].id);
+    expect(book.some((b) => b.blockId === target.blocks[1].id)).toBe(false);
+    expect(book[0].chapterId).toBe(chapters[0].id);
+    // The desktop bridge accepts at most 64 MiB of book text per request.
+    expect(new TextEncoder().encode(JSON.stringify(book)).length).toBeLessThan(
+      64 * 1024 * 1024,
+    );
   }, 180_000);
 
   it("imports every EPUB TOC entry and all source paragraphs, then round-trips sample and full EPUB", async () => {

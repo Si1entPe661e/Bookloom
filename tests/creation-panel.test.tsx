@@ -70,7 +70,9 @@ it("检查未完成的候选图片点击重新生成时继续检查，不请求�
           connection={
             {
               accountType: "chatgpt",
-              models: [{ id: "main", name: "Main", isDefault: true }],
+              models: [
+                { id: "main", name: "Main", isDefault: true, efforts: [] },
+              ],
             } as unknown as CodexConnection
           }
           running={false}

@@ -12,6 +12,7 @@ import type { CreationOptions } from "../platform/creation";
 import {
   defaultReadingModel,
   observationsAt,
+  readingEffort,
   safeNotesAt,
 } from "../core/creation";
 import { creationRecordCurrent } from "../core/creation-validity";
@@ -136,8 +137,10 @@ export default function Creation({
     (a) => a.creation && a.review !== "confirmed",
   );
   const filtered = p.chapters.filter((c) => c.title.includes(search));
+  const reader = readingModel || defaultReadingModel(models);
   const makeOptions = (): CreationOptions => ({
-    readingModel: readingModel || defaultReadingModel(models),
+    readingModel: reader,
+    readingEffort: readingEffort(models, reader),
     imageModel: imageModel || mainModel,
     reviewModel: reviewModel || mainModel,
     requestLimit,

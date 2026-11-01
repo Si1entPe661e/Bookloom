@@ -128,6 +128,9 @@ export async function runCodexAnalysis(
   prompt: string,
   schema: unknown,
   references: string[] = [],
+  effort?: string,
+  // Paragraphs before the illustration, searched by the agent's book tools.
+  book?: { blockId: string; chapter: string; text: string }[],
 ) {
   const result = z
     .object({
@@ -143,6 +146,8 @@ export async function runCodexAnalysis(
         prompt,
         schema,
         references,
+        effort: effort ?? null,
+        book: book ?? null,
       }),
     );
   const numeric = (key: string) =>
