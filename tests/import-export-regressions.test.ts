@@ -19,6 +19,8 @@ import {
 } from "../src/core/styles";
 import { addImageAsset, attachIllustration } from "../src/core/media";
 import { png } from "./fixtures/image";
+import { refused } from "./support/rules";
+import { readEpub } from "./support/epub";
 
 const story = () =>
   importNovel(
@@ -125,7 +127,11 @@ describe("EPUB import edge cases", () => {
       ),
     ]);
     expect(titles(project.chapters)).toEqual(["第一章 初见", "第二章 重逢"]);
-    expect(project.importWarnings.some((w) => w.includes("目录"))).toBe(true);
+    expect(project.chapters.map((c) => texts(c.blocks))).toEqual([
+      ["初见的正文。"],
+      ["重逢的正文。"],
+    ]);
+    expect(project.importWarnings.length).toBeGreaterThan(0);
   });
 
   it("titles a chapter from the chapter entry when its volume entry points to the same place", async () => {
@@ -173,11 +179,7 @@ describe("EPUB import edge cases", () => {
       "注释",
     ]);
     expect(texts(project.chapters[2].blocks)).toEqual(["注释的正文。"]);
-    expect(
-      project.importWarnings.some(
-        (w) => w.includes("1 个") && w.includes("末尾"),
-      ),
-    ).toBe(true);
+    expect(project.importWarnings.length).toBeGreaterThan(0);
   });
 
   it("accepts navigation links with malformed percent escapes", async () => {
@@ -236,16 +238,24 @@ describe("TXT decoding", () => {
     expect(decodeText(damaged(), "utf-8").text).toBe(decoded.text);
     const { project } = await importNovel("damaged.txt", damaged());
     expect(project.chapters[0].title).toBe("第一章 初见");
+    expect(decoded.warning).toBeTruthy();
+    expect(texts(project.chapters[0].blocks).at(-1)).toBe("结尾\uFFFD");
+    const intact = await importNovel(
+      "intact.txt",
+      damaged().subarray(0, damaged().length - 2),
+    );
     expect(
-      project.importWarnings.some(
-        (w) => w.includes("UTF-8") && w.includes("1 处"),
-      ),
-    ).toBe(true);
+      decodeText(damaged().subarray(0, damaged().length - 2)).warning,
+    ).toBeUndefined();
+    expect(project.importWarnings.length).toBeGreaterThan(
+      intact.project.importWarnings.length,
+    );
   });
 
-  it("reports a manual encoding that cannot read the file in Chinese", () => {
-    expect(() => decodeText(new Uint8Array([0xff, 0xff]), "gb18030")).toThrow(
-      "无法按 GB18030 读取",
+  it("refuses a manual encoding that cannot read the file", async () => {
+    await refused(() => decodeText(new Uint8Array([0xff, 0xff]), "gb18030"));
+    await refused(
+      importNovel("a.txt", new Uint8Array([0xff, 0xff]), "gb18030"),
     );
   });
 
@@ -331,9 +341,7 @@ describe("project and style archives", () => {
     vi.spyOn(JSZip.prototype, "generateAsync").mockResolvedValue(
       new Uint8Array(MAX_PROJECT_BYTES + 1) as never,
     );
-    await expect(serializeWorkspace(workspace)).rejects.toThrow(
-      "项目文件超过 256 MB",
-    );
+    await refused(serializeWorkspace(workspace));
   });
 
   it("stops inflating a project source that is larger than its recorded size", async () => {
@@ -345,7 +353,7 @@ describe("project and style archives", () => {
       compression: "DEFLATE",
     });
     const inflated = inflatedBytes();
-    await expect(openWorkspace(bytes)).rejects.toThrow("指纹");
+    await refused(openWorkspace(bytes));
     expect(inflated.bytes).toBeLessThan(1024 * 1024);
   });
 
@@ -362,7 +370,7 @@ describe("project and style archives", () => {
     });
     expect(bytes.byteLength).toBeLessThan(1024 * 1024);
     const inflated = inflatedBytes();
-    await expect(openStylePack(bytes)).rejects.toThrow("风格包清单过大");
+    await refused(openStylePack(bytes));
     expect(inflated.bytes).toBeLessThan(1024 * 1024);
     vi.restoreAllMocks();
     await expect(
@@ -406,24 +414,18 @@ describe("EPUB export metadata", () => {
     }
     const project = structuredClone((await story()).project);
     project.title = "书\x01名";
-    await expect(generateEpub(project)).rejects.toThrow("无效字符");
+    await refused(generateEpub(project));
   });
 
   it("declares the book language on the package element", async () => {
     const { project } = await story();
-    const zip = await JSZip.loadAsync(await generateEpub(project));
-    const opfPath = Object.keys(zip.files).find((path) =>
-      path.endsWith(".opf"),
-    )!;
-    const opf = new DOMParser().parseFromString(
-      await zip.file(opfPath)!.async("string"),
-      "application/xml",
-    );
+    const { opf, metadata } = await readEpub(await generateEpub(project));
+    expect(metadata.language).toBe(project.language);
     expect(
       opf.documentElement.getAttributeNS(
         "http://www.w3.org/XML/1998/namespace",
         "lang",
       ),
-    ).toBe("zh-CN");
+    ).toBe(project.language);
   });
 });

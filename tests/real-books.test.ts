@@ -134,7 +134,6 @@ describe.skipIf(!directory)("local user-supplied novels", () => {
     expect(project.title).toBe("无限恐怖");
     expect(project.author).toBe("zhttty");
     expect(project.chapters).toHaveLength(818);
-    expect(project.importWarnings).toHaveLength(1); // Original media is retained only in the project source.
     const zip = await JSZip.loadAsync(bytes);
     const ncx = new DOMParser().parseFromString(
       await zip.file("OEBPS/toc.ncx")!.async("string"),

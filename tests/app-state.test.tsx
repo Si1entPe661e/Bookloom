@@ -8,6 +8,7 @@ import { openLibraryBook, saveLibraryBook } from "../src/core/library";
 import type { Workspace } from "../src/core/model";
 import { loadDraft, saveDraft } from "../src/core/project";
 import { runCreation } from "../src/platform/creation";
+import { templates } from "../src/core/templates";
 
 vi.mock("../src/core/project", async (original) => ({
   ...(await original<typeof import("../src/core/project")>()),
@@ -129,6 +130,8 @@ const book = (name: string, text: string) =>
   importNovel(name, new TextEncoder().encode(text));
 const draft = () =>
   book("雨舟.txt", "第一章 初见\n林舟穿着灰色旧外套。\n林舟走进码头。");
+const texts = (workspace: Workspace | undefined) =>
+  workspace?.project.chapters.map((c) => c.blocks.map((b) => b.text));
 
 vi.setConfig({ testTimeout: 15_000 });
 let root: Root | undefined;
@@ -168,6 +171,13 @@ async function render(surface: "studio" | "library", editor = true) {
   root = createRoot(container);
   await act(async () => root!.render(<App />));
 }
+// The studio controls these tests use, found by their accessible names. A
+// copy change touches only this table.
+const studio = {
+  inspector: "显示设置",
+  read: "开始阅读",
+  editing: "正文编辑",
+};
 const button = (name: string) =>
   [...container.querySelectorAll("button")].find(
     (node) =>
@@ -190,14 +200,18 @@ async function settle(check: () => void) {
     }
   }
 }
-const selectedTemplate = () =>
-  container.querySelector(".template-choice.selected")?.textContent;
-const chooseTemplate = (name: string) =>
-  act(async () =>
-    [...container.querySelectorAll<HTMLButtonElement>(".template-choice")]
-      .find((node) => node.textContent?.includes(name))!
-      .click(),
-  );
+// Template buttons are found by the template data the studio renders from.
+const templateButton = (id: string) =>
+  [...container.querySelectorAll("button")].find((node) =>
+    node.textContent?.includes(templates.find((t) => t.id === id)!.name),
+  )!;
+const pressedTemplate = () =>
+  templates.find(
+    (t) => templateButton(t.id)?.getAttribute("aria-pressed") === "true",
+  )?.id;
+// The paragraph editor showing a paragraph of the fixture book.
+const paragraphEditor = (text: string) =>
+  [...container.querySelectorAll("textarea")].find((t) => t.value === text)!;
 async function type(
   element: HTMLInputElement | HTMLTextAreaElement,
   value: string,
@@ -217,62 +231,75 @@ const undoKey = (init: KeyboardEventInit = {}) =>
       new KeyboardEvent("keydown", { key: "z", metaKey: true, ...init }),
     );
   });
+const lastSaved = (save: typeof saveDraft | typeof saveLibraryBook) =>
+  vi.mocked(save).mock.calls.at(-1)?.[0];
 
 it("undoes with ⌘Z only in the studio, without Shift and with no dialog open", async () => {
   const workspace = await draft();
   const original = workspace.project.templateId;
+  const chosen = templates.find((t) => t.id !== original)!.id;
   vi.mocked(loadDraft).mockResolvedValue(workspace);
   await render("studio");
-  await click("显示设置");
-  await chooseTemplate("清晰阅读");
+  await click(studio.inspector);
+  expect(pressedTemplate()).toBe(original);
+  await act(async () => templateButton(chosen).click());
+  expect(pressedTemplate()).toBe(chosen);
+  await settle(() =>
+    expect(lastSaved(saveDraft)?.project.templateId).toBe(chosen),
+  );
   await undoKey({ shiftKey: true });
-  expect(selectedTemplate()).toContain("清晰阅读");
+  expect(pressedTemplate()).toBe(chosen);
   const dialog = document.createElement("dialog");
   dialog.setAttribute("open", "");
   document.body.append(dialog);
   await undoKey();
-  expect(selectedTemplate()).toContain("清晰阅读");
+  expect(pressedTemplate()).toBe(chosen);
   dialog.remove();
-  await click("开始阅读");
+  await click(studio.read);
   await undoKey();
-  expect(testId("template")).toBe("modern");
+  expect(testId("template")).toBe(chosen);
   await click("stub-studio");
-  expect(testId("template")).toBe("modern");
+  expect(testId("template")).toBe(chosen);
   await undoKey();
   expect(testId("template")).toBe(original);
+  await settle(() =>
+    expect(lastSaved(saveDraft)?.project.templateId).toBe(original),
+  );
 });
 
 it("saves a paragraph still being edited when the page is hidden", async () => {
-  vi.mocked(loadDraft).mockResolvedValue(await draft());
+  const workspace = await draft();
+  const paragraph = workspace.project.chapters[0].blocks[0];
+  const edited = `${paragraph.text}后来换了衣服。`;
+  vi.mocked(loadDraft).mockResolvedValue(workspace);
   await render("studio");
-  await click("正文编辑");
-  const paragraph = container.querySelector<HTMLTextAreaElement>(
-    '[aria-label="第 1 段"]',
-  )!;
-  paragraph.focus();
-  await type(paragraph, "林舟换上了白色衬衣。");
+  await click(studio.editing);
+  const editor = paragraphEditor(paragraph.text);
+  editor.focus();
+  await type(editor, edited);
   vi.mocked(saveDraft).mockClear();
   await act(async () => {
     window.dispatchEvent(new Event("pagehide"));
   });
   await settle(() =>
-    expect(
-      vi.mocked(saveDraft).mock.calls.at(-1)?.[0].project.chapters[0].blocks[0]
-        .text,
-    ).toBe("林舟换上了白色衬衣。"),
+    expect(lastSaved(saveDraft)?.project.chapters[0].blocks[0]).toMatchObject({
+      id: paragraph.id,
+      text: edited,
+    }),
   );
 });
 
 it("saves a paragraph still being edited before the desktop window closes", async () => {
   vi.mocked(isTauri).mockReturnValue(true);
-  vi.mocked(loadDraft).mockResolvedValue(await draft());
+  const workspace = await draft();
+  const paragraph = workspace.project.chapters[0].blocks[0];
+  const edited = `${paragraph.text}后来换了衣服。`;
+  vi.mocked(loadDraft).mockResolvedValue(workspace);
   await render("studio");
-  await click("正文编辑");
-  const paragraph = container.querySelector<HTMLTextAreaElement>(
-    '[aria-label="第 1 段"]',
-  )!;
-  paragraph.focus();
-  await type(paragraph, "林舟换上了白色衬衣。");
+  await click(studio.editing);
+  const editor = paragraphEditor(paragraph.text);
+  editor.focus();
+  await type(editor, edited);
   vi.mocked(saveDraft).mockClear();
   vi.mocked(saveLibraryBook).mockClear();
   await settle(() => expect(desktopWindow.closeHandlers.size).toBe(1));
@@ -285,14 +312,15 @@ it("saves a paragraph still being edited before the desktop window closes", asyn
     if (!prevented) desktopWindow.destroy();
   });
   expect(desktopWindow.destroy).toHaveBeenCalledOnce();
-  const text = (workspace: Workspace | undefined) =>
-    workspace?.project.chapters[0].blocks[0].text;
-  expect(text(vi.mocked(saveDraft).mock.calls.at(-1)?.[0])).toBe(
-    "林舟换上了白色衬衣。",
-  );
-  expect(text(vi.mocked(saveLibraryBook).mock.calls.at(-1)?.[0])).toBe(
-    "林舟换上了白色衬衣。",
-  );
+  const text = (w: Workspace | undefined) => w?.project.chapters[0].blocks[0];
+  expect(text(lastSaved(saveDraft))).toMatchObject({
+    id: paragraph.id,
+    text: edited,
+  });
+  expect(text(lastSaved(saveLibraryBook))).toMatchObject({
+    id: paragraph.id,
+    text: edited,
+  });
   expect(
     vi.mocked(saveLibraryBook).mock.invocationCallOrder.at(-1),
   ).toBeLessThan(desktopWindow.destroy.mock.invocationCallOrder[0]);
@@ -300,42 +328,49 @@ it("saves a paragraph still being edited before the desktop window closes", asyn
 
 it("keeps a book opened during startup when the earlier draft finishes loading", async () => {
   const earlier = await draft();
+  const dropped = "第一章 开端\n灯塔亮了。";
+  const expected = texts(await book("灯塔.txt", dropped));
   let finish!: (value: Workspace) => void;
   vi.mocked(loadDraft).mockReturnValue(new Promise((done) => (finish = done)));
   vi.mocked(openLibraryBook).mockRejectedValue(new Error("unavailable"));
   await render("studio");
-  const file = new File(
-    [new TextEncoder().encode("第一章 开端\n灯塔亮了。")],
-    "灯塔.txt",
-  );
+  const file = new File([new TextEncoder().encode(dropped)], "灯塔.txt");
   const drop = new Event("drop", { bubbles: true, cancelable: true });
   Object.defineProperty(drop, "dataTransfer", { value: { files: [file] } });
   await act(async () => {
     container.firstElementChild!.dispatchEvent(drop);
   });
-  await settle(() => expect(container.textContent).toContain("灯塔亮了"));
+  const shown = expected![0].join("");
+  await settle(() => expect(testId("preview")).toBe(shown));
   await act(async () => finish(earlier));
+  // The earlier draft is kept in the library, but the opened book stays active.
   await settle(() =>
     expect(vi.mocked(saveLibraryBook)).toHaveBeenCalledWith(earlier),
   );
-  expect(container.textContent).toContain("灯塔亮了");
-  expect(container.textContent).not.toContain("林舟");
+  await settle(() => expect(texts(lastSaved(saveDraft))).toEqual(expected));
+  expect(
+    vi
+      .mocked(saveDraft)
+      .mock.calls.some(([w]) => w.project.id === earlier.project.id),
+  ).toBe(false);
+  expect(testId("preview")).toBe(shown);
 });
 
 it("clears creation progress when another book is opened", async () => {
+  const progress = "正在阅读第 1 章";
   vi.mocked(loadDraft).mockResolvedValue(await draft());
   vi.mocked(openLibraryBook).mockResolvedValue(
     await book("灯塔.txt", "第一章 开端\n灯塔亮了。"),
   );
   vi.mocked(runCreation).mockImplementation(async (_options, hooks) => {
-    hooks.progress("正在阅读第 1 章");
+    hooks.progress(progress);
     return { inserted: 0, requests: 0 };
   });
   await render("studio", false);
   await click("stub-account");
   await click("stub-connect");
   await click("stub-run");
-  await settle(() => expect(testId("progress")).toBe("正在阅读第 1 章"));
+  await settle(() => expect(testId("progress")).toBe(progress));
   await click("stub-library");
   await click("stub-open");
   await settle(() => expect(button("stub-studio")).toBeDefined());
@@ -353,7 +388,8 @@ it("keeps the book request limit when a creation run asks for more", async () =>
   await click("stub-connect");
   await click("stub-run");
   await settle(() => expect(vi.mocked(runCreation)).toHaveBeenCalled());
-  const hooks = vi.mocked(runCreation).mock.calls[0][1];
+  const [options, hooks] = vi.mocked(runCreation).mock.calls[0];
+  expect(options.requestLimit).not.toBe(limit);
   expect(hooks.get()?.project.production.requestLimit).toBe(limit);
   expect(testId("request-limit")).toBe(String(limit));
 });

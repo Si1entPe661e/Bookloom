@@ -4,9 +4,15 @@ import {
   readSettings,
   readerSettingsSchema,
   readerFonts,
+  readerThemes,
 } from "../src/core/reader";
+import { bookStyles } from "../src/components/reader/book-styles";
 
-afterEach(() => localStorage.clear());
+afterEach(() => {
+  localStorage.clear();
+  document.head.innerHTML = "";
+  document.body.innerHTML = "";
+});
 it("uses the screen reading font, readable size, and an explicit adjustable weight", () => {
   expect(defaultReaderSettings).toMatchObject({
     font: "wenkai",
@@ -23,6 +29,15 @@ it("uses the screen reading font, readable size, and an explicit adjustable weig
   expect(readerSettingsSchema.safeParse({ fontWeight: 1000 }).success).toBe(
     false,
   );
+});
+it("puts the default reading font, size, weight and line height on body text", () => {
+  document.head.innerHTML = `<style>${bookStyles(defaultReaderSettings, readerThemes.light)}</style>`;
+  document.body.innerHTML = "<p>海风吹过旧码头。</p>";
+  const body = getComputedStyle(document.querySelector("p")!);
+  expect(body.fontFamily).toBe(readerFonts[defaultReaderSettings.font].value);
+  expect(body.fontSize).toBe(`${defaultReaderSettings.fontSize}px`);
+  expect(body.fontWeight).toBe(String(defaultReaderSettings.fontWeight));
+  expect(body.lineHeight).toBe(String(defaultReaderSettings.lineHeight));
 });
 it("upgrades the old factory typography while retaining theme, layout, and custom settings", () => {
   localStorage.setItem(

@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { importNovel } from "../src/core/import";
 import {
   addArtChoice,
   analysisCandidates,
@@ -11,17 +10,22 @@ import {
   recoverAnalysis,
   reviewFact,
 } from "../src/core/analysis";
+import { BudgetError, RepeatAttemptError } from "../src/core/budget";
 import { openWorkspace, serializeWorkspace } from "../src/core/project";
 import { mergeNext, splitChapter } from "../src/core/edit";
-import { validateProject } from "../src/core/model";
+import { resolvePosition } from "../src/core/media";
+import type { ContentPosition } from "../src/core/media-schema";
+import { validateProject, type Project } from "../src/core/model";
 import { usageLabel } from "../src/platform/codex";
+import { importText, laterClauses, leaks } from "./support/book";
+import { readEpub } from "./support/epub";
+import { promptData } from "./support/model";
+import { refused } from "./support/rules";
 
 const load = () =>
-  importNovel(
+  importText(
+    "第一章 初见\n林舟穿着灰色旧外套。\n林舟走进旧码头。\n第二章 回溯\n十年前，林舟曾是隐秘组织的首领。",
     "雨舟.txt",
-    new TextEncoder().encode(
-      "第一章 初见\n林舟穿着灰色旧外套。\n林舟走进旧码头。\n第二章 回溯\n十年前，林舟曾是隐秘组织的首领。",
-    ),
   );
 const row = (blockId: string, quote: string, value = "穿着灰色旧外套") => ({
   subject: "林舟",
@@ -37,6 +41,13 @@ const result = {
   turnId: "turn-fixture",
   usage: null,
 };
+// Values and story times of facts first revealed after the boundary.
+function laterFacts(p: Project, boundary: ContentPosition) {
+  const limit = resolvePosition(p, boundary)!.ordinal;
+  return p.knowledge.facts
+    .filter((f) => resolvePosition(p, f.revealedAt)!.ordinal > limit)
+    .flatMap((f) => [f.value, ...(f.storyTime ? [f.storyTime] : [])]);
+}
 async function analysed() {
   const workspace = await load();
   const ch = workspace.project.chapters[0];
@@ -72,28 +83,20 @@ describe("grounded analysis, stable identities and reading boundaries", () => {
     const { project } = await load();
     const ch = project.chapters[0];
     const begun = await beginAnalysis(project, ch.id, "fixture");
-    expect(() =>
-      analysisCandidates(project, begun.task, {
-        facts: [row(ch.blocks[0].id, "原文不存在的紫色眼睛")],
-      }),
-    ).toThrow("原文不符");
-    expect(() =>
-      analysisCandidates(project, begun.task, {
-        facts: [
-          row(
-            project.chapters[1].blocks[0].id,
-            project.chapters[1].blocks[0].text,
-          ),
-        ],
-      }),
-    ).toThrow("范围外");
-    expect(() =>
-      analysisCandidates(project, begun.task, {
-        facts: [
-          { ...row(ch.blocks[0].id, ch.blocks[0].text), subject: "赵云" },
-        ],
-      }),
-    ).toThrow("没有原文依据");
+    const grounded = row(ch.blocks[0].id, ch.blocks[0].text);
+    expect(
+      analysisCandidates(begun.project, begun.task, { facts: [grounded] }),
+    ).toHaveLength(1);
+    const forged = [
+      row(ch.blocks[0].id, ch.blocks[0].text + "她有紫色眼睛。"),
+      row(project.chapters[1].blocks[0].id, project.chapters[1].blocks[0].text),
+      { ...grounded, subject: "赵云" },
+    ];
+    for (const fact of forged)
+      await refused(() =>
+        analysisCandidates(begun.project, begun.task, { facts: [fact] }),
+      );
+    expect(begun.project.knowledge).toEqual(project.knowledge);
   });
   it("never supplies a future identity even when it happened earlier in story time", async () => {
     const { workspace } = await analysed();
@@ -123,8 +126,15 @@ describe("grounded analysis, stable identities and reading boundaries", () => {
       project.chapters[0].id,
       project.chapters[0].blocks[0].id,
     );
-    expect(early.prompt).not.toContain("首领");
-    expect(early.prompt).not.toContain("十年前");
+    expect(
+      leaks(early.prompt, [
+        ...laterClauses(project, early.boundary),
+        ...laterFacts(project, early.boundary),
+      ]),
+    ).toEqual([]);
+    expect(
+      promptData(early.prompt).blocks.map((b: { text: string }) => b.text),
+    ).toEqual([project.chapters[0].blocks[0].text]);
     expect(
       factsAt(project, {
         chapterId: project.chapters[0].id,
@@ -139,14 +149,14 @@ describe("grounded analysis, stable identities and reading boundaries", () => {
     let project = reviewFact(workspace.project, candidates[0].id, "confirmed");
     project.chapters[0].blocks[0].text = "林舟穿着白色衬衣。";
     expect(factsAt(project, task.boundary)).toHaveLength(0);
-    expect(() => reviewFact(project, candidates[0].id, "confirmed")).toThrow(
-      "原文已修改",
-    );
-    expect(() =>
+    const version = project.knowledge.facts[0].version;
+    await refused(() => reviewFact(project, candidates[0].id, "confirmed"));
+    expect(project.knowledge.facts[0].version).toBe(version);
+    await refused(() =>
       analysisCandidates(project, task, {
         facts: [row(task.blockIds[0], "林舟")],
       }),
-    ).toThrow("正文已改变");
+    );
     expect(factsAt(project, task.boundary, false, true)).toHaveLength(2);
   });
   it("keeps evidence linked across chapter split and merge and preserves reviewed versions", async () => {
@@ -167,7 +177,9 @@ describe("grounded analysis, stable identities and reading boundaries", () => {
     );
     project = mergeNext(project, id);
     expect(factsAt(project, task.boundary)).toHaveLength(1);
-    expect(project.knowledge.facts[0].history[0].value).toBe("穿着灰色旧外套");
+    expect(project.knowledge.facts[0].history[0].value).toBe(
+      candidates[0].value,
+    );
     expect(project.knowledge.facts[0].version).toBe(2);
     expect(project.knowledge.facts[0].storyTime).toBe("初见时");
   });
@@ -182,9 +194,9 @@ describe("bounded subscription attempts and portable production records", () => 
     );
     const restored = recoverAnalysis(begun.project);
     expect(restored.production.tasks[0].status).toBe("unknown");
-    await expect(
-      beginAnalysis(restored, project.chapters[0].id, "fixture"),
-    ).rejects.toThrow("上次请求中断");
+    expect(
+      await refused(beginAnalysis(restored, project.chapters[0].id, "fixture")),
+    ).toBeInstanceOf(RepeatAttemptError);
     const retried = await beginAnalysis(
       restored,
       project.chapters[0].id,
@@ -207,9 +219,9 @@ describe("bounded subscription attempts and portable production records", () => 
         undefined,
         true,
       );
-      await expect(beginAnalysis(begun.project, ch, "fixture")).rejects.toThrow(
-        "正在运行",
-      );
+      expect(
+        await refused(beginAnalysis(begun.project, ch, "fixture")),
+      ).toBeInstanceOf(BudgetError);
       current = finishAnalysis(
         begun.project,
         begun.task.id,
@@ -217,13 +229,14 @@ describe("bounded subscription attempts and portable production records", () => 
         "fixture",
       );
     }
-    await expect(
-      beginAnalysis(current, ch, "fixture", undefined, true),
-    ).rejects.toThrow("3 次");
+    expect(
+      await refused(beginAnalysis(current, ch, "fixture", undefined, true)),
+    ).toBeInstanceOf(RepeatAttemptError);
     current.production.requestLimit = 3;
-    await expect(
-      beginAnalysis(current, project.chapters[1].id, "fixture"),
-    ).rejects.toThrow("本书请求上限");
+    expect(
+      await refused(beginAnalysis(current, project.chapters[1].id, "fixture")),
+    ).toBeInstanceOf(BudgetError);
+    expect(current.production.tasks).toHaveLength(3);
   });
   it("round-trips evidence, model attempts and art choices without credentials, and migrates v2", async () => {
     const { workspace, task } = await analysed();
@@ -252,26 +265,27 @@ describe("bounded subscription attempts and portable production records", () => 
     ).not.toHaveProperty("authToken");
   });
   it("keeps unknown quota unknown and never converts subscription limits into money", () => {
-    expect(usageLabel()).toBe("订阅额度未知");
-    expect(
-      usageLabel({
-        executable: "fixture",
-        accountType: "chatgpt",
-        models: [],
-        advertisedImageGeneration: true,
-        rateLimits: [
-          {
-            name: null,
-            primary: {
-              usedPercent: null,
-              windowDurationMins: 300,
-              resetsAt: null,
-            },
-            secondary: null,
-          },
-        ],
-      }),
-    ).toBe("5 小时额度未知");
+    const window = (usedPercent: number | null) => ({
+      executable: "fixture",
+      accountType: "chatgpt",
+      models: [],
+      advertisedImageGeneration: true,
+      rateLimits: [
+        {
+          name: null,
+          primary: { usedPercent, windowDurationMins: 300, resetsAt: null },
+          secondary: null,
+        },
+      ],
+    });
+    const money = /[$¥€£]|元|美元|USD/;
+    for (const label of [usageLabel(), usageLabel(window(null))]) {
+      expect(label).not.toMatch(/\d+\s*%/);
+      expect(label).not.toMatch(money);
+    }
+    const known = usageLabel(window(30));
+    expect(known).toMatch(/70\s*%/);
+    expect(known).not.toMatch(money);
   });
 });
 
@@ -287,13 +301,15 @@ it("confirming current-range candidates reuses the same analysis fingerprint", a
     workspace.project.chapters[0].id,
   );
   expect(input.inputHash).toBe(task.inputHash);
-  await expect(
-    beginAnalysis(
-      workspace.project,
-      workspace.project.chapters[0].id,
-      "fixture-model",
+  expect(
+    await refused(
+      beginAnalysis(
+        workspace.project,
+        workspace.project.chapters[0].id,
+        "fixture-model",
+      ),
     ),
-  ).rejects.toThrow("已分析过");
+  ).toBeInstanceOf(RepeatAttemptError);
 });
 
 it("EPUB excerpts exclude production notes, model records and future facts", async () => {
@@ -305,55 +321,51 @@ it("EPUB excerpts exclude production notes, model records and future facts", asy
     task.boundary,
   );
   const { generateEpub } = await import("../src/core/export");
-  const JSZip = (await import("jszip")).default;
-  const zip = await JSZip.loadAsync(
-    await generateEpub(workspace.project, {
-      chapterIds: [workspace.project.chapters[0].id],
-    }),
+  const p = workspace.project;
+  const epub = await readEpub(
+    await generateEpub(p, { chapterIds: [p.chapters[0].id] }),
   );
-  const readerText = (
-    await Promise.all(
-      Object.values(zip.files)
-        .filter((f) => !f.dir)
-        .map((f) => f.async("string")),
-    )
-  ).join("\n");
-  expect(readerText).toContain("林舟");
-  expect(readerText).not.toContain("测试用隐秘身份");
-  expect(readerText).not.toContain("首领");
-  expect(readerText).not.toContain("fixture-model");
-  expect(readerText).not.toContain(task.requestId);
+  for (const block of p.chapters[0].blocks)
+    expect(epub.text).toContain(block.text);
+  const shipped = await epub.allText();
+  expect(leaks(shipped, laterClauses(p, task.boundary))).toEqual([]);
+  expect(
+    leaks(shipped, [
+      ...p.knowledge.artChoices.map((c) => c.value),
+      ...p.production.tasks.flatMap((t) => [t.model, t.requestId]),
+    ]),
+  ).toEqual([]);
 });
 
 it("rejects in-flight results when uncited supplied context or a prior confirmed fact changes", async () => {
   const { workspace, candidates, task } = await analysed();
   const modified = structuredClone(workspace.project);
   modified.chapters[0].blocks[1].text = "林舟改变了路线。";
-  expect(() =>
+  await refused(() =>
     analysisCandidates(modified, task, {
       facts: [row(task.blockIds[0], task.inputBlocks[0].text)],
     }),
-  ).toThrow("正文已改变");
+  );
   let project = reviewFact(workspace.project, candidates[0].id, "confirmed");
   const next = await beginAnalysis(project, project.chapters[1].id, "fixture");
   expect(next.task.dependencies).toHaveLength(1);
+  const answer = {
+    facts: [
+      row(
+        next.task.blockIds[0],
+        next.task.inputBlocks[0].text,
+        "隐秘组织的首领",
+      ),
+    ],
+  };
+  expect(analysisCandidates(next.project, next.task, answer)).toHaveLength(1);
   project = reviewFact(
     next.project,
     candidates[0].id,
     "confirmed",
     "衣着已校正",
   );
-  expect(() =>
-    analysisCandidates(project, next.task, {
-      facts: [
-        row(
-          next.task.blockIds[0],
-          next.task.inputBlocks[0].text,
-          "隐秘组织的首领",
-        ),
-      ],
-    }),
-  ).toThrow("设定发生变化");
+  await refused(() => analysisCandidates(project, next.task, answer));
 });
 
 it("invalidates later analysis through its recorded facts when uncited context changes", async () => {
@@ -369,19 +381,17 @@ it("invalidates later analysis through its recorded facts when uncited context c
   expect(factsAt(p, begun.task.boundary)).toHaveLength(2);
   p.chapters[0].blocks[1].text = "林舟脱下灰色旧外套。";
   expect(factsAt(p, begun.task.boundary)).toHaveLength(0);
-  expect(() => reviewFact(p, rows[0].id, "confirmed")).toThrow("原文已修改");
+  await refused(() => reviewFact(p, rows[0].id, "confirmed"));
 });
 
 it("checks a long prior-fact chain without recursion and notices a changed root", async () => {
   const { analysisTaskCurrent, knowledgeContext } =
     await import("../src/core/analysis");
   const { newId } = await import("../src/core/model");
-  const w = await importNovel(
+  const w = await importText(
+    "第一章 长途\n" +
+      Array.from({ length: 2500 }, (_, i) => `林舟走了第${i}步。`).join("\n"),
     "长篇.txt",
-    new TextEncoder().encode(
-      "第一章 长途\n" +
-        Array.from({ length: 2500 }, (_, i) => `林舟走了第${i}步。`).join("\n"),
-    ),
   );
   const ch = w.project.chapters[0];
   const begun = await beginAnalysis(

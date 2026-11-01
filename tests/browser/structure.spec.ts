@@ -1,126 +1,112 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect } from "@playwright/test";
+import type { Project } from "../../src/core/model";
+import {
+  pendingCandidates,
+  structureSuggestions,
+} from "../../src/core/structure-review";
+import { calls, desktop, type ModelCall } from "./support/desktop";
+import { savedDraft } from "./support/state";
+import {
+  connectAccount,
+  importNovel,
+  openCreation,
+  openEditor,
+} from "./support/creation";
+import {
+  applyStructure,
+  checkStructure,
+  openStructureCheck,
+  undoByKeyboard,
+} from "./support/structure";
 
-// Stands in for the model: marks one line as a chapter heading and keeps the
-// current role of every other candidate, so the review can be checked offline.
-async function setup(page: Page) {
-  await page.addInitScript(() => {
-    const host = window as unknown as {
-      isTauri: boolean;
-      __TAURI_INTERNALS__: unknown;
-      calls: { command: string; args: Record<string, unknown> }[];
-    };
-    host.isTauri = true;
-    host.calls = [];
-    host.__TAURI_INTERNALS__ = {
-      invoke: async (command: string, args: Record<string, unknown> = {}) => {
-        host.calls.push({ command, args });
-        if (command === "codex_connect")
-          return {
-            executable: "/fixture/codex",
-            accountType: "chatgpt",
-            advertisedImageGeneration: false,
-            rateLimits: null,
-            models: [
-              { id: "main", name: "Main", isDefault: true, efforts: [] },
-            ],
-          };
-        if (command === "codex_analyse") {
-          const prompt = String(args.prompt);
-          const data = JSON.parse(prompt.slice(prompt.indexOf("\n") + 1));
-          return {
-            threadId: "fixture-thread",
-            turnId: "fixture-turn",
-            usage: null,
-            output: {
-              decisions: data.candidates.map(
-                (c: { id: string; line: string; current: string }) => ({
-                  id: c.id,
-                  role: c.line === "港口往事" ? "chapter" : c.current,
-                  reason: c.line === "港口往事" ? "后接正文，独立成章" : "",
-                }),
-              ),
-            },
-          };
-        }
-        throw { code: "failed" };
-      },
-    };
-  });
+// Marks one line as a chapter heading and keeps the current role of every
+// other candidate.
+function model(call: ModelCall, heading: string) {
+  if (call.kind !== "structure") return;
+  return {
+    decisions: call.data.candidates.map(
+      (c: { id: string; line: string; current: string }) => ({
+        id: c.id,
+        role: c.line === heading ? "chapter" : c.current,
+        reason: c.line === heading ? "后接正文，独立成章" : "",
+      }),
+    ),
+  };
 }
+const heading = "港口往事";
 const novel = `《雾港》
 作者：周宁
 
 第一章 开始
 他走过第一座桥。
-港口往事
+${heading}
 那一年雾很大。
 风里
 船都停了。
 第二章 归航
 风停了。`;
+// Every title and paragraph in reading order.
+const reading = (p: Project) =>
+  p.chapters.flatMap((c) => [c.title, ...c.blocks.map((b) => b.text)]);
 
 test("possible headings are checked by the model and applied after confirmation", async ({
   page,
 }) => {
-  await setup(page);
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
-  await page.goto("/");
-  await page.getByLabel("选择小说文件").setInputFiles({
-    name: "雾港.txt",
-    mimeType: "text/plain",
-    buffer: Buffer.from(novel),
-  });
-  await page.getByRole("button", { name: "创作", exact: true }).click();
-  await page.getByLabel("更多操作").click();
-  await page.getByRole("button", { name: "编辑", exact: true }).click();
-  const chapters = page.getByRole("navigation", { name: "书籍章节" });
-  await expect(chapters.locator(".chapter-item")).toHaveCount(3);
+  await desktop(page, model, heading);
+  await importNovel(page, "雾港.txt", novel);
+  const imported = await savedDraft(page);
+  const candidates = pendingCandidates(imported);
+  expect(candidates.map((c) => c.text)).toContain(heading);
+  await openCreation(page);
+  await openEditor(page);
+  await connectAccount(page);
 
-  await page.getByRole("button", { name: "2 行可能是标题" }).click();
-  const dialog = page.getByRole("dialog", { name: "检查章节结构" });
-  await expect(dialog.getByRole("status")).toHaveText(
-    "有 2 处可能的标题待检查。",
+  await openStructureCheck(page);
+  await checkStructure(page);
+  // The request carries the possible headings, not the rest of the book.
+  const [request] = (await calls(page, "codex_analyse")).filter(
+    (c) => c.kind === "structure",
   );
-  await dialog.getByRole("button", { name: "连接 ChatGPT" }).click();
-  const account = page.getByRole("dialog", { name: "账户与模型" });
-  await account
-    .getByRole("button", { name: "连接 ChatGPT", exact: true })
-    .click();
-  await account.getByRole("button", { name: "关闭" }).click();
-  await dialog.getByRole("button", { name: "开始检查" }).click();
-  await expect(dialog.getByRole("status")).toHaveText(
-    "检查完成，有 1 处建议调整。",
+  expect(
+    request.data.candidates.map((c: { line: string }) => c.line).sort(),
+  ).toEqual(candidates.map((c) => c.text).sort());
+  expect(JSON.stringify(request.data)).not.toContain(
+    imported.chapters.at(-1)!.blocks.at(-1)!.text,
   );
-  const suggestion = dialog.getByRole("listitem");
-  await expect(suggestion).toHaveCount(1);
-  await expect(suggestion).toContainText("港口往事");
-  await expect(suggestion).toContainText("正文段落 → 章节标题");
-  await expect(suggestion).toContainText("第一章 开始 · 后接正文，独立成章");
+  // Nothing changes until the suggestion is applied.
+  const checked = await savedDraft(
+    page,
+    (p) => structureSuggestions(p).length > 0,
+  );
+  expect(structureSuggestions(checked).map((s) => s.text)).toEqual([heading]);
+  expect(checked.chapters).toEqual(imported.chapters);
 
-  const prompt = await page.evaluate(
-    () =>
-      (
-        window as unknown as {
-          calls: { command: string; args: { prompt?: string } }[];
-        }
-      ).calls.find((c) => c.command === "codex_analyse")!.args.prompt!,
+  await applyStructure(page);
+  const applied = await savedDraft(
+    page,
+    (p) => p.chapters.length === imported.chapters.length + 1,
   );
-  expect(prompt).toContain("港口往事");
-  expect(prompt).not.toContain("风停了。");
+  expect(applied.chapters.map((c) => c.title)).toContain(heading);
+  expect(reading(applied)).toEqual(reading(imported));
+  // The other line was judged as prose; no line is left to check.
+  expect(
+    pendingCandidates(applied).filter((c) => c.current === "body"),
+  ).toEqual([]);
+  expect(structureSuggestions(applied)).toEqual([]);
 
-  await page.screenshot({ path: "output/playwright/structure-review.png" });
-  await dialog.getByRole("button", { name: "应用 1 处调整" }).click();
-  await expect(dialog).toHaveCount(0);
-  await expect(chapters.locator(".chapter-item")).toHaveCount(4);
-  await expect(chapters.getByText("港口往事")).toBeVisible();
-  // The other line was judged as prose; nothing is left to check.
-  await expect(page.locator(".structure-notice")).toHaveCount(0);
-
-  await page.keyboard.press("ControlOrMeta+z");
-  await expect(chapters.locator(".chapter-item")).toHaveCount(3);
-  await expect(page.locator(".structure-notice")).toHaveText(
-    "1 处结构建议待确认",
+  // Undo restores the chapters and offers the suggestion again without a new
+  // request.
+  await undoByKeyboard(page);
+  const undone = await savedDraft(
+    page,
+    (p) => p.chapters.length === imported.chapters.length,
   );
+  expect(undone.chapters).toEqual(imported.chapters);
+  expect(structureSuggestions(undone).map((s) => s.text)).toEqual([heading]);
+  expect(
+    (await calls(page, "codex_analyse")).filter((c) => c.kind === "structure"),
+  ).toHaveLength(1);
   expect(errors).toEqual([]);
 });

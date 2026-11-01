@@ -4,25 +4,40 @@ import { expect, it, vi } from "vitest";
 import Creation from "../src/components/Creation";
 import { importNovel } from "../src/core/import";
 import type { CreationRecord } from "../src/core/creation-schema";
-import type { ImageAsset } from "../src/core/media-schema";
+import type { ContentPosition, ImageAsset } from "../src/core/media-schema";
 import type { CodexConnection } from "../src/platform/codex";
+import type { CreationOptions } from "../src/platform/creation";
+
+// The redo action of each waiting candidate, found by its visible label.
+const redoButtons = (container: HTMLElement) =>
+  [...container.querySelectorAll("button")].filter(
+    (b) => b.textContent === "重新生成",
+  );
 
 it("检查未完成的候选图片点击重新生成时继续检查，不请求新图片", async () => {
   const w = await importNovel(
     "雨舟.txt",
-    new TextEncoder().encode("第一章 初见\n林舟穿着灰色旧外套。"),
+    new TextEncoder().encode(
+      "第一章 初见\n林舟穿着灰色旧外套。\n林舟走进码头。\n码头上下着雨。",
+    ),
   );
   const chapter = w.project.chapters[0];
-  const boundary = {
+  const at = (i: number): ContentPosition => ({
     chapterId: chapter.id,
-    blockId: chapter.blocks[0].id,
-    edge: "after" as const,
-  };
-  const candidate = (criticId: string | null) => {
+    blockId: chapter.blocks[i].id,
+    edge: "after",
+  });
+  // Each candidate sits at its own boundary so a run can be traced back to it.
+  const candidate = (
+    boundary: ContentPosition,
+    model: string,
+    criticId: string | null,
+    byteLength = 100,
+  ) => {
     const paint = {
       id: crypto.randomUUID(),
       role: "paint",
-      model: "image-a",
+      model,
       status: "completed",
       boundary,
       label: "",
@@ -33,7 +48,7 @@ it("检查未完成的候选图片点击重新生成时继续检查，不请求�
       name: "插图",
       mime: "image/png",
       sha256: "a".repeat(64),
-      byteLength: 100,
+      byteLength,
       width: 1,
       height: 1,
       role: "illustration",
@@ -45,19 +60,22 @@ it("检查未完成的候选图片点击重新生成时继续检查，不请求�
       license: "",
       creation: { recordId: paint.id, criticId },
     } as ImageAsset;
-    return { paint, asset };
+    return { paint, asset, boundary };
   };
-  const checked = candidate(crypto.randomUUID()),
-    unchecked = candidate(null);
-  w.project.creation.records = [checked.paint, unchecked.paint];
-  w.project.assets = [checked.asset, unchecked.asset];
+  const checked = candidate(at(0), "image-a", crypto.randomUUID()),
+    unchecked = candidate(at(1), "image-b", null),
+    // Too large to send back for checking, so it is generated again.
+    oversized = candidate(at(2), "image-c", null, 7 * 1024 * 1024);
+  const all = [checked, unchecked, oversized];
+  w.project.creation.records = all.map((c) => c.paint);
+  w.project.assets = all.map((c) => c.asset);
   (
     globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }
   ).IS_REACT_ACT_ENVIRONMENT = true;
   const container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);
-  const onRun = vi.fn();
+  const onRun = vi.fn<(options: CreationOptions) => void>();
   const noop = () => undefined;
   localStorage.setItem("bookloom-creation-tab", "illustrations");
   try {
@@ -91,23 +109,25 @@ it("检查未完成的候选图片点击重新生成时继续检查，不请求�
         />,
       ),
     );
-    const buttons = [...container.querySelectorAll("button")].filter(
-      (b) => b.textContent === "重新生成",
-    );
-    expect(buttons).toHaveLength(2);
-    await act(async () => {
-      buttons[0].click();
-      buttons[1].click();
-    });
-    expect(onRun.mock.calls[0][0]).toMatchObject({
-      boundaries: [boundary],
-      redoAssetId: checked.asset.id,
-    });
-    expect(onRun.mock.calls[1][0].redoAssetId).toBeUndefined();
-    expect(onRun.mock.calls[1][0]).toMatchObject({
-      boundaries: [boundary],
-      imageModel: "image-a",
-    });
+    const buttons = redoButtons(container);
+    expect(buttons).toHaveLength(all.length);
+    await act(async () => buttons.forEach((b) => b.click()));
+    expect(onRun).toHaveBeenCalledTimes(all.length);
+    const runFor = (c: (typeof all)[number]) => {
+      const found = onRun.mock.calls.filter(
+        ([o]) => o.boundaries[0]?.blockId === c.boundary.blockId,
+      );
+      expect(found).toHaveLength(1);
+      expect(found[0][0].boundaries).toEqual([c.boundary]);
+      return found[0][0];
+    };
+    // A checked image is replaced: the redo names the asset to replace.
+    expect(runFor(checked).redoAssetId).toBe(checked.asset.id);
+    // An image whose check never ran goes back through the same image model
+    // without redo, so the run checks it instead of requesting another one.
+    expect(runFor(unchecked).redoAssetId).toBeUndefined();
+    expect(runFor(unchecked).imageModel).toBe(unchecked.paint.model);
+    expect(runFor(oversized).redoAssetId).toBe(oversized.asset.id);
   } finally {
     await act(async () => root.unmount());
     container.remove();

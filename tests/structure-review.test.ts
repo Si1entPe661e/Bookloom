@@ -13,7 +13,15 @@ import {
   structureSuggestions,
   type StructureDecision,
 } from "../src/core/structure-review";
-import { runStructureReview } from "../src/platform/structure";
+import {
+  runStructureReview,
+  type StructureHooks,
+} from "../src/platform/structure";
+import { MAX_STRUCTURE_CANDIDATES } from "../src/core/structure-schema";
+import { ModelError } from "../src/platform/codex";
+import { CreationStop } from "../src/core/creation";
+import { promptData } from "./support/model";
+import { refused } from "./support/rules";
 
 // A flat TXT without indentation: the file's layout cannot tell headings from
 // prose, so these lines are left to the review.
@@ -56,6 +64,63 @@ const decide = (
 const outline = (p: Project) =>
   p.chapters.map((c) => [c.volume, c.title, c.blocks.map((b) => b.text)]);
 
+type Answer = (data: any) => unknown;
+// A workspace with review hooks; the model answers from the request's data.
+function reviewing(w: Workspace, answer: Answer) {
+  const state = { w, persisted: [] as Workspace[] };
+  const analyse = vi.fn(
+    async (requestId: string, _model: string, prompt: string) => {
+      const record = state.w.project.creation.records.find(
+        (r) => r.requestId === requestId,
+      );
+      // A request is only sent once its record is saved as running.
+      expect(record?.status).toBe("running");
+      expect(
+        state.persisted.some((saved) =>
+          saved.project.creation.records.some((r) => r.id === record!.id),
+        ),
+      ).toBe(true);
+      return {
+        threadId: "t",
+        turnId: "u",
+        usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 },
+        output: answer(promptData(prompt)),
+      };
+    },
+  );
+  const hooks: StructureHooks = {
+    get: () => state.w,
+    set: (next) => {
+      state.w = next;
+    },
+    persist: async (next) => {
+      state.persisted.push(next);
+    },
+    registered: () => {},
+    cancelled: () => false,
+    analyse,
+  };
+  return { state, hooks, analyse };
+}
+const keep: Answer = (data) => ({
+  decisions: data.candidates.map((c: { id: string; current: string }) => ({
+    id: c.id,
+    role: c.current,
+    reason: "保持不变",
+  })),
+});
+// Every line of text a structure request shows the model.
+const sentLines = (data: any): string[] => [
+  ...data.chapterTitles,
+  ...data.volumes,
+  ...data.candidates.flatMap((c: any) => [
+    c.line,
+    c.chapter,
+    ...c.before.map((l: any) => l.line),
+    ...c.after.map((l: any) => l.line),
+  ]),
+];
+
 describe("structure review candidates", () => {
   it("offers short unsplit lines and unnumbered chapters, not title lines or numbered chapters", async () => {
     const { project } = await imported();
@@ -69,64 +134,148 @@ describe("structure review candidates", () => {
       ["码头", "body"],
       ["番外 余音", "chapter"],
     ]);
-    expect(project.importWarnings).toContain(
-      "有 5 行可能是标题，已按正文导入，可在书籍结构中检查。",
-    );
+    // Import reports the unsplit lines so the user knows to review them.
+    expect(project.importWarnings.length).toBeGreaterThan(0);
   });
 });
 
 describe("structure review request", () => {
   it("sends only candidate lines with context, saves the bound result and reuses it", async () => {
-    let w = await imported();
-    const persisted: Workspace[] = [];
-    const analyse = vi.fn(
-      async (_id: string, _model: string, prompt: string) => {
-        const data = JSON.parse(prompt.slice(prompt.indexOf("\n") + 1));
-        return {
-          threadId: "t",
-          turnId: "u",
-          usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 },
-          output: {
-            decisions: data.candidates.map(
-              (c: { id: string; line: string; current: string }) => ({
-                id: c.id,
-                role: c.line === "港口往事" ? "chapter" : c.current,
-                reason: c.line === "港口往事" ? "独立成章的小标题" : "保持不变",
-              }),
-            ),
-          },
-        };
-      },
-    );
-    const hooks = {
-      get: () => w,
-      set: (next: Workspace) => {
-        w = next;
-      },
-      persist: async (next: Workspace) => {
-        persisted.push(next);
-      },
-      registered: () => {},
-      cancelled: () => false,
-      analyse,
-    };
+    const { state, hooks, analyse } = reviewing(await imported(), (data) => ({
+      decisions: data.candidates.map(
+        (c: { id: string; line: string; current: string }) => ({
+          id: c.id,
+          role: c.line === "港口往事" ? "chapter" : c.current,
+          reason: c.line === "港口往事" ? "独立成章的小标题" : "保持不变",
+        }),
+      ),
+    }));
+    const before = structuredClone(state.w.project.chapters);
+    const candidates = structureCandidates(state.w.project);
     const record = await runStructureReview("main", hooks);
     expect(analyse).toHaveBeenCalledTimes(1);
     const prompt = analyse.mock.calls[0][2];
-    expect(prompt).toContain("港口往事");
-    expect(prompt).toContain("那一年雾很大。");
-    // The request carries the candidates and their neighbours, not the whole book.
-    expect(prompt).not.toContain("潮水退去。");
-    expect(persisted[0].project.creation.records[0].status).toBe("running");
+    const data = promptData(prompt);
+    expect(data.candidates.map((c: { line: string }) => c.line)).toEqual(
+      candidates.map((c) => c.text),
+    );
+    const harbour = data.candidates.find(
+      (c: { line: string }) => c.line === "港口往事",
+    );
+    expect(harbour.after.map((l: { line: string }) => l.line)).toContain(
+      "那一年雾很大。",
+    );
+    // Paragraphs that are neither candidates nor next to one stay out of it.
+    const sent = new Set(sentLines(data).map((line) => line.trim()));
+    const unsent = state.w.project.chapters
+      .flatMap((c) => c.blocks.map((b) => b.text.trim()))
+      .filter((text) => !sent.has(text));
+    expect(unsent.length).toBeGreaterThan(0);
+    for (const text of unsent) expect(prompt).not.toContain(text);
+
     expect(record?.status).toBe("completed");
-    const suggestions = structureSuggestions(w.project);
+    const suggestions = structureSuggestions(state.w.project);
     expect(suggestions.map((s) => [s.text, s.role, s.reason])).toEqual([
       ["港口往事", "chapter", "独立成章的小标题"],
     ]);
+    // The review only suggests; the chapters change when the user applies it.
+    expect(state.w.project.chapters).toEqual(before);
     // Lines the model has already judged are not sent again.
-    expect(pendingCandidates(w.project)).toEqual([]);
+    expect(pendingCandidates(state.w.project)).toEqual([]);
     expect(await runStructureReview("main", hooks)).toBeNull();
     expect(analyse).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends at most the request limit of lines and leaves the rest for the next review", async () => {
+    const lines = ["第一章 开始"];
+    for (let i = 0; i < MAX_STRUCTURE_CANDIDATES + 20; i++)
+      lines.push(`地名${i}`, `他走过第${i}座桥。`);
+    const { state, hooks, analyse } = reviewing(
+      await importNovel("长.txt", new TextEncoder().encode(lines.join("\n"))),
+      keep,
+    );
+    const total = pendingCandidates(state.w.project).length;
+    expect(total).toBeGreaterThan(MAX_STRUCTURE_CANDIDATES);
+    await runStructureReview("main", hooks);
+    expect(promptData(analyse.mock.calls[0][2]).candidates).toHaveLength(
+      MAX_STRUCTURE_CANDIDATES,
+    );
+    expect(pendingCandidates(state.w.project)).toHaveLength(
+      total - MAX_STRUCTURE_CANDIDATES,
+    );
+    await runStructureReview("main", hooks);
+    expect(analyse).toHaveBeenCalledTimes(2);
+    expect(pendingCandidates(state.w.project)).toEqual([]);
+  });
+
+  it("rejects an answer that does not match the schema and suggests nothing", async () => {
+    for (const answer of [
+      () => ({ decisions: [{ id: "k0", role: "prologue", reason: "x" }] }),
+      () => ({ decisions: [{ id: "k0", role: "chapter" }] }),
+      () => ({ decisions: [], extra: true }),
+      () => "not json",
+    ]) {
+      const { state, hooks } = reviewing(await imported(), answer);
+      const before = structuredClone(state.w.project.chapters);
+      const error = await refused(runStructureReview("main", hooks));
+      expect(error).toBeInstanceOf(ModelError);
+      expect(state.w.project.creation.records.map((r) => r.status)).toEqual([
+        "failed",
+      ]);
+      expect(structureSuggestions(state.w.project)).toEqual([]);
+      expect(pendingCandidates(state.w.project)).toEqual(
+        structureCandidates(state.w.project),
+      );
+      expect(state.w.project.chapters).toEqual(before);
+    }
+  });
+
+  it("drops decisions for unknown or repeated ids and role changes the rule does not allow", async () => {
+    const { state, hooks } = reviewing(await imported(), (data) => {
+      const index = (line: string) =>
+        data.candidates.find((c: { line: string }) => c.line === line).id;
+      return {
+        decisions: [
+          { id: index("港口往事"), role: "chapter", reason: "小标题" },
+          { id: index("港口往事"), role: "volume", reason: "重复" },
+          { id: "k999", role: "chapter", reason: "不存在" },
+          // A numbered chapter's title may become text or a section, not a part.
+          { id: index("番外 余音"), role: "part", reason: "不允许" },
+        ],
+      };
+    });
+    await runStructureReview("main", hooks);
+    expect(
+      structureSuggestions(state.w.project).map((s) => [s.text, s.role]),
+    ).toEqual([["港口往事", "chapter"]]);
+  });
+
+  it("sends nothing once cancelled, and writes nothing into another book opened meanwhile", async () => {
+    const cancelled = reviewing(await imported(), keep);
+    cancelled.hooks.cancelled = () => true;
+    await refused(runStructureReview("main", cancelled.hooks));
+    expect(cancelled.analyse).not.toHaveBeenCalled();
+    expect(
+      cancelled.state.w.project.creation.records.map((r) => r.status),
+    ).toEqual(["cancelled"]);
+
+    const switched = reviewing(await imported(), keep);
+    const other = await imported();
+    switched.hooks.registered = () => {
+      switched.state.w = other;
+    };
+    switched.hooks.analyse = vi.fn(
+      async (_id: string, _m: string, prompt: string) => ({
+        threadId: "t",
+        turnId: "u",
+        usage: null,
+        output: keep(promptData(prompt)),
+      }),
+    );
+    const error = await refused(runStructureReview("main", switched.hooks));
+    expect(error).toBeInstanceOf(CreationStop);
+    expect(switched.state.w).toBe(other);
+    expect(other.project.creation.records).toEqual([]);
   });
 });
 
@@ -163,7 +312,8 @@ describe("applying structure changes", () => {
         expect(book.slice(block.source.start, block.source.end)).toBe(
           block.sourceText,
         );
-    expect(next.revisions.at(-1)!.label).toBe("调整章节结构");
+    // Applying is one undoable revision.
+    expect(next.revisions).toHaveLength(project.revisions.length + 1);
     // The original project is unchanged until the user applies the review.
     expect(project.chapters).toHaveLength(5);
   });

@@ -1,6 +1,14 @@
-import { expect, type FrameLocator, type Page } from "@playwright/test";
+import type { Page } from "@playwright/test";
 import JSZip from "jszip";
 import { png } from "../fixtures/image";
+import {
+  chooseNovel,
+  frameWith,
+  readerReady,
+  readingStateOf,
+} from "./support/reader";
+
+export { frameWith, runningHead, selectText } from "./support/reader";
 
 export async function importBook(
   page: Page,
@@ -8,60 +16,20 @@ export async function importBook(
   data: string | Uint8Array,
   first = true,
 ) {
-  if (first) {
-    await page.goto("/");
-    await expect(
-      page.getByRole("button", { name: "导入小说", exact: true }).first(),
-    ).toBeEnabled();
-  }
-  await page.getByLabel("选择小说文件", { exact: true }).setInputFiles({
-    name,
-    mimeType: name.endsWith(".epub") ? "application/epub+zip" : "text/plain",
-    buffer: Buffer.from(data),
-  });
+  await chooseNovel(
+    page,
+    {
+      name,
+      mimeType: name.endsWith(".epub") ? "application/epub+zip" : "text/plain",
+      buffer: Buffer.from(data),
+    },
+    first,
+  );
   await bookShown(page);
 }
 
 // The reader is mounted and foliate-js has drawn the first page.
-export async function bookShown(page: Page, timeout = 30_000) {
-  await expect(page.locator(".reader-root")).toBeVisible({ timeout });
-  await expect(page.locator("foliate-view iframe").first()).toBeAttached({
-    timeout,
-  });
-  await expect(page.locator(".reader-opening")).toHaveCount(0, { timeout });
-}
-
-export const runningHead = (page: Page) =>
-  page.locator(".reader-running-head > span");
-
-// The book page that currently contains the given text.
-export async function frameWith(
-  page: Page,
-  text: string,
-  frames = page.locator("foliate-view iframe"),
-) {
-  let found = -1;
-  await expect
-    .poll(
-      async () => {
-        const count = await frames.count();
-        for (let i = 0; i < count; i++) {
-          const body =
-            (await frames
-              .nth(i)
-              .contentFrame()
-              .locator("body")
-              .textContent()
-              .catch(() => "")) || "";
-          if (body.includes(text)) return (found = i);
-        }
-        return -1;
-      },
-      { timeout: 15_000 },
-    )
-    .toBeGreaterThanOrEqual(0);
-  return frames.nth(found).contentFrame();
-}
+export const bookShown = readerReady;
 
 // The book pages in the 创作 and editor previews.
 export const previewFrames = (page: Page) =>
@@ -88,34 +56,14 @@ export async function previewTexts(page: Page, selector: string) {
 export const previewCount = async (page: Page, selector: string) =>
   (await previewTexts(page, selector)).length;
 
-// Selects text inside a book page the way a pointer drag ends.
-export async function selectText(frame: FrameLocator, text: string) {
-  await frame.locator("body").evaluate((body, text) => {
-    const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
-    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-      const index = node.nodeValue!.indexOf(text);
-      if (index < 0) continue;
-      const range = document.createRange();
-      range.setStart(node, index);
-      range.setEnd(node, index + text.length);
-      const selection = getSelection()!;
-      selection.removeAllRanges();
-      selection.addRange(range);
-      document.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
-      return;
-    }
-    throw new Error(`Text not found: ${text}`);
-  }, text);
-}
+// The saved reading state of the first book that has one.
+export const readingState = (page: Page) => readingStateOf(page);
 
-export async function readingState(page: Page) {
-  return page.evaluate(() => {
-    const key = Object.keys(localStorage).find((k) =>
-      k.startsWith("bookloom-reading:"),
-    );
-    return key ? JSON.parse(localStorage.getItem(key)!) : undefined;
-  });
-}
+// The colours the published EPUB's own stylesheet gives its title and lead.
+export const styledEpubColors = {
+  title: "rgb(160, 32, 32)",
+  lead: "rgb(20, 80, 140)",
+};
 
 // A small published EPUB with its own stylesheet, an illustration, a cover,
 // a footnote and EPUB 3 navigation.
@@ -136,7 +84,7 @@ export async function styledEpub() {
   );
   zip.file(
     "OEBPS/Styles/book.css",
-    "h1.title { color: rgb(160, 32, 32); text-align: center; } p.lead { color: rgb(20, 80, 140); } img.map { width: 80%; }",
+    `h1.title { color: ${styledEpubColors.title}; text-align: center; } p.lead { color: ${styledEpubColors.lead}; } img.map { width: 80%; }`,
   );
   zip.file("OEBPS/Images/cover.png", png);
   zip.file("OEBPS/Images/map.png", png);

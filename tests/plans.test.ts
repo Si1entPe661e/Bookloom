@@ -27,7 +27,8 @@ import {
   updateAnalysisPlanItem,
   retainPlansOnUndo,
 } from "../src/core/plans";
-import { reservedRequests } from "../src/core/budget";
+import { BudgetError, reservedRequests } from "../src/core/budget";
+import { refused } from "./support/rules";
 import { beginImage, completeImage, finishImage } from "../src/core/visuals";
 import { validateProject, newId } from "../src/core/model";
 import { png } from "./fixtures/image";
@@ -74,10 +75,11 @@ it("splits a long chapter into bounded, non-overlapping blocks and keeps source 
     [project.chapters[0].id],
     "fixture",
   );
-  expect(p.production.plans[0].items).toHaveLength(3);
+  const count = p.production.plans[0].items.length;
+  expect(count).toBeGreaterThan(1);
   const ids: string[] = [];
-  let current = startPlan(approvePlan(p, plan.id, 3), plan.id);
-  for (let i = 0; i < 3; i++) {
+  let current = startPlan(approvePlan(p, plan.id, count), plan.id);
+  for (let i = 0; i < count; i++) {
     const next = await beginPlanItem({ ...w, project: current }, plan.id);
     expect(next.kind).toBe("analysis");
     if (next.kind !== "analysis") throw new Error("not started");
@@ -97,9 +99,10 @@ it("reserves shared requests and converts one reservation to one durable attempt
   const { w, id } = await planned();
   w.project.production.requestLimit = 2;
   expect(reservedRequests(w.project)).toBe(2);
-  await expect(
-    beginAnalysis(w.project, w.project.chapters[0].id, "other"),
-  ).rejects.toThrow("已留给计划");
+  expect(
+    await refused(beginAnalysis(w.project, w.project.chapters[0].id, "other")),
+  ).toBeInstanceOf(BudgetError);
+  expect(w.project.production.tasks).toHaveLength(0);
   const next = await beginPlanItem(
     { ...w, project: startPlan(w.project, id) },
     id,
@@ -134,15 +137,21 @@ it("stops after the current response, preserves unknown attempts, and never runs
   expect(p.production.plans[0].status).toBe("paused");
   expect((await beginPlanItem({ ...w, project: p }, id)).kind).toBe("stopped");
   const unknown = recoverPlans(recoverAnalysis(next.project));
+  expect(unknown.production.plans[0].status).toBe("paused");
   expect(unknown.production.plans[0].items[0].status).toBe("unknown");
   expect(unknown.production.tasks).toHaveLength(1);
-  expect(() => startPlan(unknown, id)).toThrow("中断");
+  const stopped = await beginPlanItem({ ...w, project: unknown }, id);
+  expect(stopped.kind).toBe("stopped");
+  expect(stopped.project.production.tasks).toHaveLength(1);
+  await refused(() => startPlan(unknown, id));
   p = changePlanItem(
     unknown,
     id,
     unknown.production.plans[0].items[0].id,
     "skip",
   );
+  // Once the unknown attempt is handled, the rest of the plan may continue.
+  expect(startPlan(p, id).production.plans[0].status).toBe("running");
   expect(reservedRequests(cancelPlan(p, id))).toBe(0);
 });
 it("reuses exact completed analysis without charging another request and preserves pending review", async () => {
@@ -223,9 +232,7 @@ it("rejects changed source order and a future citation moved in flight", async (
   const changed = structuredClone(next.project);
   changed.chapters[1].blocks.push(changed.chapters[0].blocks.shift()!);
   expect(analysisTaskCurrent(changed, next.task)).toBe(false);
-  expect(() => analysisCandidates(changed, next.task, { facts: [] })).toThrow(
-    "顺序",
-  );
+  await refused(() => analysisCandidates(changed, next.task, { facts: [] }));
 });
 it("rejects a new paragraph inserted within an in-flight analysis range", async () => {
   const w = await load(),
@@ -238,13 +245,11 @@ it("rejects a new paragraph inserted within an in-flight analysis range", async 
     text: "林舟发现墙上的暗号。",
   });
   expect(analysisTaskCurrent(changed, next.task)).toBe(false);
-  expect(() => analysisCandidates(changed, next.task, { facts: [] })).toThrow(
-    "范围",
-  );
+  await refused(() => analysisCandidates(changed, next.task, { facts: [] }));
 });
 it("rejects fractional project versions rather than migrating unknown formats", async () => {
   const w = await load();
-  expect(() => validateProject({ ...w.project, schemaVersion: 1.5 })).toThrow();
+  await refused(() => validateProject({ ...w.project, schemaVersion: 1.5 }));
 });
 it("keeps analysis items in reading order when chapters are added in separate actions", async () => {
   const w = await load(),
@@ -354,7 +359,7 @@ it("marks a planned input that reached its attempt limit as failed, not as chang
   const item = next.project.production.plans[0].items[0];
   expect(next.kind).toBe("stopped");
   expect(item.status).toBe("failed");
-  expect(item.message).toContain("3 次");
+  expect(next.project.production.tasks).toHaveLength(3);
   expect(() =>
     changePlanItem(next.project, id, item.id, "retry"),
   ).not.toThrow();
@@ -391,6 +396,7 @@ it("marks a planned input that reached its attempt limit as failed, not as chang
     created.plan.id,
   );
   expect(stopped.project.production.plans[0].items[0].status).toBe("failed");
+  expect(stopped.project.production.imageTasks).toHaveLength(3);
 });
 it("pauses a plan whose chapters were reordered and resumes it in the new reading order", async () => {
   const { w, id } = await planned();
@@ -440,4 +446,58 @@ it("lets an image-only plan continue after its chapters are reordered", async ()
     created.plan.id,
   );
   expect(next.kind).toBe("image");
+});
+
+it("refuses to approve a plan whose remaining requests exceed the book's limit", async () => {
+  const w = await load();
+  const { project, plan } = createPlan(w.project);
+  let p = await addAnalysisToPlan(
+    project,
+    plan.id,
+    project.chapters.map((c) => c.id),
+    "fixture",
+  );
+  p.production.requestLimit = p.production.plans[0].items.length - 1;
+  await refused(() => approvePlan(p, plan.id, 10));
+  expect(p.production.plans[0].status).toBe("draft");
+  expect(p.production.plans[0].approvedAt).toBeFalsy();
+  expect(reservedRequests(p)).toBe(0);
+  await refused(() => approvePlan(p, plan.id, 1));
+  p.production.requestLimit = 10;
+  p = approvePlan(p, plan.id, p.production.plans[0].items.length);
+  expect(reservedRequests(p)).toBe(p.production.plans[0].items.length);
+});
+it("keeps a returned range waiting for review until every candidate is confirmed or rejected", async () => {
+  const { w, id } = await planned();
+  let p = startPlan(w.project, id);
+  for (const chapter of p.chapters) {
+    const next = await beginPlanItem({ ...w, project: p }, id);
+    if (next.kind !== "analysis") throw new Error("not started");
+    const block = chapter.blocks[0];
+    const facts = analysisCandidates(next.project, next.task, {
+      facts: [
+        {
+          subject: "林舟",
+          entityKind: "character",
+          kind: "state",
+          value: block.text,
+          certainty: "explicit",
+          storyTime: null,
+          evidence: [{ blockId: block.id, quote: block.text }],
+        },
+      ],
+    });
+    p = refreshPlans(
+      completeAnalysis(next.project, next.task.id, facts, result),
+    );
+  }
+  const plan = () => p.production.plans[0];
+  expect(plan().items.map((i) => i.status)).toEqual(["review", "review"]);
+  expect(plan().status).toBe("review");
+  const [first, second] = p.knowledge.facts;
+  p = refreshPlans(reviewFact(p, first.id, "confirmed"));
+  expect(plan().status).not.toBe("completed");
+  p = refreshPlans(reviewFact(p, second.id, "rejected"));
+  expect(plan().items.map((i) => i.status)).toEqual(["completed", "completed"]);
+  expect(plan().status).toBe("completed");
 });

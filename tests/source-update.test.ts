@@ -1,6 +1,7 @@
 import { projectSchema } from "../src/core/model";
 import { expect, it } from "vitest";
 import JSZip from "jszip";
+import { createHash } from "node:crypto";
 import { importNovel } from "../src/core/import";
 import {
   applySourceComparison,
@@ -23,7 +24,10 @@ import {
 } from "../src/core/visuals";
 import { addAnalysisToPlan, createPlan } from "../src/core/plans";
 import { generateEpub } from "../src/core/export";
+import { analysisTaskCurrent } from "../src/core/plans";
 import { png } from "./fixtures/image";
+import { refused } from "./support/rules";
+import { readEpub } from "./support/epub";
 
 const raw =
   "第一章 初见\n林舟穿着灰色旧外套。\n林舟走进码头。\n第二章 后来\n林舟在雨中等船。";
@@ -31,9 +35,15 @@ const load = (text = raw, name = "雨舟.txt") =>
   importNovel(name, new TextEncoder().encode(text));
 const selections = (preview: Awaited<ReturnType<typeof compareSource>>) =>
   preview.changes.filter((c) => c.selected).map((c) => c.id);
+const texts = (chapter: { blocks: { text: string }[] }) =>
+  chapter.blocks.map((b) => b.text);
+const sha256 = (bytes: Uint8Array) =>
+  createHash("sha256").update(bytes).digest("hex");
+const result = { threadId: "fixture", turnId: "turn", usage: null };
 it("appends chapters with stable old positions, preserving local text and book design", async () => {
   const w = await load();
-  w.project.chapters[0].blocks[0].text = "林舟穿着手工修正的旧外套。";
+  const edited = "林舟穿着手工修正的旧外套。";
+  w.project.chapters[0].blocks[0].text = edited;
   w.project.typography.fontSize = 22;
   w.project.author = "保留的作者";
   const next = await load(raw + "\n第三章 渡河\n林舟登上木船。");
@@ -44,8 +54,9 @@ it("appends chapters with stable old positions, preserving local text and book d
   expect(applied.workspace.project.chapters[0].blocks[0].id).toBe(
     w.project.chapters[0].blocks[0].id,
   );
-  expect(applied.workspace.project.chapters[0].blocks[0].text).toContain(
-    "手工修正",
+  expect(applied.workspace.project.chapters[0].blocks[0].text).toBe(edited);
+  expect(texts(applied.workspace.project.chapters[2])).toEqual(
+    texts(next.project.chapters[2]),
   );
   expect(applied.workspace.project.author).toBe("保留的作者");
   expect(applied.workspace.project.typography.fontSize).toBe(22);
@@ -56,45 +67,44 @@ it("appends chapters with stable old positions, preserving local text and book d
 });
 it("shows three-way conflicts and keeps edited paragraphs unless explicitly selected", async () => {
   const w = await load();
-  w.project.chapters[0].blocks[0].text = "林舟穿着白色衬衣。";
-  const preview = await compareSource(
-    w,
-    await load(raw.replace("灰色旧外套", "黑色雨衣")),
-  );
+  const original = w.project.chapters[0].blocks[0].text;
+  const edited = "林舟穿着白色衬衣。";
+  w.project.chapters[0].blocks[0].text = edited;
+  const incoming = await load(raw.replace("灰色旧外套", "黑色雨衣"));
+  const incomingText = incoming.project.chapters[0].blocks[0].text;
+  const preview = await compareSource(w, incoming);
+  expect(preview.changes).toHaveLength(1);
   const step = preview.changes[0];
   expect(step.conflict).toBe(true);
   expect(step.selected).toBe(false);
-  expect(step.before?.text).toContain("灰色");
-  expect(step.current?.text).toContain("白色");
-  expect(step.after?.text).toContain("黑色");
+  expect(step.before?.text).toBe(original);
+  expect(step.current?.text).toBe(edited);
+  expect(step.after?.text).toBe(incomingText);
   const kept = applySourceComparison(preview, []).workspace;
-  expect(kept.project.chapters[0].blocks[0].text).toContain("白色");
-  expect(kept.project.chapters[0].blocks[0].sourceText).toContain("黑色");
+  expect(kept.project.chapters[0].blocks[0].text).toBe(edited);
+  expect(kept.project.chapters[0].blocks[0].sourceText).toBe(incomingText);
   const adopted = applySourceComparison(preview, [step.id]).workspace;
-  expect(adopted.project.chapters[0].blocks[0].text).toContain("黑色");
+  expect(adopted.project.chapters[0].blocks[0].text).toBe(incomingText);
   expect(adopted.project.chapters[0].blocks[0].id).toBe(
     w.project.chapters[0].blocks[0].id,
   );
-  expect(adopted.project.sourceHistory[0].before[0].blocks[0].text).toContain(
-    "白色",
+  expect(adopted.project.sourceHistory[0].before[0].blocks[0].text).toBe(
+    edited,
   );
 });
 it("inserts and removes individual source paragraphs without replacing unaffected positions", async () => {
   const w = await load(),
     first = w.project.chapters[0].blocks[0],
     second = w.project.chapters[0].blocks[1];
-  const preview = await compareSource(
-    w,
-    await load(
-      raw.replace("林舟走进码头。", "林舟看见红色灯火。\n林舟走进码头。"),
-    ),
+  const incoming = await load(
+    raw.replace("林舟走进码头。", "林舟看见红色灯火。\n林舟走进码头。"),
   );
+  const preview = await compareSource(w, incoming);
   const added = applySourceComparison(preview, selections(preview)).workspace;
-  expect(added.project.chapters[0].blocks.map((b) => b.text)).toEqual([
-    first.text,
-    "林舟看见红色灯火。",
-    second.text,
-  ]);
+  expect(texts(added.project.chapters[0])).toEqual(
+    texts(incoming.project.chapters[0]),
+  );
+  expect(added.project.chapters[0].blocks[0].id).toBe(first.id);
   expect(added.project.chapters[0].blocks[2].id).toBe(second.id);
   const removedPreview = await compareSource(added, await load(raw));
   const removed = applySourceComparison(
@@ -108,11 +118,8 @@ it("inserts and removes individual source paragraphs without replacing unaffecte
 });
 it("partial updates do not remove omitted chapters and can place new chapters explicitly", async () => {
   const w = await load(),
-    preview = await compareSource(
-      w,
-      await load("第三章 渡河\n林舟登上木船。"),
-      "append",
-    );
+    incoming = await load("第三章 渡河\n林舟登上木船。"),
+    preview = await compareSource(w, incoming, "append");
   expect(preview.missing).toHaveLength(0);
   const result = applySourceComparison(
     preview,
@@ -120,16 +127,17 @@ it("partial updates do not remove omitted chapters and can place new chapters ex
     w.project.chapters[0].id,
   );
   expect(result.workspace.project.chapters.map((c) => c.title)).toEqual([
-    "第一章 初见",
-    "第三章 渡河",
-    "第二章 后来",
+    w.project.chapters[0].title,
+    incoming.project.chapters[0].title,
+    w.project.chapters[1].title,
   ]);
   expect(result.workspace.project.sourceBaseline).toHaveLength(3);
 });
 it("full updates keep missing chapters by default, and explicit removal archives their local text", async () => {
   const w = await load(),
     second = w.project.chapters[1];
-  second.blocks[0].text = "保留的手工修订";
+  const edited = "保留的手工修订";
+  second.blocks[0].text = edited;
   const preview = await compareSource(
     w,
     await load("第一章 初见\n林舟穿着灰色旧外套。\n林舟走进码头。"),
@@ -142,7 +150,11 @@ it("full updates keep missing chapters by default, and explicit removal archives
   ).toHaveLength(2);
   const adopted = applySourceComparison(preview, [removal.id]);
   expect(adopted.workspace.project.chapters).toHaveLength(1);
-  expect(adopted.record.before[0].blocks[0].text).toBe("保留的手工修订");
+  expect(adopted.workspace.project.chapters.map((c) => c.id)).toEqual([
+    w.project.chapters[0].id,
+  ]);
+  expect(adopted.record.before.map((c) => c.id)).toEqual([second.id]);
+  expect(adopted.record.before[0].blocks[0].text).toBe(edited);
 });
 it("retained chapters that reappear reuse their existing positions rather than duplicate them", async () => {
   const w = await load(),
@@ -166,31 +178,30 @@ it("keeps manual chapter splits and merged titles while updating an anchored par
     w.project.chapters[0].blocks[1].id,
     "手工分章",
   );
-  const preview = await compareSource(
-    w,
-    await load(raw.replace("走进码头", "找到码头")),
-  );
+  const incoming = await load(raw.replace("走进码头", "找到码头"));
+  const preview = await compareSource(w, incoming);
   const applied = applySourceComparison(preview, selections(preview));
   expect(applied.workspace.project.chapters.map((c) => c.title)).toEqual(
     w.project.chapters.map((c) => c.title),
   );
-  expect(applied.workspace.project.chapters[1].blocks[0].text).toContain(
-    "找到码头",
+  expect(applied.workspace.project.chapters[1].blocks[0].text).toBe(
+    incoming.project.chapters[0].blocks[1].text,
   );
   const merged = await load();
   merged.project = mergeNext(merged.project, merged.project.chapters[0].id);
-  const other = await compareSource(
-    merged,
-    await load(raw.replace("在雨中等船", "沿江散步")),
-  );
+  const mergedTitle = (await load()).project.chapters[1].title;
+  const changed = await load(raw.replace("在雨中等船", "沿江散步"));
+  const other = await compareSource(merged, changed);
   const p = applySourceComparison(other, selections(other)).workspace.project;
   expect(p.chapters).toHaveLength(1);
   expect(
     p.chapters[0].blocks.some(
-      (b) => b.kind === "heading" && b.text === "第二章 后来",
+      (b) => b.kind === "heading" && b.text === mergedTitle,
     ),
   ).toBe(true);
-  expect(p.chapters[0].blocks.at(-1)?.text).toContain("沿江散步");
+  expect(p.chapters[0].blocks.at(-1)?.text).toBe(
+    changed.project.chapters[1].blocks.at(-1)!.text,
+  );
 });
 it("requires a choice for duplicate source headings and never overwrites two chapters with one match", async () => {
   const w = await load("第一章 重复\n林舟在城中。\n第一章 重复\n林舟在山中。");
@@ -199,7 +210,7 @@ it("requires a choice for duplicate source headings and never overwrites two cha
   );
   const preview = await compareSource(w, next);
   expect(preview.entries.every((e) => e.ambiguous)).toBe(true);
-  expect(() => applySourceComparison(preview, [])).toThrow("匹配");
+  await refused(() => applySourceComparison(preview, []));
   const mapped = await compareSource(
     w,
     next,
@@ -208,11 +219,15 @@ it("requires a choice for duplicate source headings and never overwrites two cha
       next.project.chapters.map((c, i) => [c.id, w.project.chapters[i].id]),
     ),
   );
-  expect(
-    applySourceComparison(mapped, selections(mapped)).workspace.project
-      .chapters[1].blocks[0].text,
-  ).toContain("海边");
-  await expect(
+  const mappedProject = applySourceComparison(mapped, selections(mapped))
+    .workspace.project;
+  expect(mappedProject.chapters.map((c) => c.id)).toEqual(
+    w.project.chapters.map((c) => c.id),
+  );
+  expect(mappedProject.chapters.map(texts)).toEqual(
+    next.project.chapters.map(texts),
+  );
+  await refused(
     compareSource(
       w,
       next,
@@ -221,7 +236,7 @@ it("requires a choice for duplicate source headings and never overwrites two cha
         next.project.chapters.map((c) => [c.id, w.project.chapters[0].id]),
       ),
     ),
-  ).rejects.toThrow("只能匹配一次");
+  );
 });
 it("preserves source versions, rejects missing or corrupt archived files, and leaves history out of EPUB", async () => {
   const w = await load(),
@@ -229,44 +244,48 @@ it("preserves source versions, rejects missing or corrupt archived files, and le
       w,
       await load(raw + "\n第三章 渡河\n林舟登上木船。", "版本专用文件名.txt"),
     );
-  const next = applySourceComparison(preview, selections(preview)).workspace;
+  const applied = applySourceComparison(preview, selections(preview)),
+    next = applied.workspace;
+  const incomingHash = preview.incoming.project.source.sha256;
+  expect(applied.record.source).toEqual(preview.incoming.project.source);
+  expect(incomingHash).toBe(sha256(preview.incoming.sourceBytes));
+  expect(next.project.source).toEqual(w.project.source);
   const bytes = await serializeWorkspace(next),
     reopened = await openWorkspace(bytes);
   expect(reopened.project.schemaVersion).toBe(
     projectSchema.shape.schemaVersion.value,
   );
   expect(reopened.sourceBytes).toEqual(w.sourceBytes);
-  expect(
-    reopened.sourceFiles?.[preview.incoming.project.source.sha256],
-  ).toEqual(preview.incoming.sourceBytes);
+  expect(sha256(reopened.sourceBytes!)).toBe(w.project.source.sha256);
+  expect(reopened.sourceFiles?.[incomingHash]).toEqual(
+    preview.incoming.sourceBytes,
+  );
   const zip = await JSZip.loadAsync(bytes);
-  zip.remove(`source/versions/${preview.incoming.project.source.sha256}`);
-  await expect(
-    openWorkspace(await zip.generateAsync({ type: "uint8array" })),
-  ).rejects.toThrow("版本文件缺失");
-  await expect(
-    serializeWorkspace({ ...next, sourceFiles: {} }),
-  ).rejects.toThrow("指纹");
-  const epub = await JSZip.loadAsync(await generateEpub(reopened.project));
-  const reader = (
-    await Promise.all(
-      Object.values(epub.files)
-        .filter((f) => !f.dir)
-        .map((f) => f.async("string")),
-    )
-  ).join("\n");
-  expect(reader).toContain("林舟登上木船");
-  expect(reader).not.toContain("版本专用文件名");
-  expect(reader).not.toContain(preview.incoming.project.source.sha256);
+  const archived = Object.keys(zip.files).filter(
+    (name) => !zip.files[name].dir && name.includes(incomingHash),
+  );
+  expect(archived).toHaveLength(1);
+  zip.remove(archived[0]);
+  await refused(openWorkspace(await zip.generateAsync({ type: "uint8array" })));
+  await refused(serializeWorkspace({ ...next, sourceFiles: {} }));
+  const epub = await readEpub(await generateEpub(reopened.project));
+  expect(epub.blockIds).toEqual(
+    reopened.project.chapters.flatMap((c) =>
+      c.blocks.filter((b) => b.kind !== "heading").map((b) => b.id),
+    ),
+  );
+  const shipped = await epub.allText();
+  expect(shipped).not.toContain(preview.incoming.project.source.name);
+  expect(shipped).not.toContain(incomingHash);
 });
 it("never publishes a corrupted original into a new project archive", async () => {
   const w = await load();
-  await expect(
+  await refused(
     serializeWorkspace({
       ...w,
       sourceBytes: new TextEncoder().encode("损坏的原文"),
     }),
-  ).rejects.toThrow("指纹");
+  );
 });
 it("migrates v6 edits using original source positions, preserving user deletions", async () => {
   const w = await load();
@@ -301,11 +320,7 @@ it("invalidates images when an uncited part of their fact's analysis scope chang
     ],
   });
   w.project = reviewFact(
-    completeAnalysis(begun.project, begun.task.id, facts, {
-      threadId: "fixture",
-      turnId: "turn",
-      usage: null,
-    }),
+    completeAnalysis(begun.project, begun.task.id, facts, result),
     facts[0].id,
     "confirmed",
   );
@@ -357,11 +372,7 @@ it("can build an incremental draft that reuses unchanged analysed chapters", asy
     w.project.chapters[0].id,
     "fixture",
   );
-  w.project = completeAnalysis(begun.project, begun.task.id, [], {
-    threadId: "fixture",
-    turnId: "turn",
-    usage: null,
-  });
+  w.project = completeAnalysis(begun.project, begun.task.id, [], result);
   const preview = await compareSource(
     w,
     await load(raw + "\n第三章 渡河\n林舟登上木船。"),
@@ -406,15 +417,15 @@ it("blocks source changes during a running attempt and keeps the initial workspa
     "fixture",
   );
   w.project = begun.project;
+  const before = structuredClone(w.project);
   const preview = await compareSource(
     w,
     await load(raw + "\n第三章 渡河\n林舟登船。"),
   );
-  expect(() => applySourceComparison(preview, selections(preview))).toThrow(
-    "等待或暂停",
-  );
-  expect(w.project.chapters).toHaveLength(2);
-  expect(w.project.sourceHistory).toEqual([]);
+  expect(selections(preview)).not.toEqual([]);
+  await refused(() => applySourceComparison(preview, selections(preview)));
+  expect(w.project).toEqual(before);
+  expect(preview.initial.project).toEqual(before);
 });
 
 it("rejects duplicate baseline positions and conflicting metadata for a single source hash", async () => {
@@ -430,12 +441,12 @@ it("rejects duplicate baseline positions and conflicting metadata for a single s
     id: crypto.randomUUID(),
     source: { ...next.project.source, byteLength: 1 },
   });
-  expect(() => validateProject(next.project)).toThrow("原文文件不一致");
+  await refused(() => validateProject(next.project));
   const duplicate = structuredClone(w.project);
   duplicate.sourceBaseline![0].blocks.push(
     structuredClone(duplicate.sourceBaseline![0].blocks[0]),
   );
-  expect(() => validateProject(duplicate)).toThrow("来源");
+  await refused(() => validateProject(duplicate));
 });
 
 it("lets a heavily rewritten chapter be reviewed as a new source chapter instead of aborting the comparison", async () => {
@@ -449,7 +460,7 @@ it("lets a heavily rewritten chapter be reviewed as a new source chapter instead
     incoming = await load(newText);
   const comparison = await compareSource(w, incoming);
   expect(comparison.entries[0].ambiguous).toBe(true);
-  expect(() => applySourceComparison(comparison, [])).toThrow("匹配");
+  await refused(() => applySourceComparison(comparison, []));
   const chosen = await compareSource(w, incoming, "full", {
     [incoming.project.chapters[0].id]: "",
   });
@@ -458,10 +469,12 @@ it("lets a heavily rewritten chapter be reviewed as a new source chapter instead
     chosen.changes.map((c) => c.id),
   );
   expect(replacement.workspace.project.chapters).toHaveLength(1);
-  expect(replacement.workspace.project.chapters[0].blocks[0].text).toContain(
-    "新路",
+  expect(texts(replacement.workspace.project.chapters[0])).toEqual(
+    texts(incoming.project.chapters[0]),
   );
-  expect(replacement.record.before[0].blocks[0].text).toContain("旧路");
+  expect(replacement.record.before.map(texts)).toEqual(
+    w.project.chapters.map(texts),
+  );
 });
 it("does not remove paragraphs that a manual split moved into a chapter the new source also splits", async () => {
   const w = await load();
@@ -493,4 +506,26 @@ it("does not remove paragraphs that a manual split moved into a chapter the new 
     if (title === "第二节 码头")
       expect(blockIds(p)).toEqual(blockIds(w.project));
   }
+});
+
+it("invalidates only the analyses whose range contains changed text", async () => {
+  const w = await load();
+  const tasks = [];
+  for (const chapter of w.project.chapters) {
+    const begun = await beginAnalysis(w.project, chapter.id, "fixture");
+    w.project = completeAnalysis(begun.project, begun.task.id, [], result);
+    tasks.push(begun.task);
+  }
+  const [unchanged, changed] = tasks;
+  const preview = await compareSource(
+    w,
+    await load(raw.replace("在雨中等船", "沿江散步")),
+  );
+  const applied = applySourceComparison(preview, selections(preview));
+  const p = applied.workspace.project;
+  expect(analysisTaskCurrent(p, unchanged)).toBe(true);
+  expect(analysisTaskCurrent(p, changed)).toBe(false);
+  expect(applied.impact.analysisTaskIds).toEqual([changed.id]);
+  expect(applied.chapterIds).toEqual([p.chapters[1].id]);
+  expect(p.production.tasks).toHaveLength(2);
 });

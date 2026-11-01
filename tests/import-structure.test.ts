@@ -81,7 +81,7 @@ describe("structure patterns from real novels", () => {
     });
   }
 
-  it("keeps all text and reports a missing navigation anchor", async () => {
+  it("keeps all text in order and reports a missing navigation anchor", async () => {
     const { project } = await importNovel(
       "fixture.epub",
       await multiChapterEpub(2, true),
@@ -91,11 +91,18 @@ describe("structure patterns from real novels", () => {
     expect(project.chapters[0].blocks.map((block) => block.text)).toContain(
       "重逢的正文。",
     );
-    expect(
-      project.importWarnings.some(
-        (warning) => warning.includes("目录") && warning.includes("1"),
-      ),
-    ).toBe(true);
+    // Every paragraph is still there, in source order.
+    expect(project.chapters[0].blocks.map((block) => block.text)).toEqual([
+      "初见的正文。",
+      "章内小节",
+      "小节的正文。",
+      "第二章 重逢",
+      "重逢的正文。",
+    ]);
+    // The unresolved entry is reported; the intact book reports nothing.
+    const intact = await importNovel("fixture.epub", await multiChapterEpub(2));
+    expect(intact.project.importWarnings).toEqual([]);
+    expect(project.importWarnings.length).toBeGreaterThan(0);
   });
 
   it("keeps the original heading but avoids repeating a title that differs only in spacing", async () => {

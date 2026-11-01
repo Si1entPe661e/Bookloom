@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { importNovel, parseTxt } from "../src/core/import";
 import type { Chapter } from "../src/core/model";
+import { possibleHeadings } from "../src/core/structure-review";
 
 // Indented prose, as most web-novel TXT files are written.
 const prose = (name: string, count: number) =>
@@ -164,15 +165,17 @@ describe("TXT headings from the file's own layout", () => {
       "雾港.txt",
       new TextEncoder().encode(flat),
     );
-    expect(project.importWarnings).toContain(
-      "有 1 行可能是标题，已按正文导入，可在书籍结构中检查。",
-    );
+    // The line is offered for review and the import says so.
+    expect(possibleHeadings(project.chapters).map((c) => c.text)).toEqual([
+      "远方",
+    ]);
+    expect(texts(project.chapters.at(-1)!)).toContain("远方");
     const clean = await importNovel(
       "雾港.txt",
       new TextEncoder().encode(flat.replace("远方\n", "")),
     );
-    expect(
-      clean.project.importWarnings.some((w) => w.includes("可能是标题")),
-    ).toBe(false);
+    expect(possibleHeadings(clean.project.chapters)).toEqual([]);
+    expect(clean.project.importWarnings).toEqual([]);
+    expect(project.importWarnings.length).toBeGreaterThan(0);
   });
 });

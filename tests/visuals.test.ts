@@ -28,6 +28,21 @@ import { validateProject } from "../src/core/model";
 import { serializeWorkspace, openWorkspace } from "../src/core/project";
 import { png } from "./fixtures/image";
 import { createStylePack, applyStylePack } from "../src/core/styles";
+import { BudgetError, RepeatAttemptError } from "../src/core/budget";
+import { laterKnowledge, leaks } from "./support/book";
+import { readEpub } from "./support/epub";
+import { promptData } from "./support/model";
+import { refused } from "./support/rules";
+
+// Source text, fact values, story times, aliases and art choices that only
+// become known after the boundary.
+const sentValues = (prompt: string) => {
+  const data = promptData(prompt);
+  return {
+    facts: data.facts.map((f: { value: string }) => f.value),
+    choices: data.artChoices.map((c: { value: string }) => c.value),
+  };
+};
 
 async function fixture() {
   const w = await importNovel(
@@ -106,21 +121,28 @@ const result = {
 it("filters future facts, aliases, artistic choices and story-time flashback information out of reference input", async () => {
   const { w, request } = await fixture();
   const input = await imageInput(w, request);
-  expect(input.prompt).toContain("灰色旧外套");
-  expect(input.prompt).toContain("椭圆脸");
-  expect(input.prompt).not.toContain("首领");
-  expect(input.prompt).not.toContain("右脸新疤");
-  expect(input.prompt).not.toContain("金色面具");
-  expect(input.prompt).not.toContain("十年前");
+  const state = w.project.knowledge.visualStates[0];
+  expect(sentValues(input.prompt)).toEqual({
+    facts: state.factIds.map(
+      (id) => w.project.knowledge.facts.find((f) => f.id === id)!.value,
+    ),
+    choices: state.artChoiceIds.map(
+      (id) => w.project.knowledge.artChoices.find((c) => c.id === id)!.value,
+    ),
+  });
+  expect(
+    leaks(input.prompt, laterKnowledge(w.project, request.boundary)),
+  ).toEqual([]);
   const before = {
     ...request,
     boundary: { ...request.boundary, edge: "before" as const },
   };
-  await expect(imageInput(w, before)).rejects.toThrow("人物状态");
+  await refused(imageInput(w, before));
 });
 it("requires current, confirmed evidence at a state's first allowed reading position", async () => {
   const { w, early, entityId } = await fixture();
-  expect(() =>
+  const states = structuredClone(w.project.knowledge.visualStates);
+  await refused(() =>
     saveVisualState(w.project, {
       entityId,
       label: "泄漏",
@@ -130,8 +152,8 @@ it("requires current, confirmed evidence at a state's first allowed reading posi
       factIds: [w.project.knowledge.facts[1].id],
       artChoiceIds: [],
     }),
-  ).toThrow("过早");
-  expect(() =>
+  );
+  await refused(() =>
     saveVisualState(w.project, {
       entityId,
       label: "艺术泄漏",
@@ -141,7 +163,8 @@ it("requires current, confirmed evidence at a state's first allowed reading posi
       factIds: [],
       artChoiceIds: [w.project.knowledge.artChoices[1].id],
     }),
-  ).toThrow("过早");
+  );
+  expect(w.project.knowledge.visualStates).toEqual(states);
 });
 it("keeps generated images candidates until all semantic checks and the reading position are confirmed", async () => {
   const { w, request } = await fixture();
@@ -160,20 +183,21 @@ it("keeps generated images candidates until all semantic checks and the reading 
   expect(assetAllowedAt(completed.project, asset, request.boundary)).toBe(
     false,
   );
-  expect(() =>
+  await refused(() =>
     reviewGeneratedImage(
       completed.project,
       begun.task.id,
       imageReviewChecks.slice(0, 5),
       request.boundary,
     ),
-  ).toThrow("全部");
-  expect(() =>
+  );
+  await refused(() =>
     reviewGeneratedImage(completed.project, begun.task.id, imageReviewChecks, {
       ...request.boundary,
       edge: "before",
     }),
-  ).toThrow("早于");
+  );
+  expect(completed.project.assets.at(-1)!.review).toBe("candidate");
   completed.project = reviewGeneratedImage(
     completed.project,
     begun.task.id,
@@ -193,7 +217,9 @@ it("keeps generated images candidates until all semantic checks and the reading 
     referenceIds: [asset.id],
   });
   expect(input.references).toHaveLength(1);
-  expect(input.references[0]).toContain("data:image/png;base64,");
+  expect(
+    new Uint8Array(Buffer.from(input.references[0].split(",")[1], "base64")),
+  ).toEqual(png);
   const restored = await openWorkspace(await serializeWorkspace(completed));
   expect(restored.project).toEqual(completed.project);
 });
@@ -250,13 +276,13 @@ it("counts analysis, reference, failed and unknown attempts together and never r
   expect(started.project.production.imageTasks).toHaveLength(1);
   const recovered = recoverImages(started.project);
   expect(recovered.production.imageTasks[0].status).toBe("unknown");
-  await expect(
-    beginImage({ ...w, project: recovered }, request),
-  ).rejects.toThrow("本书请求上限");
+  expect(
+    await refused(beginImage({ ...w, project: recovered }, request)),
+  ).toBeInstanceOf(BudgetError);
   recovered.production.requestLimit = 10;
-  await expect(
-    beginImage({ ...w, project: recovered }, request),
-  ).rejects.toThrow("上次请求中断");
+  expect(
+    await refused(beginImage({ ...w, project: recovered }, request)),
+  ).toBeInstanceOf(RepeatAttemptError);
   const second = await beginImage(
     { ...w, project: recovered },
     { ...request, repeatApproved: true },
@@ -271,20 +297,21 @@ it("counts analysis, reference, failed and unknown attempts together and never r
     { ...w, project: failed },
     { ...request, repeatApproved: true },
   );
-  await expect(
-    beginImage(
-      {
-        ...w,
-        project: finishImage(
-          third.project,
-          third.task.id,
-          "cancelled",
-          "fixture",
-        ),
-      },
-      { ...request, repeatApproved: true },
+  const cancelled = finishImage(
+    third.project,
+    third.task.id,
+    "cancelled",
+    "fixture",
+  );
+  expect(
+    await refused(
+      beginImage(
+        { ...w, project: cancelled },
+        { ...request, repeatApproved: true },
+      ),
     ),
-  ).rejects.toThrow("3 次");
+  ).toBeInstanceOf(RepeatAttemptError);
+  expect(cancelled.production.imageTasks).toHaveLength(3);
 });
 it("requires scene images to be reviewed and marks changed source or moved early placement unavailable", async () => {
   const { w, request } = await fixture();
@@ -325,12 +352,12 @@ it("migrates v3 projects with empty image plans and rejects unknown schema versi
   expect(validateProject(v3).schemaVersion).toBe(
     projectSchema.shape.schemaVersion.value,
   );
-  expect(() =>
+  await refused(() =>
     validateProject({
       ...w.project,
       schemaVersion: projectSchema.shape.schemaVersion.value + 1,
     }),
-  ).toThrow("版本");
+  );
 });
 
 it("supports imported character references without spending a model attempt and invalidates their precise dependencies", async () => {
@@ -368,16 +395,14 @@ it("supports imported character references without spending a model attempt and 
     "外套为蓝色",
   );
   expect(imageTaskCurrent(changed, started.task)).toBe(false);
-  await expect(
-    imageInput({ ...imported, project: changed }, scene),
-  ).rejects.toThrow("参考图");
+  await refused(imageInput({ ...imported, project: changed }, scene));
+  await refused(beginImage({ ...imported, project: changed }, scene));
+  expect(changed.production.imageTasks).toHaveLength(1);
 });
 
 it("accepts a non-spoiler cover only from the beginning of reading and makes the reviewed image available to front matter", async () => {
   const { w, request } = await fixture();
-  await expect(imageInput(w, { ...request, kind: "cover" })).rejects.toThrow(
-    "开始阅读之前",
-  );
+  await refused(imageInput(w, { ...request, kind: "cover" }));
   const cover = {
     ...request,
     kind: "cover" as const,
@@ -406,19 +431,19 @@ it("accepts a non-spoiler cover only from the beginning of reading and makes the
   expect(asset.knowledge).toBe("no-spoilers");
   expect(assetAllowedAt(completed.project, asset, null)).toBe(true);
   const { generateEpub } = await import("../src/core/export");
-  const JSZip = (await import("jszip")).default;
-  const zip = await JSZip.loadAsync(
+  const epub = await readEpub(
     await generateEpub(completed.project, { assetBytes: completed.assetBytes }),
   );
-  const opf = await zip.file("OEBPS/content.opf")?.async("string");
-  expect(opf).toContain("cover-image");
+  expect(epub.cover).toBeDefined();
+  expect(await epub.bytes(epub.cover!.path)).toEqual(png);
 });
 
 it("does not send an illustration revision without a reviewed original image", async () => {
   const { w, request } = await fixture();
-  await expect(imageInput(w, { ...request, kind: "revision" })).rejects.toThrow(
-    "原插图",
-  );
+  const revision = { ...request, kind: "revision" as const };
+  await refused(imageInput(w, revision));
+  await refused(beginImage(w, revision));
+  expect(w.project.production.imageTasks).toEqual([]);
 });
 
 it("rebinds an old image as a new reference candidate without rewriting paid provenance or spending another request", async () => {
@@ -480,7 +505,9 @@ it("rebinds an old image as a new reference candidate without rewriting paid pro
     referenceIds: [candidate.id],
   });
   expect(input.references).toHaveLength(1);
-  expect(input.prompt).toContain("圆脸");
+  expect(sentValues(input.prompt).choices).toContain(
+    rebound.project.knowledge.artChoices[0].value,
+  );
   const restored = await openWorkspace(await serializeWorkspace(rebound));
   expect(restored.project.assets.at(-1)?.reference?.reboundFrom).toBe(
     oldAsset.id,
@@ -500,7 +527,8 @@ it("rejects moving late reference knowledge earlier, unbounded imports and missi
     result,
   );
   const a = completed.project.assets[0];
-  await expect(
+  const assets = completed.project.assets.length;
+  await refused(
     rebindCharacterReference(
       completed,
       a.id,
@@ -508,8 +536,8 @@ it("rejects moving late reference knowledge earlier, unbounded imports and missi
       request.stateId,
       request.boundary,
     ),
-  ).rejects.toThrow("不能早于");
-  await expect(
+  );
+  await refused(
     rebindCharacterReference(
       { ...completed, assetBytes: {} },
       a.id,
@@ -517,9 +545,9 @@ it("rejects moving late reference knowledge earlier, unbounded imports and missi
       request.stateId,
       late,
     ),
-  ).rejects.toThrow("数据缺失");
+  );
   completed.project.production.imageTasks = [];
-  await expect(
+  await refused(
     rebindCharacterReference(
       completed,
       a.id,
@@ -527,7 +555,8 @@ it("rejects moving late reference knowledge earlier, unbounded imports and missi
       request.stateId,
       late,
     ),
-  ).rejects.toThrow("先确认旧图");
+  );
+  expect(completed.project.assets).toHaveLength(assets);
 });
 
 it("rejects a cyclic generated reference dependency without overflowing during source validity checks", async () => {

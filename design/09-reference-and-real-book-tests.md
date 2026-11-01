@@ -57,6 +57,17 @@ npm run validate:epub -- /absolute/path/to/epubcheck.jar output/real-books
 
 `tests/real-books.test.ts` 核对 TXT 全部非空原文行与位置、EPUB 全部原目录条目与段落顺序，分别导出全书和样章，再重新导入核对正文哈希。生成的四个 EPUB 和统计位于 `output/real-books/`；测试未开启时不会读取本地书籍。统计只记录文件指纹、数量、大小、耗时和正文哈希。
 
+### 测试写法（2026-10-31）
+
+用户要求测试针对业务逻辑，界面文案、提示词措辞、标记和样式改动不应使测试失败。
+
+- 断言落在数据上：项目与草稿状态、记录状态、实际发出的模型请求及其数据、解析后的导出结构。不比对报错文案、状态文字、CSS 类名和具体标签写法。
+- 被拒绝的操作用 `tests/support/rules.ts` 的 `refused()` 确认确为规则拒绝，再检查它保护的结果，例如项目未变、没有发出请求；有错误类型时断言类型或 `code`。
+- 假模型按请求所属的创作记录或输出格式分派（`tests/support/model.ts`、`tests/browser/support/desktop.ts`），只读取提示词后的 JSON 数据。
+- 防剧透检查由项目结构算出截止位置之后的原文（`tests/support/book.ts` 的 `laterClauses`／`leaks`），同时检查应发送的前文确实发出。
+- 导出用 `tests/support/epub.ts` 的 `readEpub` 读取阅读顺序、目录、封面和插图所在段落。
+- 浏览器测试只写业务流程，按钮名称和标签集中在 `tests/browser/support/` 的驱动模块中；结果从本地草稿、书架、导出文件和模型请求中检查。`BOOKLOOM_E2E_PORT` 可另起开发服务器，供并行运行。
+
 ## 本轮实测
 
 - 26 项日常回归和 2 项真实长篇完整测试通过；TypeScript 与前端构建通过。

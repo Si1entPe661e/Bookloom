@@ -24,6 +24,19 @@ import { mergeNext, splitChapter } from "../src/core/edit";
 import { bookCss } from "../src/core/templates";
 
 import { png } from "./fixtures/image";
+import { readEpub } from "./support/epub";
+import { refused } from "./support/rules";
+
+const blockTexts = (p: { chapters: { blocks: { text: string }[] }[] }) =>
+  p.chapters.flatMap((chapter) => chapter.blocks.map((block) => block.text));
+// Export errors reported for a chapter, without depending on their wording.
+const chapterErrors = (
+  project: Parameters<typeof checkExport>[0],
+  chapterId: string,
+) =>
+  checkExport(project).filter(
+    (issue) => issue.level === "error" && issue.chapterId === chapterId,
+  );
 const imported = () =>
   importNovel(
     "灯塔.txt",
@@ -67,54 +80,70 @@ describe("portable style packs", () => {
     pack.typography.fontSize = 20;
     const bytes = await serializeStylePack(pack);
     const zip = await JSZip.loadAsync(bytes);
+    // The pack is its manifest alone, with no text from the book.
     expect(Object.keys(zip.files)).toEqual(["style.json"]);
-    expect(await zip.file("style.json")!.async("string")).not.toContain(
-      "海风掠过灯塔",
-    );
+    const manifest = await zip.file("style.json")!.async("string");
+    for (const chapter of workspace.project.chapters)
+      for (const text of [chapter.title, ...chapter.blocks.map((b) => b.text)])
+        expect(manifest).not.toContain(text);
     const opened = await openStylePack(bytes);
     expect(opened).toEqual(pack);
     const project = applyStylePack(workspace.project, opened);
     expect(project.typography.fontSize).toBe(20);
-    expect(bookCss(project)).toContain("background: #eff4f6");
-    expect(bookCss(project)).toContain("text-align: start");
-    const epub = await JSZip.loadAsync(await generateEpub(project));
-    const html = await Promise.all(
-      Object.values(epub.files)
-        .filter((file) => file.name.endsWith(".xhtml"))
-        .map((file) => file.async("string")),
-    );
-    expect(html.join("")).toContain('class="bookloom-ornament"');
+
+    // The editor's rules and the exported book's give the same page.
+    const paper = (() => {
+      const el = document.createElement("i");
+      el.style.color = pack.design.paper;
+      return el.style.color;
+    })();
+    const epub = await readEpub(await generateEpub(project));
+    const sheet = epub.manifest.find((item) => item.mediaType === "text/css")!;
+    for (const css of [bookCss(project), (await epub.string(sheet.path))!]) {
+      document.head.innerHTML = `<style>${css}</style>`;
+      document.body.innerHTML = `<h1>${project.chapters[0].title}</h1><p>${project.chapters[0].blocks[0].text}</p>`;
+      expect(getComputedStyle(document.body).backgroundColor).toBe(paper);
+      expect(getComputedStyle(document.querySelector("h1")!).textAlign).toBe(
+        pack.design.headingAlign,
+      );
+    }
+    document.head.innerHTML = "";
+    // The ornament sits between each chapter title and its first paragraph.
+    for (const chapter of project.chapters) {
+      const first = epub.sequence.find(
+        (item) => item.type === "block" && item.id === chapter.blocks[0].id,
+      )!;
+      const text = epub.docs.get(first.doc)!.documentElement.textContent!;
+      const between = text.slice(
+        text.indexOf(chapter.title) + chapter.title.length,
+        text.indexOf(chapter.blocks[0].text),
+      );
+      expect(between).toContain(pack.design.ornament);
+    }
     const roundTrip = await importNovel(
       "styled.epub",
       await generateEpub(project),
     );
-    expect(
-      roundTrip.project.chapters.flatMap((chapter) =>
-        chapter.blocks.map((block) => block.text),
-      ),
-    ).toEqual(
-      project.chapters.flatMap((chapter) =>
-        chapter.blocks.map((block) => block.text),
-      ),
-    );
+    expect(blockTexts(roundTrip.project)).toEqual(blockTexts(project));
   });
   it("rejects executable styles, account fields, unsupported formats and missing manifests", async () => {
     const pack = createStylePack((await imported()).project, "test");
+    const packed = (value: unknown) => {
+      const zip = new JSZip();
+      zip.file("style.json", JSON.stringify(value));
+      return zip.generateAsync({ type: "uint8array" });
+    };
+    expect(await openStylePack(await packed(pack))).toEqual(pack);
     for (const value of [
       { ...pack, css: "@import url(remote)" },
       { ...pack, token: "credential" },
       { ...pack, formatVersion: 2 },
       { ...pack, design: { ...pack.design, paper: "url(remote)" } },
-    ]) {
-      const zip = new JSZip();
-      zip.file("style.json", JSON.stringify(value));
-      await expect(
-        openStylePack(await zip.generateAsync({ type: "uint8array" })),
-      ).rejects.toThrow("暂不支持");
-    }
-    await expect(
+    ])
+      await refused(openStylePack(await packed(value)));
+    await refused(
       openStylePack(await new JSZip().generateAsync({ type: "uint8array" })),
-    ).rejects.toThrow("清单");
+    );
   });
   it("requires media review after visual direction changes while preserving prior snapshots", async () => {
     const workspace = await illustrated();
@@ -173,12 +202,12 @@ describe("image assets and portable project v2", () => {
     expect(reopened.project).toEqual(workspace.project);
     const zip = await JSZip.loadAsync(bytes);
     zip.file(`assets/${id}`, png.slice(0, -1));
-    await expect(
+    await refused(
       openWorkspace(await zip.generateAsync({ type: "uint8array" })),
-    ).rejects.toThrow("已损坏");
+    );
     const missing = structuredClone(workspace.project);
     missing.assets = [];
-    expect(() => validateProject(missing)).toThrow("插图文件缺失");
+    await refused(() => validateProject(missing));
   });
   it("retains exported image versions when the current illustration has been undone", async () => {
     const workspace = await illustrated();
@@ -191,6 +220,22 @@ describe("image assets and portable project v2", () => {
     const reopened = await openWorkspace(await serializeWorkspace(workspace));
     expect(reopened.assetBytes![id]).toEqual(png);
     expect(reopened.project.exports[0].assetSnapshot[0].id).toBe(id);
+  });
+  it("refuses an image over 20 MB without changing the project", async () => {
+    const workspace = await imported();
+    const large = new Uint8Array(20 * 1024 * 1024 + 1);
+    large.set(png);
+    await refused(
+      addImageAsset(
+        workspace,
+        "large.png",
+        large,
+        { width: 1, height: 1 },
+        "illustration",
+      ),
+    );
+    expect(workspace.project.assets).toEqual([]);
+    expect(workspace.project.coverAssetId).toBeFalsy();
   });
   it("counts historical image versions toward the project size limit", async () => {
     const workspace = await illustrated();
@@ -206,21 +251,28 @@ describe("image assets and portable project v2", () => {
       illustrations: [],
       exports: [snapshot],
     };
-    await expect(
-      addImageAsset(
-        workspace,
-        "new.png",
-        png,
-        { width: 1, height: 1 },
-        "illustration",
-      ),
-    ).rejects.toThrow("160 MB");
+    const add = (w: typeof workspace) =>
+      addImageAsset(w, "new.png", png, { width: 1, height: 1 }, "illustration");
+    // The same image fits once the historical versions are small.
+    expect(
+      (
+        await add({
+          ...workspace,
+          project: {
+            ...workspace.project,
+            exports: [{ ...snapshot, assetSnapshot: [] }],
+          },
+        })
+      ).project.assets,
+    ).toHaveLength(1);
+    await refused(add(workspace));
+    expect(workspace.project.assets).toEqual([]);
     const zip = new JSZip();
     zip.file("project.json", JSON.stringify(workspace.project));
     zip.file("source/original", workspace.sourceBytes);
-    await expect(
+    await refused(
       openWorkspace(await zip.generateAsync({ type: "uint8array" })),
-    ).rejects.toThrow("160 MB");
+    );
   });
 });
 
@@ -262,15 +314,16 @@ describe("reading positions, review and spoiler boundaries", () => {
     ).toBe(false);
     expect(assetAllowedAt(project, asset, item.position)).toBe(true);
     expect(assetAllowedAt(project, asset, null)).toBe(false);
+    const chapterId = item.position.chapterId;
+    expect(chapterErrors(project, chapterId)).toEqual([]);
     asset.revealedAt = { chapterId: project.chapters[1].id, edge: "before" };
     expect(assetAllowedAt(project, asset, item.position)).toBe(false);
-    expect(
-      checkExport(project).some((issue) =>
-        issue.message.includes("涉及的剧情之前"),
-      ),
-    ).toBe(true);
+    // An image placed before the story it shows blocks the export.
+    expect(chapterErrors(project, chapterId)).not.toEqual([]);
+    await refused(generateEpub(project, { assetBytes: { [asset.id]: png } }));
     project.spoilerMode = "full";
     expect(assetAllowedAt(project, asset, item.position)).toBe(true);
+    expect(chapterErrors(project, chapterId)).toEqual([]);
     asset.knowledge = "unreviewed";
     expect(assetAllowedAt(project, asset, item.position)).toBe(false);
   });
@@ -278,18 +331,22 @@ describe("reading positions, review and spoiler boundaries", () => {
     const { project } = await illustrated();
     const item = project.illustrations[0];
     expect(illustrationReady(project, item)).toBe(true);
+    const chapterId = item.position.chapterId;
     project.chapters[0].blocks[0].text = "改写后的海岸。";
     expect(illustrationReady(project, item)).toBe(false);
-    await expect(
+    expect(chapterErrors(project, chapterId)).not.toEqual([]);
+    await refused(
       generateEpub(project, { assetBytes: { [project.assets[0].id]: png } }),
-    ).rejects.toThrow("复查");
+    );
     item.anchorText = project.chapters[0].blocks[0].text;
     expect(illustrationReady(project, item)).toBe(true);
+    expect(chapterErrors(project, chapterId)).toEqual([]);
     project.chapters[0].blocks.shift();
     expect(illustrationReady(project, item)).toBe(false);
-    expect(
-      checkExport(project).some((issue) => issue.message.includes("位置缺失")),
-    ).toBe(true);
+    expect(chapterErrors(project, chapterId)).not.toEqual([]);
+    await refused(
+      generateEpub(project, { assetBytes: { [project.assets[0].id]: png } }),
+    );
   });
 });
 
@@ -329,44 +386,54 @@ describe("illustrated EPUB output", () => {
     );
     workspace.project.illustrations[1].review = "confirmed";
     workspace.project.illustrations[1].caption = "第二幅";
-    const zip = await JSZip.loadAsync(
-      await generateEpub(workspace.project, {
-        assetBytes: workspace.assetBytes,
-      }),
+    const { project } = workspace;
+    const [illustration, cover] = project.assets;
+    const [one, two] = project.illustrations;
+    const epub = await readEpub(
+      await generateEpub(project, { assetBytes: workspace.assetBytes }),
     );
-    const opfPath = Object.keys(zip.files).find((path) =>
-      path.endsWith(".opf"),
-    )!;
-    const opf = new DOMParser().parseFromString(
-      await zip.file(opfPath)!.async("string"),
-      "application/xml",
+    // Only the illustration and the cover ship, as files in the book.
+    const images = epub.manifest.filter((item) =>
+      item.mediaType.startsWith("image/"),
     );
-    expect(opf.querySelectorAll('item[media-type="image/png"]')).toHaveLength(
-      2,
+    expect(images).toHaveLength(2);
+    for (const image of images)
+      expect(await epub.bytes(image.path)).toEqual(png);
+    expect(images.map((i) => i.path)).toContain(epub.cover!.path);
+    expect(cover.id).toBe(project.coverAssetId);
+    // Both figures follow the paragraph they belong to, in the order placed.
+    const block = project.chapters[0].blocks;
+    const at = epub.sequence.findIndex(
+      (item) => item.type === "block" && item.id === block[0].id,
     );
-    expect(opf.querySelector('item[properties="cover-image"]')).not.toBeNull();
-    const texts = await Promise.all(
-      Object.values(zip.files)
-        .filter((file) => file.name.endsWith(".xhtml"))
-        .map((file) => file.async("string")),
-    );
-    const html = texts.find((text) => text.includes("海岸插图"))!;
-    const doc = new DOMParser().parseFromString(html, "application/xhtml+xml");
-    expect(doc.querySelectorAll("figure")).toHaveLength(2);
-    const block = doc.getElementById(
-      `b-${workspace.project.chapters[0].blocks[0].id}`,
-    )!;
-    expect(block.nextElementSibling!.localName).toBe("figure");
     expect(
-      block.nextElementSibling!.nextElementSibling!.querySelector("figcaption")!
-        .textContent,
-    ).toBe("第二幅");
-    expect(doc.querySelector("figcaption")!.textContent).toBe(
-      "海岸 <远处> & 灯塔",
-    );
-    expect(doc.querySelector("img")!.getAttribute("src")).not.toMatch(
-      /^(https?:|file:|data:)/,
-    );
+      epub.sequence.slice(at, at + 4).map((item) => [item.type, item.id]),
+    ).toEqual([
+      ["block", block[0].id],
+      ["figure", one.id],
+      ["figure", two.id],
+      ["block", block[1].id],
+    ]);
+    const figurePath = images.find((i) => i.path !== epub.cover!.path)!.path;
+    expect(epub.figures.map((f) => f.image)).toEqual([figurePath, figurePath]);
+    expect(illustration.id).toBe(one.assetId);
+    const img = (id: string) =>
+      epub.docs
+        .get(epub.figures.find((f) => f.id === id)!.doc)!
+        .getElementById(`illustration-${id}`)!
+        .getElementsByTagName("img")[0];
+    for (const figure of epub.figures)
+      expect(img(figure.id).getAttribute("src")).not.toMatch(
+        /^(https?:|file:|data:)/,
+      );
+    expect(img(one.id).getAttribute("alt")).toBe(one.alt);
+    // Captions arrive as text, special characters included.
+    const captionOf = (id: string) =>
+      epub.docs
+        .get(epub.figures.find((f) => f.id === id)!.doc)!
+        .getElementById(`illustration-${id}`)!.textContent;
+    expect(captionOf(one.id)).toContain(one.caption);
+    expect(captionOf(two.id)).toContain(two.caption);
   });
   it("excludes future images and their descriptions from sample exports", async () => {
     let workspace = await illustrated();
@@ -388,23 +455,28 @@ describe("illustrated EPUB output", () => {
         chapterIds: [workspace.project.chapters[0].id],
       }).filter((issue) => issue.level === "error"),
     ).toEqual([]);
-    const zip = await JSZip.loadAsync(
+    const future = workspace.project.illustrations[1];
+    const epub = await readEpub(
       await generateEpub(workspace.project, {
         chapterIds: [workspace.project.chapters[0].id],
         assetBytes: workspace.assetBytes,
       }),
     );
-    expect(Object.keys(zip.files).some((path) => path.includes(futureId))).toBe(
-      false,
+    expect(epub.blockIds).toEqual(
+      workspace.project.chapters[0].blocks.map((b) => b.id),
     );
-    const texts = await Promise.all(
-      Object.values(zip.files)
-        .filter((file) => !file.dir)
-        .map((file) => file.async("string")),
-    );
-    expect(texts.join("")).not.toContain("结局中的秘密");
-    await expect(
+    expect(epub.figures.map((f) => f.id)).toEqual([
+      workspace.project.illustrations[0].id,
+    ]);
+    expect(
+      epub.manifest.filter((item) => item.mediaType.startsWith("image/")),
+    ).toHaveLength(1);
+    const everything = await epub.allText();
+    expect(everything).not.toContain(futureId);
+    expect(everything).not.toContain(future.caption);
+    // The full book includes the unreviewed image, so it is refused.
+    await refused(
       generateEpub(workspace.project, { assetBytes: workspace.assetBytes }),
-    ).rejects.toThrow("尚未确认");
+    );
   });
 });

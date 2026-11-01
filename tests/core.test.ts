@@ -21,10 +21,20 @@ import {
   exportSnapshot,
 } from "../src/core/export";
 import { chapterHtml } from "../src/core/templates";
-import { fileName, validateProject } from "../src/core/model";
+import { fileName, validateProject, type Project } from "../src/core/model";
+import { refused } from "./support/rules";
+import { after, laterClauses, leaks } from "./support/book";
+import { readEpub, type Epub } from "./support/epub";
 
 const novel =
   "第一卷 入城\r\n第一章 雨夜\r\n　　他推开门。  \r\n窗外  正下着雨。\r\n***\r\n第二章 来信\r\n第一章的事情，他仍记得。\r\n信中写道：<别来> & 等我。";
+// Table of contents entries for chapters; volumes get entries of their own.
+const chapterEntries = (epub: Epub, project: Project) => {
+  const volumes = new Set(project.chapters.map((chapter) => chapter.volume));
+  return epub.toc
+    .map((entry) => entry.label)
+    .filter((label) => !volumes.has(label));
+};
 const imported = () => importNovel("雨夜.txt", new TextEncoder().encode(novel));
 
 describe("TXT import and stable source positions", () => {
@@ -85,24 +95,29 @@ describe("TXT import and stable source positions", () => {
       "中文",
     );
   });
-  it("rejects empty and unsupported files", async () => {
-    await expect(importNovel("a.txt", new Uint8Array())).rejects.toThrow(
-      "为空",
-    );
-    await expect(
-      importNovel("a.pdf", new TextEncoder().encode("text")),
-    ).rejects.toThrow("TXT");
-    await expect(
-      importNovel("a.txt", new TextEncoder().encode("  \n ")),
-    ).rejects.toThrow("正文");
+  it("rejects empty, unsupported and textless files", async () => {
+    await refused(importNovel("a.txt", new Uint8Array()));
+    await refused(importNovel("a.pdf", new TextEncoder().encode("text")));
+    await refused(importNovel("a.txt", new TextEncoder().encode("  \n ")));
   });
 });
 
 describe("chapter correction and reversible cleaning", () => {
   it("retains source text, IDs and source positions after cleaning", async () => {
     const { project } = await imported();
-    expect(cleaningChanges(project)).toHaveLength(2);
     const cleaned = applyCleaning(project);
+    // The preview lists exactly the paragraphs cleaning changes, with their result.
+    const changed = cleaned.chapters.flatMap((chapter, ci) =>
+      chapter.blocks
+        .filter(
+          (block, bi) => block.text !== project.chapters[ci].blocks[bi].text,
+        )
+        .map((block) => [block.id, block.text]),
+    );
+    expect(changed.length).toBeGreaterThan(0);
+    expect(
+      cleaningChanges(project).map((change) => [change.blockId, change.after]),
+    ).toEqual(changed);
     expect(cleaned.chapters[0].blocks[0].text).toBe("他推开门。");
     expect(cleaned.chapters[0].blocks[0].sourceText).toBe("　　他推开门。  ");
     expect(cleaned.chapters[0].blocks[0].id).toBe(
@@ -133,16 +148,21 @@ describe("chapter correction and reversible cleaning", () => {
     expect(merged.chapters[0].blocks[1].text).toBe("雨声");
     expect(merged.chapters[0].blocks[1].kind).toBe("heading");
   });
-  it("does not split at an invalid or first paragraph", async () => {
+  it("does not split at an invalid or first paragraph, or without a title", async () => {
     const { project } = await imported();
-    expect(() =>
-      splitChapter(
-        project,
-        project.chapters[0].id,
-        project.chapters[0].blocks[0].id,
-        "新章",
-      ),
-    ).toThrow("第二段");
+    const before = structuredClone(project);
+    const [first, second] = project.chapters[0].blocks;
+    await refused(() =>
+      splitChapter(project, project.chapters[0].id, first.id, "新章"),
+    );
+    await refused(() =>
+      splitChapter(project, project.chapters[0].id, "missing", "新章"),
+    );
+    await refused(() =>
+      splitChapter(project, project.chapters[0].id, second.id, " "),
+    );
+    await refused(() => mergeNext(project, project.chapters.at(-1)!.id));
+    expect(project).toEqual(before);
   });
 });
 
@@ -174,15 +194,19 @@ describe("portable project persistence", () => {
     const workspace = await imported();
     const zip = await JSZip.loadAsync(await serializeWorkspace(workspace));
     zip.file("source/original", "tampered");
-    await expect(
+    await refused(
       openWorkspace(await zip.generateAsync({ type: "uint8array" })),
-    ).rejects.toThrow("指纹");
+    );
     const duplicate = structuredClone(workspace.project);
     duplicate.chapters[1].id = duplicate.chapters[0].id;
-    expect(() => validateProject(duplicate)).toThrow("重复");
-    expect(() =>
+    await refused(() => validateProject(duplicate));
+    const duplicateBlock = structuredClone(workspace.project);
+    duplicateBlock.chapters[1].blocks[0].id =
+      duplicateBlock.chapters[0].blocks[0].id;
+    await refused(() => validateProject(duplicateBlock));
+    await refused(() =>
       validateProject({ ...workspace.project, schemaVersion: 99 }),
-    ).toThrow();
+    );
   });
 });
 
@@ -216,6 +240,7 @@ describe("EPUB generation, input isolation and scope", () => {
     expect(
       workspace.project.chapters[0].blocks.map((block) => block.text),
     ).toEqual(["Keep this inline text."]);
+    expect(workspace.project.chapters[0].title).toBe("First chapter");
   });
   it("round-trips generated EPUB chapters without importing the navigation as fiction", async () => {
     const { project } = await imported();
@@ -245,43 +270,46 @@ describe("EPUB generation, input isolation and scope", () => {
     project.author = "一位作者";
     const bytes = await generateEpub(project);
     await expect(validateEpub(bytes, 2)).resolves.toBeUndefined();
-    const zip = await JSZip.loadAsync(bytes);
-    const texts = await Promise.all(
-      Object.values(zip.files)
-        .filter((file) => file.name.endsWith(".xhtml"))
-        .map((file) => file.async("string")),
+    // Every paragraph parses back to its own text, markup characters included.
+    const epub = await readEpub(bytes);
+    const blocks = project.chapters.flatMap((chapter) => chapter.blocks);
+    expect(epub.blockIds).toEqual(blocks.map((block) => block.id));
+    expect(
+      epub.sequence.map((item) => (item.type === "block" ? item.text : "")),
+    ).toEqual(blocks.map((block) => block.text));
+    expect(chapterEntries(epub, project)).toEqual(
+      project.chapters.map((chapter) => chapter.title),
     );
-    expect(texts.join("")).toContain("&lt;别来&gt;");
-    expect(texts.join("")).toContain("第一章的事情，他仍记得。");
-    expect(chapterHtml(project.chapters[1])).toContain("&amp;");
+    const html = new DOMParser().parseFromString(
+      `<div xmlns="http://www.w3.org/1999/xhtml">${chapterHtml(project.chapters[1])}</div>`,
+      "application/xhtml+xml",
+    );
+    expect(html.getElementsByTagName("parsererror")).toHaveLength(0);
+    expect(html.documentElement.textContent).toContain(
+      project.chapters[1].blocks.at(-1)!.text,
+    );
   });
   it("exports only the selected chapter and excludes future source content, notes and rights claims", async () => {
     const { project } = await imported();
     const bytes = await generateEpub(project, {
       chapterIds: [project.chapters[0].id],
     });
-    const zip = await JSZip.loadAsync(bytes);
-    const text = (
-      await Promise.all(
-        Object.values(zip.files)
-          .filter((file) => !file.dir)
-          .map((file) => file.async("string")),
-      )
-    ).join("");
-    expect(text).not.toContain("信中写道");
+    const epub = await readEpub(bytes);
+    expect(epub.blockIds).toEqual(
+      project.chapters[0].blocks.map((block) => block.id),
+    );
+    expect(chapterEntries(epub, project)).toEqual([project.chapters[0].title]);
+    const text = await epub.allText();
+    expect(leaks(text, laterClauses(project, after(project, 0)))).toEqual([]);
+    expect(text).not.toContain(project.chapters[1].title);
     expect(text).not.toContain("All rights reserved");
     expect(text).not.toContain("Copyright");
-    expect(zip.file("source/original")).toBeNull();
-    expect(zip.file("project.json")).toBeNull();
+    expect(epub.zip.file("source/original")).toBeNull();
+    expect(epub.zip.file("project.json")).toBeNull();
   });
   it("omits empty optional metadata rejected by EPUBCheck instead of inventing publisher or author", async () => {
     const { project } = await imported();
-    const zip = await JSZip.loadAsync(await generateEpub(project));
-    const path = Object.keys(zip.files).find((path) => path.endsWith(".opf"))!;
-    const opf = new DOMParser().parseFromString(
-      await zip.file(path)!.async("string"),
-      "application/xml",
-    );
+    const { opf } = await readEpub(await generateEpub(project));
     expect(
       Array.from(opf.querySelector("metadata")!.children).every((item) =>
         item.textContent?.trim(),
@@ -304,7 +332,11 @@ describe("EPUB generation, input isolation and scope", () => {
       ),
     ).toBe(true);
     project.chapters[0].blocks[0].text = "乱码\u0000";
-    await expect(generateEpub(project)).rejects.toThrow("无效字符");
+    expect(checkExport(project).some((issue) => issue.level === "error")).toBe(
+      true,
+    );
+    await refused(generateEpub(project));
+    await refused(generateEpub({ ...(await imported()).project, title: "" }));
   });
   it("extracts nested XHTML and ignores executable content without losing inline text", () => {
     const xml = new DOMParser().parseFromString(

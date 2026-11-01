@@ -3,6 +3,8 @@ import { readFile, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { importNovel } from "../src/core/import";
 import { createPlan, addAnalysisToPlan, approvePlan } from "../src/core/plans";
+import { reservedRequests } from "../src/core/budget";
+import { refused } from "./support/rules";
 
 const directory = process.env.BOOKLOOM_TEST_BOOKS;
 it.skipIf(!directory).each(["斗破苍穹.txt", "无限恐怖 (zhttty).epub"])(
@@ -48,9 +50,10 @@ it.skipIf(!directory).each(["斗破苍穹.txt", "无限恐怖 (zhttty).epub"])(
     expect(new Set(ids).size).toBe(ids.length);
     expect(p.production.tasks).toHaveLength(0);
     expect(p.production.imageTasks).toHaveLength(0);
-    expect(() => approvePlan(p, plan.id, plan.items.length)).toThrow(
-      "本书请求上限不足",
-    );
+    // The default book limit cannot reserve a whole-book plan.
+    expect(plan.items.length).toBeGreaterThan(p.production.requestLimit);
+    await refused(() => approvePlan(p, plan.id, plan.items.length));
+    expect(reservedRequests(p)).toBe(0);
     if (process.env.BOOKLOOM_REAL_BOOK_OUTPUT) {
       await mkdir(process.env.BOOKLOOM_REAL_BOOK_OUTPUT, { recursive: true });
       await writeFile(

@@ -1,12 +1,16 @@
 import { defineConfig, devices } from "@playwright/test";
 
+// BOOKLOOM_E2E_PORT runs a separate dev server, so two runs can share a checkout.
+const port = Number(process.env.BOOKLOOM_E2E_PORT || 1420);
+const url = `http://127.0.0.1:${port}`;
+
 export default defineConfig({
   testDir: "./tests/browser",
   fullyParallel: false,
   workers: 1,
   timeout: 30_000,
   use: {
-    baseURL: "http://127.0.0.1:1420",
+    baseURL: url,
     viewport: { width: 1440, height: 920 },
     trace: "retain-on-failure",
   },
@@ -21,8 +25,9 @@ export default defineConfig({
     },
   ],
   webServer: {
-    command: "npm run dev",
-    url: "http://127.0.0.1:1420",
+    command:
+      port === 1420 ? "npm run dev" : `npx vite --host 127.0.0.1 --port ${port}`,
+    url,
     reuseExistingServer: !process.env.CI,
     timeout: 30_000,
   },

@@ -13,6 +13,8 @@ import {
 } from "../src/core/style-bundles";
 import { diagramFixture } from "./fixtures/diagrams";
 import { png } from "./fixtures/image";
+import { laterClauses, leaks } from "./support/book";
+import { refused } from "./support/rules";
 
 it("shares selected grounded facts and pictures with attribution, without unselected novel text or project IDs", async () => {
   const { w, at } = await diagramFixture();
@@ -47,11 +49,29 @@ it("shares selected grounded facts and pictures with attribution, without unsele
   );
   const zip = await JSZip.loadAsync(await serializeStyleBundle(b));
   const json = await zip.file("style.json")!.async("string");
-  expect(json).toContain(illustrated.project.chapters[0].blocks[0].text);
-  expect(json).not.toContain(illustrated.project.production.tasks[0].requestId);
-  expect(json).not.toContain(illustrated.project.chapters[0].id);
-  expect(json).toContain("CC BY 4.0");
-  expect(json).not.toContain("兄妹");
+  const p = illustrated.project;
+  // The selected fact's evidence travels with it…
+  expect(json).toContain(fact.evidence[0].quote);
+  // …but nothing after the shared range, no unselected fact and no project ids.
+  expect(leaks(json, laterClauses(p, at))).toEqual([]);
+  for (const other of p.knowledge.facts)
+    if (other.value !== fact.value) expect(json).not.toContain(other.value);
+  for (const id of [
+    ...p.chapters.flatMap((c) => [c.id, ...c.blocks.map((block) => block.id)]),
+    ...p.knowledge.facts.map((f) => f.id),
+    ...p.production.tasks.map((t) => t.requestId),
+    a.id,
+  ])
+    expect(json).not.toContain(id);
+  expect(b.manifest.materials).toEqual([
+    expect.objectContaining({
+      sha256: a.sha256,
+      source: "本人绘制",
+      license: "CC BY 4.0",
+      attribution: "作者",
+      usage: "保留署名",
+    }),
+  ]);
   const opened = await openStyleBundle(await serializeStyleBundle(b));
   expect(opened.manifest).toEqual(b.manifest);
   expect(opened.bytes[b.manifest.materials[0].id]).toEqual(png);
@@ -81,6 +101,7 @@ it("matches changed chapter titles by exact paragraphs and reports ambiguity wit
   copy.chapters[0].title = "修订后的章节";
   const m = await matchStyleAnchors(copy, [anchor]);
   expect(m[0].positions[0].blockId).toBe(at.blockId);
+  // A rewritten paragraph no longer contains the cited excerpt.
   copy.chapters[0].blocks[1].text = "位置线索已改写。";
   expect((await matchStyleAnchors(copy, [anchor]))[0].positions).toHaveLength(
     0,
@@ -105,9 +126,9 @@ it("rejects unreviewed materials, tampered bytes and undeclared package members"
   );
   const style = createStylePack(w.project, "test"),
     a = illustrated.project.assets[0];
-  await expect(
+  await refused(
     createStyleBundle(illustrated, style, { assetIds: [a.id], factIds: [] }),
-  ).rejects.toThrow("已确认");
+  );
   a.review = "confirmed";
   a.knowledge = "no-spoilers";
   const b = await createStyleBundle(illustrated, style, {
@@ -119,14 +140,18 @@ it("rejects unreviewed materials, tampered bytes and undeclared package members"
     `materials/${b.manifest.materials[0].id}`,
     new Uint8Array([0, 1, 2]),
   );
-  await expect(
+  await refused(
     openStyleBundle(await zip.generateAsync({ type: "uint8array" })),
-  ).rejects.toThrow("指纹");
+  );
   const clean = await JSZip.loadAsync(await serializeStyleBundle(b));
+  expect(
+    (await openStyleBundle(await clean.generateAsync({ type: "uint8array" })))
+      .manifest,
+  ).toEqual(b.manifest);
   clean.file("log.txt", "private-log");
-  await expect(
+  await refused(
     openStyleBundle(await clean.generateAsync({ type: "uint8array" })),
-  ).rejects.toThrow("未列入");
+  );
 });
 it("does not match a quote when offsets or full paragraph anchors have changed", async () => {
   const w = await importNovel(
@@ -138,7 +163,7 @@ it("does not match a quote when offsets or full paragraph anchors have changed",
   const anchor = await portableStyleAnchor(
     w.project,
     { chapterId: ch.id, blockId: block.id, edge: "after" },
-    { start: 0, end: 2, quote: "林舟" },
+    { start: 0, end: 2, quote: block.text.slice(0, 2) },
   );
   expect(
     (await matchStyleAnchors(w.project, [anchor]))[0].positions,

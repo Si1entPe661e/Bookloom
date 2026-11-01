@@ -1,15 +1,56 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import { novelText } from "../fixtures/novel";
+import { readerThemes } from "../../src/core/reader";
 import {
-  bookShown,
   frameWith,
   importBook,
-  readingState,
-  runningHead,
-  selectText,
   styledEpub,
+  styledEpubColors,
 } from "./reader-helpers";
+import {
+  appReady,
+  atChapter,
+  backToLibrary,
+  bookmarkedHere,
+  changeReaderSettings,
+  closeFootnote,
+  contentsGroups,
+  controlsShown,
+  deleteHighlight,
+  drawnHighlights,
+  editInStudio,
+  editNote,
+  exportNotes,
+  focusReading,
+  footnote,
+  highlight,
+  imageViewer,
+  nextChapter,
+  openBookmark,
+  openContents,
+  openFromShelf,
+  readerChapter,
+  readerFraction,
+  readerReady,
+  readerSettings,
+  readingStateOf,
+  removeFromShelf,
+  scrollUntil,
+  searchBook,
+  shelfCover,
+  shelfFilter,
+  shelfTitles,
+  sidebarAuthor,
+  sidebarCover,
+  sidebarShown,
+  startReading,
+  toShelf,
+  toggleBookmark,
+  turnPage,
+} from "./support/reader";
+import { draft, library, savedDraft } from "./support/state";
+import { chooseTemplate, typeParagraph } from "./support/workflow";
 
 const longText = [
   "第一章 潮声",
@@ -33,14 +74,42 @@ const longText = [
   ),
 ].join("\n");
 
+// The project the reader opened, as saved.
+const opened = (page: Page) => savedDraft(page);
+const stateOf = async (page: Page) =>
+  (await readingStateOf(page, (await draft(page))!.id))!;
+// The reading place once scrolling has come to rest.
+async function settledPlace(page: Page) {
+  let last = "";
+  await expect
+    .poll(
+      async () => {
+        const place = JSON.stringify((await stateOf(page)).location);
+        const settled = place === last;
+        last = place;
+        return settled;
+      },
+      { intervals: [500] },
+    )
+    .toBe(true);
+  return JSON.parse(last) as { chapterId: string; fraction: number };
+}
+const chapterOf = async (page: Page, id: string) =>
+  (await draft(page))!.chapters.find((c) => c.id === id)?.title;
+// The first clause of a paragraph, enough to find it on the page.
+const clause = (text: string) => text.trim().split(/[，。]/)[0];
+const rgb = (hex: string) =>
+  `rgb(${[1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(", ")})`;
+
 test("an imported EPUB is shown as published: its stylesheet, images, cover, author and nested contents", async ({
   page,
-}, info) => {
+}) => {
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
   await importBook(page, "海港纪事.epub", await styledEpub());
-  await expect(runningHead(page)).toHaveText("第一章 灯火");
-  const frame = await frameWith(page, "港口的灯一盏盏亮起来");
+  const book = await opened(page);
+  await atChapter(page, book.chapters[0].title);
+  const frame = await frameWith(page, clause(book.chapters[0].blocks[0].text));
   // The book's own CSS applies inside the page, as in Readest.
   expect(
     await frame
@@ -49,31 +118,30 @@ test("an imported EPUB is shown as published: its stylesheet, images, cover, aut
         getComputedStyle(h).color,
         getComputedStyle(h).textAlign,
       ]),
-  ).toEqual(["rgb(160, 32, 32)", "center"]);
+  ).toEqual([styledEpubColors.title, "center"]);
   expect(
     await frame.locator("p.lead").evaluate((p) => getComputedStyle(p).color),
-  ).toBe("rgb(20, 80, 140)");
-  await expect(page.locator(".reader-book-identity p")).toHaveText("沈青");
-  await expect(page.locator(".reader-book-identity img")).toBeVisible();
-  const contents = page.getByRole("navigation", { name: "阅读目录" });
-  await expect(
-    contents.getByRole("button", { name: "收起 第一卷 港口" }),
-  ).toBeVisible();
-  await contents.getByRole("button", { name: "第二章 地图" }).click();
-  await expect(runningHead(page)).toHaveText("第二章 地图");
-  const map = (await frameWith(page, "旧地图")).locator("img.map");
+  ).toBe(styledEpubColors.lead);
+  await expect(sidebarAuthor(page, book.author)).toBeVisible();
+  await expect(sidebarCover(page, book.title)).toBeVisible();
+  // The volume holds its chapters in the contents.
+  expect(await contentsGroups(page)).toEqual(["第一卷 港口"]);
+  await openContents(page, book.chapters[1].title);
+  await atChapter(page, book.chapters[1].title);
+  const map = (
+    await frameWith(page, clause(book.chapters[1].blocks[0].text))
+  ).getByRole("img");
   await expect
     .poll(() =>
       map.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth),
     )
     .toBe(1);
-  await page.screenshot({ path: info.outputPath("epub-published.png") });
   await map.click();
-  await expect(page.getByRole("dialog", { name: "查看图片" })).toBeVisible();
+  await expect(imageViewer(page)).toBeVisible();
   await page.keyboard.press("Escape");
-  await expect(page.getByRole("dialog", { name: "查看图片" })).toHaveCount(0);
-  await page.getByRole("button", { name: "返回书架" }).click();
-  await expect(page.locator(".shelf-book img")).toBeVisible();
+  await expect(imageViewer(page)).toHaveCount(0);
+  await backToLibrary(page);
+  await expect(shelfCover(page, book.title)).toBeVisible();
   expect(errors).toEqual([]);
 });
 
@@ -81,57 +149,59 @@ test("a footnote reference opens the note beside the text instead of leaving the
   page,
 }) => {
   await importBook(page, "海港纪事.epub", await styledEpub());
-  const frame = await frameWith(page, "港口的灯一盏盏亮起来");
+  const book = await opened(page);
+  const frame = await frameWith(page, clause(book.chapters[0].blocks[0].text));
   // As in Readest, the note's own text is not part of the page.
-  await expect(frame.locator("aside")).toBeHidden();
+  const aside = frame.locator("aside");
+  await expect(aside).toBeHidden();
+  const note = (await aside.textContent())!.trim();
   await frame.locator('a[href="#n1"]').click();
-  const note = page.getByRole("dialog", { name: "注释" });
-  await expect(note).toBeVisible();
+  await expect(footnote(page)).toBeVisible();
   await expect
     .poll(() =>
-      note
+      footnote(page)
         .locator("foliate-view iframe")
         .contentFrame()
         .locator("body")
         .textContent(),
     )
-    .toContain("旧港在城东");
-  await expect(runningHead(page)).toHaveText("第一章 灯火");
-  await note.getByRole("button", { name: "关闭注释" }).click();
-  await expect(note).toBeHidden();
+    .toContain(note);
+  await atChapter(page, book.chapters[0].title);
+  await closeFootnote(page);
+  await expect(footnote(page)).toBeHidden();
 });
 
 test("a TXT book reads as the EPUB Bookloom makes: pages, contents, search, bookmarks, settings and restore", async ({
   page,
-}, info) => {
+}) => {
   await importBook(page, "潮汐来信.txt", longText);
-  await expect(runningHead(page)).toHaveText("第一章 潮声");
-  await expect(page.locator(".reader-position-label")).toHaveText(
-    /^1 \/ \d+ 页$/,
-  );
-  await page.getByRole("button", { name: "下一页", exact: true }).click();
-  await expect(page.locator(".reader-position-label")).toHaveText(/^2 \/ /);
-  // foliate-js ignores a turn while the previous one is still settling.
-  await page.waitForTimeout(400);
-  await page.keyboard.press("ArrowRight");
-  await expect(page.locator(".reader-position-label")).toHaveText(/^3 \/ /);
-  await page.waitForTimeout(400);
-  await page.keyboard.press("ArrowLeft");
-  await expect(page.locator(".reader-position-label")).toHaveText(/^2 \/ /);
-  await page.waitForTimeout(400);
-  await page.getByRole("button", { name: "下一章", exact: true }).click();
-  await expect(runningHead(page)).toHaveText("第二章 灯塔");
-  await page.getByRole("button", { name: "添加书签", exact: true }).click();
-  await expect(
-    page.getByRole("button", { name: "移除当前书签" }),
-  ).toBeVisible();
-  await page.getByRole("button", { name: "阅读设置", exact: true }).click();
-  await page.getByRole("button", { name: "增大字号", exact: true }).click();
-  await page.getByRole("tab", { name: "颜色" }).click();
-  await page.getByRole("button", { name: "夜间", exact: true }).click();
-  await page.getByRole("button", { name: "关闭", exact: true }).click();
-  await expect(page.locator(".reader-root")).toHaveClass(/reader-dark/);
-  const frame = await frameWith(page, "灯塔第1级台阶");
+  const book = await opened(page);
+  const [first, second, third] = book.chapters;
+  await atChapter(page, first.title);
+  // Turning pages by button and keyboard moves through the book.
+  let at = await readerFraction(page);
+  for (const [direction, how] of [
+    ["forward", "button"],
+    ["forward", "key"],
+    ["back", "key"],
+  ] as const) {
+    await turnPage(page, direction, how);
+    const before = at;
+    await expect
+      .poll(async () => (at = await readerFraction(page)))
+      [direction === "forward" ? "toBeGreaterThan" : "toBeLessThan"](before);
+  }
+  await nextChapter(page);
+  await atChapter(page, second.title);
+  await toggleBookmark(page);
+  await expect
+    .poll(async () => (await stateOf(page)).bookmarks.map((b) => b.chapterId))
+    .toEqual([second.id]);
+  await changeReaderSettings(page, { larger: 1, theme: "dark" });
+  const settings = await readerSettings(page);
+  expect(settings).toMatchObject({ theme: "dark" });
+  // The chosen size and theme reach the book page.
+  const frame = await frameWith(page, clause(second.blocks[0].text));
   await expect
     .poll(() =>
       frame
@@ -142,178 +212,143 @@ test("a TXT book reads as the EPUB Bookloom makes: pages, contents, search, book
           getComputedStyle(p.ownerDocument.documentElement).fontSize,
         ]),
     )
-    .toEqual(["rgb(224, 224, 224)", "23px"]);
-  await page.screenshot({ path: info.outputPath("reader-dark.png") });
-  await page.getByRole("button", { name: "搜索全书", exact: true }).click();
-  await page.getByLabel("搜索正文").fill("晴日来了");
-  await expect(page.locator(".reader-result-count")).toHaveText("1 处匹配");
-  await page.locator(".reader-search-results button").first().click();
-  await expect(runningHead(page)).toHaveText("第三章 晴日");
-  await page.getByRole("button", { name: "书签", exact: true }).click();
-  await page.locator(".reader-saved-item > button").first().click();
-  await expect(runningHead(page)).toHaveText("第二章 灯塔");
-  await expect(
-    page.getByRole("button", { name: "移除当前书签" }),
-  ).toBeVisible();
-  await page.getByRole("button", { name: "目录", exact: true }).click();
-  await page
-    .getByRole("navigation", { name: "阅读目录" })
-    .getByRole("button", { name: "第三章 晴日" })
-    .click();
-  await expect(runningHead(page)).toHaveText("第三章 晴日");
-  await expect
-    .poll(async () => (await readingState(page))?.location?.quote)
-    .toContain("晴日来了");
+    .toEqual([rgb(readerThemes.dark.ink), `${settings.fontSize}px`]);
+  const results = await searchBook(page, clause(third.blocks[0].text));
+  await expect(results).toHaveCount(1);
+  await results.click();
+  await atChapter(page, third.title);
+  await openBookmark(page, second.title);
+  await atChapter(page, second.title);
+  await expect.poll(() => bookmarkedHere(page)).toBe(true);
+  await openContents(page, third.title);
+  await atChapter(page, third.title);
   await page.reload();
-  await bookShown(page);
-  await expect(runningHead(page)).toHaveText("第三章 晴日");
-  await page.getByRole("button", { name: "专注阅读", exact: true }).click();
-  await expect(page.locator(".reader-topbar")).toBeHidden();
+  await readerReady(page);
+  await atChapter(page, third.title);
+  expect(await readerSettings(page)).toEqual(settings);
+  expect((await stateOf(page)).bookmarks.map((b) => b.chapterId)).toEqual([
+    second.id,
+  ]);
+  await focusReading(page);
+  await expect.poll(() => controlsShown(page)).toBe(false);
   await page.keyboard.press("Escape");
-  await expect(page.locator(".reader-topbar")).toBeVisible();
-  await page.getByRole("button", { name: "返回书架" }).click();
-  const filters = page.getByRole("navigation", { name: "书架筛选" });
-  await filters.getByRole("button", { name: /^正在阅读/ }).click();
-  await expect(page.locator(".shelf-book")).toHaveCount(1);
+  await expect.poll(() => controlsShown(page)).toBe(true);
+  await backToLibrary(page);
+  await shelfFilter(page, "reading");
+  await expect.poll(() => shelfTitles(page)).toEqual([book.title]);
 });
 
 test("scrolled mode keeps reading across chapters and restores the place", async ({
   page,
 }) => {
   await importBook(page, "潮汐来信.txt", longText);
-  await page.getByRole("button", { name: "阅读设置", exact: true }).click();
-  await page.getByRole("tab", { name: "布局" }).click();
-  await page.getByRole("button", { name: "滚动", exact: true }).click();
-  await page.getByRole("button", { name: "关闭", exact: true }).click();
-  await expect(page.locator(".reader-main")).toHaveClass(/reader-mode-scroll/);
-  for (let i = 0; i < 12; i++) await page.keyboard.press("PageDown");
-  await expect
-    .poll(async () => (await readingState(page)).progress)
-    .toBeGreaterThan(0.05);
-  const before = (await readingState(page)).location;
+  const book = await opened(page);
+  await changeReaderSettings(page, { mode: "scroll" });
+  expect(await readerSettings(page)).toMatchObject({ mode: "scroll" });
+  // Scrolling past the end of a chapter carries on into the next one.
+  await scrollUntil(page, async () => {
+    const at = await readerChapter(page);
+    return book.chapters.slice(1).some((c) => c.title === at);
+  });
+  const before = await settledPlace(page);
+  expect(before.chapterId).not.toBe(book.chapters[0].id);
   await page.reload();
-  await bookShown(page);
+  await readerReady(page);
+  await atChapter(page, (await chapterOf(page, before.chapterId))!);
   await expect
-    .poll(async () =>
-      Math.abs((await readingState(page)).progress - before.fraction),
-    )
+    .poll(async () => Math.abs((await readerFraction(page)) - before.fraction))
     .toBeLessThan(0.05);
 });
 
 test("selected text becomes a highlight with a note that survives reload, edits, export and deletion", async ({
   page,
-}, info) => {
+}) => {
   await importBook(page, "潮汐来信.txt", novelText);
-  const frame = await frameWith(page, "林遥在旧码头捡到了一只铁盒");
-  await selectText(frame, "林遥在旧码头捡到了一只铁盒");
-  const toolbar = page.getByRole("toolbar", { name: "选中文字操作" });
-  await expect(toolbar).toBeVisible();
-  await toolbar.getByRole("button", { name: "绿色高亮" }).click();
-  await toolbar.getByRole("button", { name: "下划线" }).click();
-  await toolbar.getByRole("button", { name: "笔记", exact: true }).click();
-  await page.getByLabel("笔记内容").fill("这个细节之后再读。");
-  await page.getByRole("button", { name: "保存笔记", exact: true }).click();
+  const book = await opened(page);
+  const chapter = book.chapters[0];
+  const quote = clause(chapter.blocks[0].text);
+  await highlight(page, await frameWith(page, quote), quote, {
+    color: "green",
+    style: "underline",
+    note: "这个细节之后再读。",
+  });
   await expect
-    .poll(async () => (await readingState(page)).annotations)
+    .poll(async () => (await stateOf(page)).annotations)
     .toEqual([
       expect.objectContaining({
-        quote: "林遥在旧码头捡到了一只铁盒",
+        quote,
         note: "这个细节之后再读。",
         color: "green",
         style: "underline",
-        label: "第一章 潮声",
+        label: chapter.title,
       }),
     ]);
-  const drawn = () =>
-    page.evaluate(() => {
-      const paginator = document
-        .querySelector("foliate-view")!
-        .shadowRoot!.querySelector("foliate-paginator")!;
-      return [...paginator.shadowRoot!.querySelectorAll("svg g")].filter(
-        (g) => g.getAttribute("fill") === "#4ade80",
-      ).length;
-    });
-  await expect.poll(drawn).toBe(1);
-  await page.getByRole("button", { name: "笔记", exact: true }).click();
-  await expect(page.locator(".reader-note")).toContainText(
-    "这个细节之后再读。",
-  );
-  await page.screenshot({ path: info.outputPath("reader-notes.png") });
+  await expect.poll(() => drawnHighlights(page, "green")).toBe(1);
   await page.reload();
-  await bookShown(page);
-  await expect.poll(drawn).toBe(1);
-  await page.getByRole("button", { name: "笔记", exact: true }).click();
-  await page.getByRole("button", { name: "编辑笔记", exact: true }).click();
-  await page.getByLabel("笔记内容").fill("");
-  await page.getByRole("button", { name: "保存笔记", exact: true }).click();
-  await expect(page.getByRole("status")).toHaveText("笔记已清除");
-  await page.getByRole("button", { name: "编辑笔记", exact: true }).click();
-  await page.getByLabel("笔记内容").fill("更新后的阅读笔记。");
-  await page.getByRole("button", { name: "保存笔记", exact: true }).click();
-  const downloadPromise = page.waitForEvent("download");
-  await page.getByRole("button", { name: "导出阅读笔记", exact: true }).click();
-  const path = info.outputPath("notes.md");
-  await (await downloadPromise).saveAs(path);
-  expect(await readFile(path, "utf8")).toContain("更新后的阅读笔记。");
-  await page
-    .getByRole("button", { name: "删除高亮或笔记", exact: true })
-    .click();
-  await expect.poll(drawn).toBe(0);
+  await readerReady(page);
+  await expect.poll(() => drawnHighlights(page, "green")).toBe(1);
+  // Clearing the note keeps the highlight.
+  await editNote(page, "");
   await expect
-    .poll(async () => (await readingState(page)).annotations)
-    .toEqual([]);
+    .poll(async () => (await stateOf(page)).annotations)
+    .toEqual([expect.objectContaining({ quote, note: "" })]);
+  await editNote(page, "更新后的阅读笔记。");
+  const notes = await readFile(
+    (await (await exportNotes(page)).path())!,
+    "utf8",
+  );
+  expect(notes).toContain("更新后的阅读笔记。");
+  expect(notes).toContain(quote);
+  await deleteHighlight(page);
+  await expect.poll(() => drawnHighlights(page, "green")).toBe(0);
+  await expect.poll(async () => (await stateOf(page)).annotations).toEqual([]);
 });
 
 test("a highlight made on the published EPUB is found again after Bookloom styles the book", async ({
   page,
 }) => {
   await importBook(page, "海港纪事.epub", await styledEpub());
-  const frame = await frameWith(page, "港口的灯一盏盏亮起来");
-  await selectText(frame, "港口的灯一盏盏亮起来");
-  await page
-    .getByRole("toolbar", { name: "选中文字操作" })
-    .getByRole("button", { name: "高亮", exact: true })
-    .click();
+  const book = await opened(page);
+  const quote = clause(book.chapters[0].blocks[1].text);
+  await highlight(page, await frameWith(page, quote), quote, {
+    color: "blue",
+  });
   await expect
-    .poll(async () => (await readingState(page)).annotations[0]?.edition)
+    .poll(async () => (await stateOf(page)).annotations[0]?.edition)
     .toBe("source");
-  // Choosing another template makes the reader show the book Bookloom makes.
-  await page.getByRole("button", { name: "创作" }).click();
-  await page.getByLabel("更多操作").click();
-  await page.getByRole("button", { name: "编辑", exact: true }).click();
-  await page
-    .getByRole("group", { name: "阅读模板" })
-    .getByRole("button", { name: /清晰阅读/ })
-    .click();
-  await page.getByRole("button", { name: "开始阅读", exact: true }).click();
-  await bookShown(page);
+  // Another template makes the reader show the book Bookloom makes.
+  await editInStudio(page);
+  await chooseTemplate(page, "modern");
+  await startReading(page);
   await expect
-    .poll(async () => (await readingState(page)).annotations[0])
-    .toMatchObject({ edition: "made", quote: "港口的灯一盏盏亮起来" });
-  expect((await readingState(page)).annotations[0].cfi).toMatch(/ir-c-/);
+    .poll(async () => (await stateOf(page)).annotations)
+    .toEqual([expect.objectContaining({ edition: "made", quote })]);
+  await expect.poll(() => drawnHighlights(page, "blue")).toBe(1);
 });
 
 test("an edit immediately followed by switching books appears in the reader", async ({
   page,
 }) => {
   await importBook(page, "第一本.txt", novelText);
-  await page.getByRole("button", { name: "返回书架" }).click();
+  await backToLibrary(page);
   await importBook(page, "第二本.txt", novelText, false);
-  await page.getByRole("button", { name: "创作" }).click();
-  await page.getByLabel("更多操作").click();
-  await page.getByRole("button", { name: "编辑", exact: true }).click();
-  await page.getByRole("button", { name: "正文编辑", exact: true }).click();
-  await page
-    .getByRole("textbox", { name: "第 1 段", exact: true })
-    .fill("立即切换也必须保留的正文。");
-  await page.getByRole("button", { name: "书架", exact: true }).click();
-  await page
-    .getByRole("button", { name: "阅读《第一本》", exact: true })
-    .click();
-  await page.getByRole("button", { name: "返回书架" }).click();
-  await page
-    .getByRole("button", { name: "阅读《第二本》", exact: true })
-    .click();
+  await editInStudio(page);
+  // The edit is still in its field when the shelf opens.
+  await typeParagraph(page, 0, "立即切换也必须保留的正文。");
+  await toShelf(page);
+  await openFromShelf(page, "第一本");
+  await readerReady(page);
+  await backToLibrary(page);
+  await openFromShelf(page, "第二本");
+  await frameWith(page, "立即切换也必须保留的正文。");
+  await savedDraft(
+    page,
+    (p) =>
+      p.title === "第二本" &&
+      p.chapters[0].blocks[0].text === "立即切换也必须保留的正文。",
+  );
+  await page.reload();
+  await readerReady(page);
   await frameWith(page, "立即切换也必须保留的正文。");
 });
 
@@ -321,52 +356,45 @@ test("removing the active book does not bring it back on reload", async ({
   page,
 }) => {
   await importBook(page, "海港纪事.epub", await styledEpub());
-  await page.getByRole("button", { name: "返回书架" }).click();
-  await expect(page.locator(".shelf-book")).toHaveCount(1);
-  await page
-    .getByRole("button", { name: "移除《海港纪事》", exact: true })
-    .click();
-  await page.getByRole("button", { name: "移除书籍", exact: true }).click();
-  await expect(page.locator(".shelf-book")).toHaveCount(0);
+  const book = await opened(page);
+  await backToLibrary(page);
+  await expect.poll(() => shelfTitles(page)).toEqual([book.title]);
+  await removeFromShelf(page, book.title);
   await page.reload();
-  await expect(page.getByText("书架为空")).toBeVisible();
+  await appReady(page);
+  expect(await library(page)).toEqual([]);
+  expect(await shelfTitles(page)).toEqual([]);
 });
 
 test("a narrow window reads one page at a time without horizontal overflow", async ({
   page,
-}, info) => {
+}) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await importBook(page, "潮汐来信.txt", longText);
-  await expect(runningHead(page)).toHaveText("第一章 潮声");
-  await page.getByRole("button", { name: "展开阅读侧栏" }).click();
-  await page
-    .getByRole("navigation", { name: "阅读目录" })
-    .getByRole("button", { name: "第二章 灯塔" })
-    .click();
-  await expect(
-    page.getByRole("complementary", { name: "阅读侧栏" }),
-  ).toBeHidden();
-  await expect(runningHead(page)).toHaveText("第二章 灯塔");
+  const book = await opened(page);
+  await openContents(page, book.chapters[1].title);
+  // Choosing a chapter hands the narrow window back to the text.
+  expect(await sidebarShown(page)).toBe(false);
+  await atChapter(page, book.chapters[1].title);
   expect(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= innerWidth,
     ),
   ).toBe(true);
-  await page.screenshot({ path: info.outputPath("reader-mobile.png") });
 });
 
 test("paging back from a chapter reached through the contents shows the chapter before it", async ({
   page,
 }) => {
   await importBook(page, "潮汐来信.txt", longText);
-  await expect(runningHead(page)).toHaveText("第一章 潮声");
-  await page
-    .getByRole("navigation", { name: "阅读目录" })
-    .getByRole("button", { name: "第三章 晴日" })
-    .click();
-  await expect(runningHead(page)).toHaveText("第三章 晴日");
-  await page.waitForTimeout(400);
-  await page.getByRole("button", { name: "向前翻页", exact: true }).click();
-  await expect(runningHead(page)).toHaveText("第二章 灯塔");
-  await expect(page.locator(".reader-footer-info")).toHaveText("本章最后一页");
+  const book = await opened(page);
+  await openContents(page, book.chapters[1].title);
+  await atChapter(page, book.chapters[1].title);
+  const secondStart = await readerFraction(page);
+  await openContents(page, book.chapters[2].title);
+  await atChapter(page, book.chapters[2].title);
+  await turnPage(page, "back");
+  await atChapter(page, book.chapters[1].title);
+  // It lands on that chapter's last page, not its first.
+  expect(await readerFraction(page)).toBeGreaterThan(secondStart);
 });

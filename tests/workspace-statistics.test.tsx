@@ -18,18 +18,28 @@ vi.mock("../src/core/library", () => ({
 
 afterEach(() => vi.restoreAllMocks());
 
+// The view and inspector controls, found by their accessible names.
+const controls = {
+  original: "原文对照",
+  showInspector: "显示设置",
+  closeInspector: "关闭设置",
+};
+
 it("keeps chapter word counts when only the view or inspector changes", async () => {
   localStorage.setItem("bookloom-surface", "studio");
   localStorage.setItem("bookloom-creation-editor", "true");
+  // Chapters differ in length so each count can be matched to its chapter.
   const text = Array.from(
     { length: 30 },
     (_, i) =>
-      `第${i + 1}章 远行\n${"海风掠过灯塔，他们继续前行。\n".repeat(40)}`,
+      `第${i + 1}章 远行${i + 1}\n${"海风掠过灯塔，他们继续前行。\n".repeat(20 + i)}`,
   ).join("\n");
   const workspace = await importNovel(
     "statistics.txt",
     new TextEncoder().encode(text),
   );
+  const chapters = workspace.project.chapters;
+  const words = new Map(chapters.map((c) => [c.id, model.chapterWords(c)]));
   vi.mocked(loadDraft).mockResolvedValue(workspace);
   const count = vi.spyOn(model, "chapterWords");
   const scrollTo = Object.getOwnPropertyDescriptor(
@@ -46,26 +56,32 @@ it("keeps chapter word counts when only the view or inspector changes", async ()
   const container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);
+  const button = (name: string) =>
+    [...container.querySelectorAll("button")].find(
+      (node) =>
+        node.textContent === name || node.getAttribute("aria-label") === name,
+    )!;
+  // Each chapter's entry in the chapter list, found by its title.
+  const chapterEntry = (title: string) =>
+    [...container.querySelectorAll("button")].find(
+      (node) => node.querySelector("strong")?.textContent === title,
+    );
+  const expectCounts = () => {
+    for (const chapter of chapters)
+      expect(chapterEntry(chapter.title)?.textContent).toContain(
+        `${words.get(chapter.id)} 字`,
+      );
+  };
   try {
     await act(async () => root.render(<App />));
-    expect(container.querySelectorAll(".chapter-item")).toHaveLength(30);
-    expect(
-      container.querySelector(".chapter-item-text")?.textContent,
-    ).toContain("480 字");
+    expectCounts();
     expect(count).toHaveBeenCalled();
     count.mockClear();
-    const button = (name: string) =>
-      [...container.querySelectorAll("button")].find(
-        (node) =>
-          node.textContent === name || node.getAttribute("aria-label") === name,
-      )!;
-    await act(async () => button("原文对照").click());
-    await act(async () => button("显示设置")?.click());
-    await act(async () => button("关闭设置").click());
+    await act(async () => button(controls.original).click());
+    await act(async () => button(controls.showInspector)?.click());
+    await act(async () => button(controls.closeInspector).click());
     expect(count).not.toHaveBeenCalled();
-    expect(
-      container.querySelector(".chapter-item-text")?.textContent,
-    ).toContain("480 字");
+    expectCounts();
   } finally {
     await act(async () => root.unmount());
     container.remove();

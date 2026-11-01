@@ -17,10 +17,41 @@ import { openWorkspace, serializeWorkspace } from "../src/core/project";
 import { validateProject, newId } from "../src/core/model";
 import { generateEpub } from "../src/core/export";
 import { png } from "./fixtures/image";
-import JSZip from "jszip";
+import { resolvePosition } from "../src/core/media";
+import type { ContentPosition } from "../src/core/media-schema";
+import type { Diagram } from "../src/core/diagram-schema";
+import type { Project } from "../src/core/model";
+import { laterClauses, leaks, split } from "./support/book";
+import { figureNeighbours, readEpub } from "./support/epub";
+import { refused } from "./support/rules";
 
 import { diagramFixture } from "./fixtures/diagrams";
 
+// Source text and fact values that only become known after the boundary.
+function laterKnowledge(p: Project, boundary: ContentPosition) {
+  const limit = resolvePosition(p, boundary)!.ordinal;
+  const seen = split(p, boundary).earlier.join("\n");
+  return [
+    ...laterClauses(p, boundary),
+    ...p.knowledge.facts
+      .filter((f) => resolvePosition(p, f.revealedAt)!.ordinal > limit)
+      .map((f) => f.value)
+      .filter((value) => !seen.includes(value)),
+  ];
+}
+const parseSvg = (svg: string) =>
+  new DOMParser().parseFromString(svg, "image/svg+xml");
+const texts = (doc: Document) =>
+  [...doc.querySelectorAll("text")].map((t) => t.textContent || "");
+// Text the drawing adds besides the diagram's own title, names and labels.
+const notes = (p: Project, d: Diagram) => {
+  const own = new Set([
+    d.name,
+    ...d.nodes.map((n) => n.name),
+    ...d.edges.map((e) => e.label),
+  ]);
+  return texts(parseSvg(diagramSvg(p, d))).filter((t) => !own.has(t));
+};
 async function graph(kind: "map" | "relationship" = "relationship") {
   const { w, at } = await diagramFixture();
   const made = createDiagram(w.project, kind, at);
@@ -49,9 +80,16 @@ describe("grounded editable book diagrams", () => {
   it("draws confirmed names and relations without revealing later kinship, IDs or quoted markup", async () => {
     const { w, d, at } = await graph();
     const svg = diagramSvg(w.project, d);
-    expect(svg).toContain("同行的伙伴");
-    expect(svg).not.toContain("兄妹");
-    expect(svg).not.toContain(d.nodes[0].id);
+    const drawn = texts(parseSvg(svg));
+    for (const label of [...d.nodes.map((n) => n.name), d.edges[0].label])
+      expect(drawn).toContain(label);
+    expect(leaks(svg, laterKnowledge(w.project, at))).toEqual([]);
+    expect(
+      leaks(
+        svg,
+        [...d.nodes, ...d.edges].map((x) => x.id),
+      ),
+    ).toEqual([]);
     expect(
       diagramCurrent(w.project, d, {
         ...at,
@@ -59,23 +97,33 @@ describe("grounded editable book diagrams", () => {
         edge: "before",
       }),
     ).toBe(false);
-    expect(() =>
+    const fresh = createDiagram(w.project, "relationship", at);
+    await refused(() =>
       addDiagramNode(
-        w.project,
-        d.id,
+        fresh.project,
+        fresh.diagram.id,
         w.project.knowledge.facts.at(-1)!.id,
         "阿澜",
       ),
-    ).toThrow("当前范围");
+    );
+    expect(fresh.project.diagrams.at(-1)!.nodes).toEqual([]);
+    const name = '<script>alert("x")</script>';
     const p = changeDiagram(w.project, d.id, (d) => {
-      d.name = '<script>alert("x")</script>';
+      d.name = name;
     });
-    expect(diagramSvg(p, p.diagrams[0])).toContain("&lt;script&gt;");
-    expect(diagramSvg(p, p.diagrams[0])).not.toContain("<script>");
+    const doc = parseSvg(diagramSvg(p, p.diagrams[0]));
+    expect(doc.querySelector("parsererror")).toBeNull();
+    expect(doc.getElementsByTagName("script")).toHaveLength(0);
+    expect(texts(doc)).toContain(name);
   });
   it("marks geographical coordinates unknown and distinguishes artistic connections", async () => {
     const { w, d } = await graph("map");
-    expect(diagramSvg(w.project, d)).toContain("方位仅供参考");
+    const relationship = await graph();
+    // The map carries its own note that positions are not geography.
+    expect(notes(w.project, d).length).toBeGreaterThan(0);
+    expect(notes(w.project, d)).not.toEqual(
+      notes(relationship.w.project, relationship.d),
+    );
     const p = addDiagramEdge(w.project, d.id, {
       source: d.nodes[1].id,
       target: d.nodes[0].id,
@@ -83,8 +131,14 @@ describe("grounded editable book diagrams", () => {
       direction: "both",
       factId: null,
     });
-    expect(diagramSvg(p, p.diagrams[0])).toContain('stroke-dasharray="7 5"');
-    expect(() =>
+    const [sourced, artistic] = [
+      ...parseSvg(diagramSvg(p, p.diagrams[0])).querySelectorAll(
+        "svg > g path",
+      ),
+    ];
+    expect(sourced.hasAttribute("stroke-dasharray")).toBe(false);
+    expect(artistic.hasAttribute("stroke-dasharray")).toBe(true);
+    await refused(() =>
       addDiagramEdge(p, d.id, {
         source: d.nodes[0].id,
         target: d.nodes[1].id,
@@ -92,10 +146,12 @@ describe("grounded editable book diagrams", () => {
         direction: "none",
         factId: p.knowledge.facts[0].id,
       }),
-    ).toThrow("明确关系");
-    expect(() =>
+    );
+    await refused(() =>
       addDiagramNode(p, d.id, d.nodes[0].basis.factId, "皇城"),
-    ).toThrow("名称需要");
+    );
+    expect(p.diagrams[0].nodes).toHaveLength(2);
+    expect(p.diagrams[0].edges).toHaveLength(2);
   });
   it("invalidates only source-dependent drawings, keeps old bytes, and requires a new render after layout edits", async () => {
     const { w, d, at } = await graph();
@@ -163,7 +219,11 @@ describe("grounded editable book diagrams", () => {
     const { w, d } = await graph();
     w.project.chapters[0].blocks[1].text += "新添一个路标。";
     expect(diagramCurrent(w.project, d)).toBe(false);
-    expect(() => diagramSvg(w.project, d)).toThrow("正文已修改");
+    await refused(() => diagramSvg(w.project, d));
+    await refused(
+      saveDiagramImage(w, d.id, { bytes: png, width: 1, height: 1 }, true),
+    );
+    expect(w.project.assets).toEqual([]);
   });
   it("lays out disconnected nodes and cycles with readable long labels, bounded history and stable identities", async () => {
     const { w, d } = await graph();
@@ -220,27 +280,26 @@ describe("grounded editable book diagrams", () => {
       chapterIds: [reopened.project.chapters[0].id],
       assetBytes: reopened.assetBytes,
     });
-    const zip = await JSZip.loadAsync(out);
-    const html = (
-      await Promise.all(
-        Object.values(zip.files)
-          .filter((f) => /\.xhtml$/.test(f.name))
-          .map((f) => f.async("string")),
-      )
-    ).join("\n");
-    expect(html).toContain("同行的伙伴");
-    expect(html).not.toContain("兄妹");
-    expect(Object.keys(zip.files).some((f) => /\.png$/.test(f))).toBe(true);
+    const epub = await readEpub(out);
+    const figure = reopened.project.illustrations[0];
+    const chapter = reopened.project.chapters[0];
+    expect(figureNeighbours(epub, figure.id)?.before).toBe(
+      chapter.blocks.at(-1)!.id,
+    );
+    const shipped = epub.figures.find((f) => f.id === figure.id)!;
+    expect(await epub.bytes(shipped.image)).toEqual(png);
+    expect(epub.text).toContain(figure.caption);
+    expect(leaks(epub.text, laterKnowledge(reopened.project, at))).toEqual([]);
   });
   it("migrates v7 without fictional diagrams and rejects invalid graph positions", async () => {
     const { w, d } = await graph();
     const old = { ...w.project, schemaVersion: 7, diagrams: undefined };
     expect(validateProject(old).diagrams).toEqual([]);
-    expect(() =>
+    await refused(() =>
       changeDiagram(w.project, d.id, (d) => {
         d.nodes[0].x = Infinity;
       }),
-    ).toThrow();
+    );
   });
 });
 
@@ -248,12 +307,15 @@ it("rejects duplicate graph identities and dangling historical endpoints on proj
   const { w, d } = await graph();
   const p = structuredClone(w.project);
   p.diagrams[0].nodes.push({ ...d.nodes[0] });
-  expect(() => validateProject(p)).toThrow("图");
+  await refused(() => validateProject(p));
   const historical = structuredClone(w.project);
   historical.diagrams[0].history
     .at(-1)!
     .edges.push({ ...d.edges[0], id: newId(), source: newId() });
-  expect(() => validateProject(historical)).toThrow("图");
+  await refused(() => validateProject(historical));
+  expect(validateProject(structuredClone(w.project)).diagrams).toEqual(
+    w.project.diagrams,
+  );
 });
 
 it("requires fresh artwork when the book diagram palette changes", async () => {

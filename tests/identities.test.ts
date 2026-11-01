@@ -25,10 +25,17 @@ import {
   reviewImportedReference,
   imageReviewChecks,
   generatedAssetCurrent,
+  beginImage,
 } from "../src/core/visuals";
 import { openWorkspace, serializeWorkspace } from "../src/core/project";
+import { undoProject } from "../src/core/plans";
 import { png } from "./fixtures/image";
+import { laterKnowledge, leaks } from "./support/book";
+import { promptData } from "./support/model";
+import { refused } from "./support/rules";
 
+// Names, aliases, fact values and art choices that only become known after the
+// boundary, plus the source text after it.
 async function fixture() {
   const w = await importNovel(
     "舟影.txt",
@@ -135,8 +142,19 @@ it("merges confirmed identities without revealing the later alias or facts to an
     referenceIds: [],
     composition: "",
   });
-  expect(early.prompt).not.toContain("无名客");
-  expect(early.prompt).not.toContain("新疤");
+  expect(leaks(early.prompt, laterKnowledge(w.project, first))).toEqual([]);
+  expect(leaks(early.prompt, [b.name])).toEqual([]);
+  const sent = promptData(early.prompt);
+  expect(sent.facts.map((f: { value: string }) => f.value)).toEqual(
+    state.factIds.map(
+      (id) => w.project.knowledge.facts.find((f) => f.id === id)!.value,
+    ),
+  );
+  expect(sent.artChoices.map((c: { value: string }) => c.value)).toEqual(
+    state.artChoiceIds.map(
+      (id) => w.project.knowledge.artChoices.find((c) => c.id === id)!.value,
+    ),
+  );
   const late = await imageInput(w, {
     kind: "reference",
     boundary: revealed,
@@ -146,7 +164,7 @@ it("merges confirmed identities without revealing the later alias or facts to an
     referenceIds: [],
     composition: "",
   });
-  expect(late.prompt).toContain("无名客");
+  expect(promptData(late.prompt).person.aliases).toContain(b.name);
   const started = await beginAnalysis(
     w.project,
     w.project.chapters[1].id,
@@ -222,6 +240,11 @@ it("rejects splitting unknown, future, duplicate or unrelated facts", async () =
   const { w, a, first } = await fixture();
   const future = w.project.knowledge.facts.at(-1)!.id;
   const early = w.project.knowledge.facts[0].id;
+  const before = structuredClone(w.project);
+  expect(
+    splitCharacter(w.project, a.id, "人物", [early], [], first).knowledge
+      .entities,
+  ).toHaveLength(before.knowledge.entities.length + 1);
   for (const ids of [
     [],
     [future],
@@ -229,9 +252,10 @@ it("rejects splitting unknown, future, duplicate or unrelated facts", async () =
     [early, early],
     [w.project.knowledge.facts[1].id],
   ])
-    expect(() =>
+    await refused(() =>
       splitCharacter(w.project, a.id, "人物", ids, [], first),
-    ).toThrow("已确认设定");
+    );
+  expect(w.project).toEqual(before);
 });
 it("edits artistic choices with immutable previous versions and marks only their dependent images", async () => {
   const { w, a, first } = await fixture();
@@ -268,13 +292,15 @@ it("retains visual state versions and honors earliest and latest reading boundar
   expect(statesAt(w.project, first)).toHaveLength(1);
   expect(statesAt(w.project, meeting)).toHaveLength(1);
   expect(statesAt(w.project, end)).toHaveLength(0);
-  expect(() =>
+  const saved = structuredClone(w.project.knowledge.visualStates);
+  await refused(() =>
     saveVisualState(
       w.project,
       { ...state, allowedFrom: meeting, allowedUntil: first },
       state.id,
     ),
-  ).toThrow("适用范围");
+  );
+  expect(w.project.knowledge.visualStates).toEqual(saved);
 });
 it("does not use a state's latest boundary after its anchor was deleted", async () => {
   const { w, end, state } = await fixture();
@@ -320,9 +346,9 @@ it("keeps accepted images current when a visual state or artistic choice is save
     ),
   ).toBe(w.project);
   expect(saveVisualState(w.project, state, state.id)).toBe(w.project);
-  expect(() =>
+  await refused(() =>
     saveVisualState(w.project, { ...state, label: "   " }, state.id),
-  ).toThrow();
+  );
 });
 
 it("keeps later unrelated analysis current when an identity correction only moves facts", async () => {
@@ -394,21 +420,44 @@ it("keeps a merged character's facts out of the target's states and images befor
     factIds: [own.id, merged.id],
     artChoiceIds: [],
   };
-  expect(() => saveVisualState(w.project, mixed)).toThrow("过早使用");
-  expect(() =>
-    saveVisualState(w.project, { ...mixed, allowedFrom: revealed }),
-  ).not.toThrow();
+  await refused(() => saveVisualState(w.project, mixed));
+  expect(
+    saveVisualState(w.project, { ...mixed, allowedFrom: revealed }).knowledge
+      .visualStates,
+  ).toHaveLength(w.project.knowledge.visualStates.length + 1);
   // A state combined before the correction is reviewed must not carry the merged facts into earlier inputs.
   w.project.knowledge.visualStates[0].factIds.push(merged.id);
-  await expect(
-    imageInput(w, {
-      kind: "reference",
-      boundary: meeting,
-      model: "fixture",
-      entityId: a.id,
-      stateId: state.id,
-      referenceIds: [],
-      composition: "",
-    }),
-  ).rejects.toThrow("复查状态");
+  const request = {
+    kind: "reference" as const,
+    boundary: meeting,
+    model: "fixture",
+    entityId: a.id,
+    stateId: state.id,
+    referenceIds: [],
+    composition: "",
+  };
+  await refused(imageInput(w, request));
+  await refused(beginImage(w, request));
+  expect(w.project.production.imageTasks).toEqual([]);
+});
+
+it("undoes a merge or split and restores identities, facts, states and image review", async () => {
+  const { w, a, b, revealed, end } = await fixture();
+  const before = w.project;
+  const merged = mergeCharacters(before, b.id, a.id, revealed);
+  const split = splitCharacter(
+    before,
+    a.id,
+    "林舟（码头）",
+    [before.knowledge.facts[0].id],
+    [before.knowledge.artChoices[0].id],
+    end,
+  );
+  for (const changed of [merged, split]) {
+    expect(changed.knowledge).not.toEqual(before.knowledge);
+    const undone = undoProject(before, changed);
+    expect(undone.knowledge).toEqual(before.knowledge);
+    expect(undone.assets).toEqual(before.assets);
+    expect(generatedAssetCurrent(undone, undone.assets[0])).toBe(true);
+  }
 });

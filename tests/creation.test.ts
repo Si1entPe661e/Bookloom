@@ -9,6 +9,7 @@ import {
   allObservations,
   bookBefore,
   bookSlices,
+  CreationStop,
   observationsAt,
   readingEffort,
   recoverCreation,
@@ -18,7 +19,7 @@ import {
   scopeStructure,
   validateCreationOutput,
 } from "../src/core/creation";
-import { assertCanRequest } from "../src/core/budget";
+import { assertCanRequest, BudgetError } from "../src/core/budget";
 import { creationAssetCurrent } from "../src/core/creation-validity";
 import { illustrationReady, resolvePosition } from "../src/core/media";
 import type { ContentPosition } from "../src/core/media-schema";
@@ -27,137 +28,214 @@ import { serializeWorkspace, openWorkspace } from "../src/core/project";
 import { runCreation, type CreationOptions } from "../src/platform/creation";
 import { ModelError } from "../src/platform/codex";
 import { generateEpub } from "../src/core/export";
-import JSZip from "jszip";
+import { after, chapterEnds, laterClauses, leaks, split } from "./support/book";
+import { figureNeighbours, readEpub } from "./support/epub";
+import { creationModel, modelMeta, type Call } from "./support/model";
+import { refused } from "./support/rules";
 
-const source =
-  "第一章 初见\n林舟有一双黑色眼睛。\n林舟穿着灰色旧外套，走进码头。\n第二章 夜雨\n东岸与码头之间隔着一条河。\n第三章 归来\n多年后，林舟的脸上多了一道伤疤，换上红色制服。";
-const meta = { threadId: "thread", turnId: "turn", usage: null };
+type Note = {
+  subject: string;
+  category: "appearance" | "state" | "geography" | "setting" | "style";
+  key: string;
+  storyTime?: string;
+  // Names the reading agent looks up in the earlier text.
+  mentions?: string[];
+};
+type Story = { title: string; paragraphs: (Note & { text: string })[] }[];
+
+// What a reading model notes about each paragraph of the test book.
+const story: Story = [
+  {
+    title: "第一章 初见",
+    paragraphs: [
+      {
+        text: "林舟有一双黑色眼睛。",
+        subject: "林舟",
+        category: "appearance",
+        key: "eyes",
+      },
+      {
+        text: "林舟穿着灰色旧外套，走进码头。",
+        subject: "林舟",
+        category: "state",
+        key: "clothing",
+        mentions: ["码头"],
+      },
+    ],
+  },
+  {
+    title: "第二章 夜雨",
+    paragraphs: [
+      {
+        text: "东岸与码头之间隔着一条河。",
+        subject: "码头",
+        category: "geography",
+        key: "location",
+        mentions: ["码头"],
+      },
+    ],
+  },
+  {
+    title: "第三章 归来",
+    paragraphs: [
+      {
+        text: "多年后，林舟的脸上多了一道伤疤，换上红色制服。",
+        subject: "林舟",
+        category: "state",
+        key: "clothing",
+        storyTime: "多年后",
+      },
+    ],
+  },
+];
 const png = Uint8Array.from(
   atob(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l9sAAAAASUVORK5CYII=",
   ),
   (c) => c.charCodeAt(0),
 );
-async function fixture(criticPass = true, text = source) {
-  let workspace = await importNovel("雨舟.txt", new TextEncoder().encode(text));
+const passingReview = {
+  plot: true,
+  identity: true,
+  state: true,
+  spoilers: true,
+  style: true,
+  quality: true,
+  issues: [],
+};
+const failingReview = {
+  ...passingReview,
+  state: false,
+  issues: ["衣着与原文不符"],
+};
+
+async function fixture(criticPass = true, book = story) {
+  let workspace = await importNovel(
+    "雨舟.txt",
+    new TextEncoder().encode(
+      book
+        .flatMap((c) => [c.title, ...c.paragraphs.map((p) => p.text)])
+        .join("\n"),
+    ),
+  );
   workspace.project.production.requestLimit = 200;
-  const analyse = vi.fn(
+  // Notes follow the paragraph, so an edited paragraph keeps its subject.
+  const notes = new Map<string, Note>(
+    workspace.project.chapters.flatMap((chapter, c) =>
+      chapter.blocks.map((block, b) => [block.id, book[c].paragraphs[b]]),
+    ),
+  );
+  const noteFor = (blockId: string): Note =>
+    notes.get(blockId) || {
+      subject: "林舟",
+      category: "state",
+      key: "clothing",
+    };
+  const observation = (
+    blockId: string,
+    text: string,
+    start: number,
+    note = noteFor(blockId),
+  ) => ({
+    subject: note.subject,
+    category: note.category,
+    key: note.key,
+    detail: text,
+    storyTime: note.storyTime ?? null,
+    evidence: [{ blockId, start, quote: text }],
+  });
+  const respond = (call: Call): unknown => {
+    const { role, data } = call;
+    if (role === "read") {
+      const inSlices = new Set(
+        data.slices.map((s: { blockId: string }) => s.blockId),
+      );
+      const names = new Set(
+        data.slices.flatMap(
+          (s: { blockId: string }) => noteFor(s.blockId).mentions || [],
+        ),
+      );
+      // With the book tools the agent finds earlier paragraphs about the same
+      // places, counting the offset wrong as models often do.
+      const searched = (call.book || [])
+        .filter(
+          (b) =>
+            !inSlices.has(b.blockId) &&
+            (noteFor(b.blockId).mentions || []).some((n) => names.has(n)),
+        )
+        .map((b) => observation(b.blockId, b.text, 99));
+      return {
+        observations: [
+          ...searched,
+          ...data.slices.map(
+            (s: { blockId: string; start: number; text: string }) =>
+              observation(s.blockId, s.text, s.start),
+          ),
+        ],
+      };
+    }
+    if (role === "critic") return criticPass ? passingReview : failingReview;
+    if (role === "scene") {
+      const passage: { text: string }[] = data.passage;
+      const appearance: { id: string; detail: string }[] = data.appearance;
+      const state = (
+        data.notes as {
+          category: string;
+          detail: string;
+          sourceIds: string[];
+        }[]
+      ).filter(
+        (n) =>
+          n.category === "state" &&
+          passage.some((b) => b.text.includes(n.detail)),
+      );
+      return {
+        composition: passage.map((b) => b.text.slice(0, 200)).join(" "),
+        style: "水彩",
+        sourceIds: [
+          ...new Set(
+            data.notes.flatMap((n: { sourceIds: string[] }) => n.sourceIds),
+          ),
+        ],
+        characters: [
+          {
+            subject: "林舟",
+            depiction:
+              [...appearance, ...state].map((o) => o.detail).join("，") ||
+              "林舟",
+            appearanceSourceIds: appearance.map((o) => o.id),
+            stateSourceIds: state.flatMap((n) => n.sourceIds),
+          },
+        ],
+      };
+    }
+    // Summaries keep every note with the observations it came from.
+    const list: {
+      subject: string;
+      category: string;
+      detail: string;
+      id?: string;
+      sourceIds?: string[];
+    }[] = data.observations || data.notes;
+    return {
+      notes: list.map((o) => ({
+        subject: o.subject,
+        category: o.category,
+        detail: o.detail,
+        sourceIds: o.sourceIds || [o.id],
+      })),
+    };
+  };
+  const model = creationModel(() => workspace, respond);
+  const image = vi.fn(
     async (
       _request: string,
       _model: string,
-      prompt: string,
-      _schema: unknown,
-      _images?: string[],
-      _effort?: string,
-      book?: { blockId: string; chapter: string; text: string }[],
-    ) => {
-      const data = JSON.parse(prompt.slice(prompt.indexOf("\n") + 1));
-      const observation = (s: {
-        blockId: string;
-        start: number;
-        text: string;
-      }) => ({
-        subject: s.text.includes("林舟") ? "林舟" : "地理",
-        category: s.text.includes("眼睛")
-          ? "appearance"
-          : s.text.includes("隔着")
-            ? "geography"
-            : "state",
-        key: s.text.includes("眼睛") ? "eyes" : "clothing",
-        detail: s.text,
-        storyTime: s.text.includes("多年后") ? "多年后" : null,
-        evidence: [{ blockId: s.blockId, start: s.start, quote: s.text }],
-      });
-      if (data.slices) {
-        const slices: { blockId: string; start: number; text: string }[] =
-          data.slices;
-        // With the book tools the agent finds earlier paragraphs about the
-        // dock, counting the offset wrong as models often do.
-        const searched = slices.some((s) => s.text.includes("码头"))
-          ? (book || [])
-              .filter(
-                (b) =>
-                  b.text.includes("码头") &&
-                  !slices.some((s) => s.blockId === b.blockId),
-              )
-              .map((b) => observation({ ...b, start: 99 }))
-          : [];
-        return {
-          ...meta,
-          output: {
-            observations: [...searched, ...slices.map(observation)],
-          },
-        };
-      }
-      if (prompt.startsWith("Inspect"))
-        return {
-          ...meta,
-          output: {
-            plot: true,
-            identity: true,
-            state: criticPass,
-            spoilers: criticPass,
-            style: true,
-            quality: true,
-            issues: criticPass ? [] : ["衣着与原文不符"],
-          },
-        };
-      if (prompt.startsWith("Design")) {
-        const notes = data.notes as { sourceIds: string[] }[];
-        const sourceIds = [...new Set(notes.flatMap((n) => n.sourceIds))];
-        return {
-          ...meta,
-          output: {
-            composition: data.passage
-              .map((b: { text: string }) => b.text)
-              .join(" "),
-            style: "水彩",
-            sourceIds,
-            characters: [
-              {
-                subject: "林舟",
-                depiction: "黑色眼睛，灰色旧外套",
-                appearanceSourceIds: data.appearance.map(
-                  (o: { id: string }) => o.id,
-                ),
-                stateSourceIds: data.notes
-                  .filter(
-                    (n: { category: string; detail: string }) =>
-                      n.category === "state" &&
-                      data.passage.some((b: { text: string }) =>
-                        b.text.includes(n.detail),
-                      ),
-                  )
-                  .flatMap((n: { sourceIds: string[] }) => n.sourceIds),
-              },
-            ],
-          },
-        };
-      }
-      const list = data.observations || data.notes;
-      return {
-        ...meta,
-        output: {
-          notes: list.map(
-            (o: {
-              subject: string;
-              category: string;
-              detail: string;
-              id?: string;
-              sourceIds?: string[];
-            }) => ({
-              subject: o.subject,
-              category: o.category,
-              detail: o.detail,
-              sourceIds: o.sourceIds || [o.id],
-            }),
-          ),
-        },
-      };
-    },
+      _prompt: string,
+      _references: string[],
+    ) => ({ ...modelMeta, bytes: png, imageCalls: 1 }),
   );
-  const image = vi.fn(async () => ({ ...meta, bytes: png, imageCalls: 1 }));
-  const persist = vi.fn(async () => {});
+  const persist = vi.fn(async (_w: Workspace) => {});
   const hooks = {
     get: () => workspace,
     set: (w: Workspace) => {
@@ -167,112 +245,125 @@ async function fixture(criticPass = true, text = source) {
     registered: vi.fn(),
     cancelled: () => false,
     progress: vi.fn(),
-    analyse,
+    analyse: model.analyse,
     image,
     dimensions: async () => ({ width: 1, height: 1 }),
   };
-  const chapter = workspace.project.chapters[0];
   const options: CreationOptions = {
     readingModel: "fast",
     imageModel: "image",
     reviewModel: "review",
-    boundaries: [
-      {
-        chapterId: chapter.id,
-        blockId: chapter.blocks.at(-1)!.id,
-        edge: "after",
-      },
-    ],
+    boundaries: [after(workspace.project, 0)],
     kind: "scene",
     requestLimit: 100,
   };
-  return { hooks, options, analyse, image, persist, get: () => workspace };
+  return {
+    hooks,
+    options,
+    model,
+    analyse: model.analyse,
+    image,
+    persist,
+    get: () => workspace,
+  };
 }
+type Fixture = Awaited<ReturnType<typeof fixture>>;
+const imagePrompts = (f: Fixture) => f.image.mock.calls.map((c) => c[2]);
+const imageReferences = (f: Fixture) => f.image.mock.calls.map((c) => c[3]);
+const requestText = (call: Call) =>
+  [call.prompt, ...(call.book || []).map((b) => b.text)].join("\n");
 
 describe("创作的原文边界和缓存", () => {
   it("只阅读插图所在章节，画面和图片检查都不包含后文，重做复用结果", async () => {
     const f = await fixture();
+    const boundary = f.options.boundaries[0];
     await runCreation(f.options, f.hooks);
-    const w = f.get();
-    // One agent read covers the illustration; nothing summarizes the book.
+    const w = f.get(),
+      p = w.project,
+      first = p.chapters[0];
+    const later = laterClauses(p, boundary);
+    expect(later.length).toBeGreaterThan(0);
+    // Every record reads only the chapter of the illustration; nothing
+    // summarizes the whole book for one chapter's picture.
     expect(
-      w.project.creation.records.filter((r) => r.role === "read"),
-    ).toHaveLength(1);
-    expect(
-      w.project.creation.records.some((r) =>
-        ["section", "book"].includes(r.role),
+      p.creation.records.every((r) =>
+        r.slices.every((s) => s.chapterId === first.id),
       ),
+    ).toBe(true);
+    expect(
+      p.creation.records.some((r) => ["section", "book"].includes(r.role)),
     ).toBe(false);
-    for (const call of f.analyse.mock.calls)
-      expect(
-        [call[2], ...(call[6] || []).map((b) => b.text)].join("\n"),
-      ).not.toMatch(/伤疤|红色制服|东岸/);
-    expect(w.project.illustrations).toHaveLength(1);
-    expect(illustrationReady(w.project, w.project.illustrations[0])).toBe(true);
-    const imagePrompt = (
-      f.image.mock.calls as unknown as [string, string, string, string[]][]
-    )[0][2];
-    expect(imagePrompt).not.toMatch(/伤疤|红色制服|东岸/);
-    const critic = f.analyse.mock.calls.find((c) =>
-      c[2].startsWith("Inspect"),
-    )!;
-    expect(critic[4]).toHaveLength(1);
-    expect(critic[4]![0]).toMatch(/^data:image\/png;base64,/);
-    expect(critic[2]).not.toMatch(/伤疤|红色制服|东岸/);
+    expect(
+      f.model
+        .of("read")
+        .flatMap((c) =>
+          c.data.slices.map((s: { blockId: string }) => s.blockId),
+        ),
+    ).toEqual(expect.arrayContaining(first.blocks.map((b) => b.id)));
+    for (const call of f.model.calls)
+      expect(leaks(requestText(call), later), call.role).toEqual([]);
+
+    expect(p.illustrations).toHaveLength(1);
+    expect(p.illustrations[0].position).toEqual(boundary);
+    expect(illustrationReady(p, p.illustrations[0])).toBe(true);
+    // The picture is drawn from the scene design, and the check sees the
+    // picture itself.
+    const scene = p.creation.records.find((r) => r.role === "scene")!;
+    const [imagePrompt] = imagePrompts(f);
+    expect(imagePrompt).toContain(
+      (scene.result as { composition: string }).composition,
+    );
+    expect(leaks(imagePrompt, later)).toEqual([]);
+    const [critic] = f.model.of("critic");
+    expect(critic.images).toEqual([
+      `data:image/png;base64,${btoa(String.fromCharCode(...png))}`,
+    ]);
     expect(f.persist).toHaveBeenCalled();
-    const calls = f.analyse.mock.calls.length;
+
+    const calls = f.model.calls.length;
     await runCreation(f.options, f.hooks);
-    expect(f.analyse).toHaveBeenCalledTimes(calls);
+    expect(f.model.calls).toHaveLength(calls);
     expect(f.image).toHaveBeenCalledTimes(1);
     expect(f.get().project.illustrations).toHaveLength(1);
+
     const restored = await openWorkspace(await serializeWorkspace(f.get()));
-    expect(restored.project.creation.records).toEqual(
-      f.get().project.creation.records,
-    );
+    expect(restored.project.creation.records).toEqual(p.creation.records);
     expect(
       illustrationReady(restored.project, restored.project.illustrations[0]),
     ).toBe(true);
-    const epub = await JSZip.loadAsync(
-      await generateEpub(w.project, {
-        chapterIds: [w.project.chapters[0].id],
+
+    const epub = await readEpub(
+      await generateEpub(p, {
+        chapterIds: [first.id],
         assetBytes: w.assetBytes,
       }),
     );
-    const content = (
-      await Promise.all(
-        Object.values(epub.files)
-          .filter((file) => /\.xhtml$/.test(file.name))
-          .map((file) => file.async("string")),
-      )
-    ).join("\n");
-    expect(content).toContain(w.project.assets[0].id);
-    expect(content).not.toMatch(
-      /sourceIds|composition|Extract source|creation\.records|红色制服/,
+    expect(figureNeighbours(epub, p.illustrations[0].id)?.before).toBe(
+      boundary.blockId,
     );
+    const figure = epub.figures.find((x) => x.id === p.illustrations[0].id)!;
+    expect(await epub.bytes(figure.image)).toEqual(png);
+    // Nothing of the making process or the later text ships with the book.
+    const shipped = await epub.allText();
+    const internal = [
+      ...p.creation.records.flatMap((r) => [r.id, r.requestId]),
+      ...allObservations(p).map((o) => o.id),
+      ...(
+        scene.result as { characters: { depiction: string }[] }
+      ).characters.map((c) => c.depiction),
+    ];
+    expect(internal.filter((value) => shipped.includes(value))).toEqual([]);
+    expect(leaks(shipped, later)).toEqual([]);
   });
   it("没有通过检查的图片保留为候选，不插入、不无限重试", async () => {
     const f = await fixture(false);
-    await expect(runCreation(f.options, f.hooks)).rejects.toThrow("检查未通过");
+    await refused(runCreation(f.options, f.hooks));
     expect(f.get().project.assets[0].review).toBe("needs-review");
     expect(f.get().project.illustrations).toHaveLength(0);
-    await expect(runCreation(f.options, f.hooks)).rejects.toThrow("检查未通过");
+    await refused(runCreation(f.options, f.hooks));
     expect(f.image).toHaveBeenCalledTimes(1);
-    const original = f.analyse.getMockImplementation()!;
-    f.analyse.mockImplementation(async (...args) =>
-      args[2].startsWith("Inspect")
-        ? {
-            ...meta,
-            output: {
-              plot: true,
-              identity: true,
-              state: true,
-              spoilers: true,
-              style: true,
-              quality: true,
-              issues: [],
-            },
-          }
-        : original(...args),
+    f.model.override((call, fallback) =>
+      call.role === "critic" ? passingReview : fallback(call),
     );
     await runCreation(
       { ...f.options, redoAssetId: f.get().project.assets[0].id },
@@ -286,45 +377,41 @@ describe("创作的原文边界和缓存", () => {
   it("修改原文后重新制作只替换当前位置的旧插图，保留历史图片", async () => {
     const f = await fixture();
     await runCreation(f.options, f.hooks);
+    const old = f.get().project.assets[0];
     const changed = structuredClone(f.get());
     changed.project.chapters[0].blocks[0].text = "林舟有一双蓝色眼睛。";
     f.hooks.set(changed);
     await runCreation(f.options, f.hooks);
-    expect(f.get().project.illustrations).toHaveLength(1);
-    expect(f.get().project.assets).toHaveLength(2);
-    expect(
-      illustrationReady(f.get().project, f.get().project.illustrations[0]),
-    ).toBe(true);
+    const p = f.get().project;
+    expect(p.illustrations).toHaveLength(1);
+    expect(p.illustrations[0].assetId).not.toBe(old.id);
+    expect(p.assets.map((a) => a.id)).toContain(old.id);
+    expect(illustrationReady(p, p.illustrations[0])).toBe(true);
   });
   it("阅读代理按需搜索前文，只能看到插入位置之前的正文", async () => {
     const f = await fixture();
-    const [first, second] = f.get().project.chapters;
-    f.options.boundaries = [
-      {
-        chapterId: second.id,
-        blockId: second.blocks.at(-1)!.id,
-        edge: "after",
-      },
-    ];
+    const boundary = after(f.get().project, 1);
+    f.options.boundaries = [boundary];
     f.options.kind = "map";
     await runCreation(f.options, f.hooks);
+    const p = f.get().project;
+    const { earlier } = split(p, boundary);
+    const later = laterClauses(p, boundary);
     // The agent can search exactly the text before the map.
-    const reads = f.analyse.mock.calls.filter((c) => c[6]);
-    expect(reads).toHaveLength(1);
-    expect(reads[0][6]!.map((b) => b.text)).toEqual(
-      [...first.blocks, ...second.blocks].map((b) => b.text),
-    );
+    const reads = f.model.of("read");
+    expect(reads.length).toBeGreaterThan(0);
+    for (const read of reads) {
+      expect(read.book!.map((b) => b.text)).toEqual(earlier);
+      expect(leaks(requestText(read), later)).toEqual([]);
+    }
     // The earlier paragraph the agent found reaches the scene design.
-    const dock = first.blocks[1];
-    const scene = f.analyse.mock.calls.find((c) =>
-      c[2].startsWith("Design"),
-    )![2];
-    expect(scene).toContain("东岸与码头之间隔着一条河");
-    expect(scene).toContain(dock.text);
-    expect(scene).not.toMatch(/伤疤|红色制服/);
+    const dock = p.chapters[0].blocks[1];
+    const [scene] = f.model.of("scene");
+    expect(scene.prompt).toContain(p.chapters[1].blocks[0].text);
+    expect(scene.prompt).toContain(dock.text);
+    expect(leaks(scene.prompt, later)).toEqual([]);
     // Its quote is located in the text and kept with the reading, so editing
     // that paragraph later makes the map out of date.
-    const p = f.get().project;
     const read = p.creation.records.find((r) => r.role === "read")!;
     expect(read.slices).toContainEqual(
       expect.objectContaining({ blockId: dock.id, start: 0, text: dock.text }),
@@ -339,15 +426,13 @@ describe("创作的原文边界和缓存", () => {
   it("段落中途的图片重新核对截断范围，依赖后文的摘要不进入场景", async () => {
     const f = await fixture();
     const whole = f.options.boundaries[0],
-      middle = {
-        ...whole,
-        blockId: f.get().project.chapters[0].blocks[0].id,
-      };
+      middle = after(f.get().project, 0, 0);
     await runCreation({ ...f.options, boundaries: [middle] }, f.hooks);
-    const scenePrompt = f.analyse.mock.calls.find((c) =>
-      c[2].startsWith("Design"),
-    )![2];
-    expect(scenePrompt).not.toMatch(/灰色旧外套|伤疤|红色制服|东岸/);
+    const [scene] = f.model.of("scene");
+    expect(scene.prompt).toContain(f.get().project.chapters[0].blocks[0].text);
+    expect(leaks(scene.prompt, laterClauses(f.get().project, middle))).toEqual(
+      [],
+    );
     // Reading the whole chapter later gives a record past the middle boundary.
     await runCreation(f.options, f.hooks);
     const p = structuredClone(f.get().project);
@@ -429,19 +514,22 @@ describe("创作的原文边界和缓存", () => {
   it("结果未知和崩溃恢复不自动重新发请求，落盘失败不调用模型", async () => {
     const f = await fixture();
     f.analyse.mockRejectedValueOnce(new ModelError("unknown", "结果未知"));
-    await expect(runCreation(f.options, f.hooks)).rejects.toThrow("结果未知");
+    const error = await refused(runCreation(f.options, f.hooks));
+    expect(error).toBeInstanceOf(ModelError);
+    expect((error as ModelError).code).toBe("unknown");
     expect(f.get().project.creation.records[0].status).toBe("unknown");
-    await expect(runCreation(f.options, f.hooks)).rejects.toThrow(
-      "上次请求中断",
-    );
+    // The same request is not sent again until the user decides.
+    await refused(runCreation(f.options, f.hooks));
     expect(f.analyse).toHaveBeenCalledTimes(1);
+    expect(f.get().project.creation.records[0].status).toBe("unknown");
     const running = structuredClone(f.get().project);
     running.creation.records[0].status = "running";
     expect(recoverCreation(running).creation.records[0].status).toBe("unknown");
+
     const disk = await fixture();
     disk.persist.mockRejectedValueOnce(new Error("disk full"));
-    await expect(runCreation(disk.options, disk.hooks)).rejects.toThrow(
-      "请求尚未发出",
+    expect(await refused(runCreation(disk.options, disk.hooks))).toBeInstanceOf(
+      CreationStop,
     );
     expect(disk.analyse).not.toHaveBeenCalled();
     expect(disk.get().project.creation.records[0].status).toBe("failed");
@@ -449,8 +537,8 @@ describe("创作的原文边界和缓存", () => {
   it("每个模型调用先持久化，所有辅助角色共用请求上限", async () => {
     const f = await fixture();
     f.options.requestLimit = 1;
-    await expect(runCreation(f.options, f.hooks)).rejects.toThrow(
-      "本次请求上限",
+    expect(await refused(runCreation(f.options, f.hooks))).toBeInstanceOf(
+      CreationStop,
     );
     expect(f.analyse).toHaveBeenCalledTimes(1);
     expect(f.get().project.creation.records).toHaveLength(1);
@@ -458,7 +546,9 @@ describe("创作的原文边界和缓存", () => {
       f.analyse.mock.invocationCallOrder[0],
     );
     f.get().project.production.requestLimit = 1;
-    expect(() => assertCanRequest(f.get().project)).toThrow("本书请求上限");
+    expect(
+      await refused(() => assertCanRequest(f.get().project)),
+    ).toBeInstanceOf(BudgetError);
   });
   it("图片返回后保存失败仍保留结果与用量，恢复时不重复生图", async () => {
     const f = await fixture();
@@ -469,7 +559,7 @@ describe("创作的原文边界和缓存", () => {
         throw new Error("disk full");
       }
     });
-    await expect(runCreation(f.options, f.hooks)).rejects.toThrow();
+    await refused(runCreation(f.options, f.hooks));
     const paint = f
       .get()
       .project.creation.records.find((r) => r.role === "paint")!;
@@ -510,7 +600,7 @@ describe("创作的原文边界和缓存", () => {
           // The quote is real but sits in another paragraph.
           observation("b", [{ blockId: first.id, start: 0, quote: coatQuote }]),
           observation("c", [
-            { blockId: first.id, start: 0, quote: "林舟有一双蓝色眼睛。" },
+            { blockId: first.id, start: 0, quote: `${first.text}之外的话` },
           ]),
         ],
       },
@@ -572,19 +662,14 @@ describe("创作的原文边界和缓存", () => {
       "context",
       {
         notes: [
-          {
-            subject: state.subject,
-            category: state.category,
-            detail: state.detail,
-            sourceIds: [state.id, "x"],
-          },
-          {
-            subject: state.subject,
-            category: state.category,
-            detail: "无依据",
-            sourceIds: ["x"],
-          },
-        ],
+          { ...state, sourceIds: [state.id, "x"] },
+          { ...state, detail: "无依据", sourceIds: ["x"] },
+        ].map(({ subject, category, detail, sourceIds }) => ({
+          subject,
+          category,
+          detail,
+          sourceIds,
+        })),
       },
       [],
       allowed,
@@ -601,7 +686,7 @@ describe("创作的原文边界和缓存", () => {
         {
           subject: "林舟",
           category: "state",
-          detail: "红色制服",
+          detail: "后来的衣着",
           sourceIds: ["future-secret"],
         },
       ],
@@ -629,26 +714,6 @@ describe("创作的原文边界和缓存", () => {
   });
 });
 
-const ends = (p: Project): ContentPosition[] =>
-  p.chapters.map((c) => ({
-    chapterId: c.id,
-    blockId: c.blocks.at(-1)!.id,
-    edge: "after",
-  }));
-const promptData = (prompt: string) =>
-  JSON.parse(prompt.slice(prompt.indexOf("\n") + 1));
-const failedReview = {
-  ...meta,
-  output: {
-    plot: true,
-    identity: true,
-    state: false,
-    spoilers: true,
-    style: true,
-    quality: true,
-    issues: ["衣着与原文不符"],
-  },
-};
 function syntheticBook(
   base: Project,
   chapterCount: number,
@@ -757,18 +822,16 @@ describe("阅读代理可见的正文", () => {
   it("只包含插入位置之前的段落，段落中途的位置不含后续段落", async () => {
     const f = await fixture(),
       p = f.get().project;
+    const visible = (boundary: ContentPosition) =>
+      bookBefore(p, boundary).map((b) => [b.chapter, b.text]);
     const [first, second] = p.chapters;
-    const visible = (chapter: typeof first, block: number) =>
-      bookBefore(p, {
-        chapterId: chapter.id,
-        blockId: chapter.blocks[block].id,
-        edge: "after",
-      }).map((b) => [b.chapter, b.text]);
-    expect(visible(second, 0)).toEqual([
+    expect(visible(after(p, 1, 0))).toEqual([
       ...first.blocks.map((b) => [first.title, b.text]),
       [second.title, second.blocks[0].text],
     ]);
-    expect(visible(first, 0)).toEqual([[first.title, first.blocks[0].text]]);
+    expect(visible(after(p, 0, 0))).toEqual([
+      [first.title, first.blocks[0].text],
+    ]);
   });
 });
 
@@ -776,14 +839,16 @@ describe("创作流程的中断、性能与范围", () => {
   it("阅读与整理使用低思考强度，构图与检查沿用模型默认", async () => {
     const f = await fixture();
     await runCreation({ ...f.options, readingEffort: "low" }, f.hooks);
-    const designing = (prompt: string) =>
-      prompt.startsWith("Design") || prompt.startsWith("Inspect");
-    const reading = f.analyse.mock.calls.filter((c) => !designing(c[2])),
-      design = f.analyse.mock.calls.filter((c) => designing(c[2]));
+    const reading = f.model.calls.filter((c) =>
+      ["read", "section", "book", "context"].includes(c.role),
+    );
+    const designing = f.model.calls.filter((c) =>
+      ["scene", "critic"].includes(c.role),
+    );
     expect(reading.length).toBeGreaterThan(0);
-    expect(design).toHaveLength(2);
-    expect(reading.every((c) => c[5] === "low")).toBe(true);
-    expect(design.every((c) => c[5] === undefined)).toBe(true);
+    expect(designing.map((c) => c.role).sort()).toEqual(["critic", "scene"]);
+    expect(reading.every((c) => c.effort === "low")).toBe(true);
+    expect(designing.every((c) => c.effort === undefined)).toBe(true);
     const models = [
       { id: "light", isDefault: false, efforts: ["low", "medium", "xhigh"] },
       { id: "plain", isDefault: true, efforts: [] },
@@ -804,7 +869,8 @@ describe("创作流程的中断、性能与范围", () => {
       },
       cancelled: () => paused,
     };
-    await expect(runCreation(f.options, hooks)).rejects.toThrow("已暂停");
+    const error = await refused(runCreation(f.options, hooks));
+    expect((error as ModelError).code).toBe("cancelled");
     expect(f.analyse).not.toHaveBeenCalled();
     const records = f.get().project.creation.records;
     expect(records).toHaveLength(1);
@@ -841,46 +907,42 @@ describe("创作流程的中断、性能与范围", () => {
       );
     }
     const large = syntheticBook(f.get().project, 400, 100, 50);
-    const last = large.chapters.at(-1)!,
-      boundary = {
-        chapterId: last.id,
-        blockId: last.blocks.at(-1)!.id,
-        edge: "after" as const,
-      };
+    const boundary = after(large, -1);
     const started = performance.now();
     const allowed = observationsAt(large, boundary);
     const structure = scopeStructure(large, boundary);
     const elapsed = performance.now() - started;
-    expect(allowed.length).toBeGreaterThan(19000);
-    expect(structure).toHaveLength(400);
     expect(elapsed).toBeLessThan(1500);
+    expect(allowed).toEqual(naiveObservationsAt(large, boundary));
+    expect(structure).toHaveLength(large.chapters.length);
   }, 60000);
   it("全书范围中某章失败时继续处理其余章节，结果未知时立即停止", async () => {
     const f = await fixture();
-    f.options.boundaries = ends(f.get().project);
-    const original = f.analyse.getMockImplementation()!;
-    f.analyse.mockImplementation(async (...args) =>
-      args[2].startsWith("Inspect") &&
-      promptData(args[2]).passage.some((b: { text: string }) =>
-        b.text.includes("灰色旧外套"),
-      )
-        ? failedReview
-        : original(...args),
+    const p = f.get().project;
+    f.options.boundaries = chapterEnds(p);
+    const failing = p.chapters[0].blocks.at(-1)!.id;
+    f.model.override((call, fallback) =>
+      call.role === "critic" &&
+      call.data.passage.some((b: { blockId: string }) => b.blockId === failing)
+        ? failingReview
+        : fallback(call),
     );
-    await expect(runCreation(f.options, f.hooks)).rejects.toThrow("检查未通过");
-    expect(f.image).toHaveBeenCalledTimes(3);
-    expect(f.get().project.illustrations).toHaveLength(2);
-    await expect(runCreation(f.options, f.hooks)).rejects.toThrow("检查未通过");
-    expect(f.image).toHaveBeenCalledTimes(3);
+    await refused(runCreation(f.options, f.hooks));
+    // One picture per chapter; the one that failed its check is not inserted.
+    expect(f.image).toHaveBeenCalledTimes(p.chapters.length);
+    const placed = f.get().project.illustrations.map((i) => i.position);
+    expect(placed).toEqual(f.options.boundaries.slice(1));
+    // Running again repaints nothing, including the failed chapter.
+    await refused(runCreation(f.options, f.hooks));
+    expect(f.image).toHaveBeenCalledTimes(p.chapters.length);
+
     const g = await fixture();
-    g.options.boundaries = ends(g.get().project);
-    const next = g.analyse.getMockImplementation()!;
-    g.analyse.mockImplementation(async (...args) => {
-      if (args[2].startsWith("Inspect"))
-        throw new ModelError("unknown", "结果未知");
-      return next(...args);
+    g.options.boundaries = chapterEnds(g.get().project);
+    g.model.override((call, fallback) => {
+      if (call.role === "critic") throw new ModelError("unknown", "结果未知");
+      return fallback(call);
     });
-    await expect(runCreation(g.options, g.hooks)).rejects.toThrow("结果未知");
+    await refused(runCreation(g.options, g.hooks));
     expect(g.image).toHaveBeenCalledTimes(1);
   });
   it("插入位置附近的空段落不写入原文切片，项目仍可保存和打开", async () => {
@@ -932,81 +994,65 @@ describe("创作流程的中断、性能与范围", () => {
   });
   it("单个分组的汇总结果超过分组大小时继续制作", async () => {
     const f = await fixture();
-    const original = f.analyse.getMockImplementation()!;
-    f.analyse.mockImplementation(async (...args) =>
-      args[2].startsWith("Summarize")
+    f.model.override((call, fallback) =>
+      call.role === "section"
         ? {
-            ...meta,
-            output: {
-              notes: Array.from({ length: 60 }, (_, i) => ({
-                subject: "风格",
-                category: "style",
-                detail: `${i}${"雨".repeat(590)}`,
-                sourceIds: [promptData(args[2]).observations[0].id],
-              })),
-            },
+            notes: Array.from({ length: 60 }, (_, i) => ({
+              subject: "风格",
+              category: "style",
+              detail: `${i}${"雨".repeat(590)}`,
+              sourceIds: [call.data.observations[0].id],
+            })),
           }
-        : original(...args),
+        : fallback(call),
     );
     await runCreation(f.options, f.hooks);
     expect(f.get().project.illustrations).toHaveLength(1);
   });
   it("画面依据逐级缩短时继续汇总，不因分组数量不变而停止", async () => {
     const f = await fixture();
-    f.options.boundaries = [ends(f.get().project)[2]];
-    const original = f.analyse.getMockImplementation()!;
-    f.analyse.mockImplementation(async (...args) => {
-      const prompt = args[2],
-        data = promptData(prompt);
-      if (prompt.startsWith("Extract"))
-        return {
-          ...meta,
-          output: {
-            observations: Array.from({ length: 30 }, (_, i) => ({
-              subject: "地理",
-              category: "setting",
-              key: `place${i}`,
-              detail: "mist ".repeat(118),
-              storyTime: null,
-              evidence: [
-                {
-                  blockId: data.slices[0].blockId,
-                  start: data.slices[0].start,
-                  quote: data.slices[0].text,
-                },
-              ],
-            })),
-          },
-        };
+    f.options.boundaries = [after(f.get().project, 2)];
+    f.model.override((call, fallback) => {
       const list: { id?: string; sourceIds?: string[]; detail: string }[] =
-        data.observations || data.notes;
-      if (prompt.startsWith("Summarize") || prompt.startsWith("Synthesize"))
+        call.data.observations || call.data.notes;
+      if (call.role === "read")
         return {
-          ...meta,
-          output: {
-            notes: [
+          observations: Array.from({ length: 30 }, (_, i) => ({
+            subject: "地理",
+            category: "setting",
+            key: `place${i}`,
+            detail: "mist ".repeat(118),
+            storyTime: null,
+            evidence: [
               {
-                subject: "地理",
-                category: "setting",
-                detail: "雾",
-                sourceIds: list[0].sourceIds || [list[0].id],
+                blockId: call.data.slices[0].blockId,
+                start: call.data.slices[0].start,
+                quote: call.data.slices[0].text,
               },
             ],
-          },
+          })),
         };
-      if (prompt.startsWith("Compress"))
+      if (call.role === "section" || call.role === "book")
         return {
-          ...meta,
-          output: {
-            notes: list.map((o) => ({
+          notes: [
+            {
               subject: "地理",
               category: "setting",
-              detail: o.detail.slice(0, Math.ceil(o.detail.length * 0.8)),
-              sourceIds: o.sourceIds || [o.id],
-            })),
-          },
+              detail: "雾",
+              sourceIds: list[0].sourceIds || [list[0].id],
+            },
+          ],
         };
-      return original(...args);
+      if (call.role === "context")
+        return {
+          notes: list.map((o) => ({
+            subject: "地理",
+            category: "setting",
+            detail: o.detail.slice(0, Math.ceil(o.detail.length * 0.8)),
+            sourceIds: o.sourceIds || [o.id],
+          })),
+        };
+      return fallback(call);
     });
     await runCreation(f.options, f.hooks);
     expect(f.get().project.illustrations).toHaveLength(1);
@@ -1027,55 +1073,43 @@ describe("创作流程的中断、性能与范围", () => {
     expect(restored.illustrations).toHaveLength(2);
   });
   it("完整设定模式下，后文图片不作为前文插图的参考", async () => {
-    const f = await fixture(
-      true,
-      "第一章 初见\n林舟有一双黑色眼睛。\n第二章 夜雨\n东岸与码头之间隔着一条河。\n第三章 再见\n林舟有一双黑色眼睛，望向远方。",
-    );
+    const eyes = story[0].paragraphs[0];
+    const f = await fixture(true, [
+      { title: "第一章 初见", paragraphs: [eyes] },
+      story[1],
+      {
+        title: "第三章 再见",
+        paragraphs: [{ ...eyes, text: "林舟有一双黑色眼睛，望向远方。" }],
+      },
+    ]);
     const w = structuredClone(f.get());
     w.project.spoilerMode = "full";
     f.hooks.set(w);
-    await runCreation(
-      { ...f.options, boundaries: [ends(f.get().project)[2]] },
-      f.hooks,
-    );
+    const [first, , last] = chapterEnds(f.get().project);
+    await runCreation({ ...f.options, boundaries: [last] }, f.hooks);
     expect(f.get().project.illustrations).toHaveLength(1);
-    await runCreation(
-      { ...f.options, boundaries: [ends(f.get().project)[0]] },
-      f.hooks,
-    );
-    const calls = f.image.mock.calls as unknown as [
-      string,
-      string,
-      string,
-      string[],
-    ][];
-    expect(calls).toHaveLength(2);
-    expect(calls[1][3]).toEqual([]);
+    await runCreation({ ...f.options, boundaries: [first] }, f.hooks);
+    expect(imageReferences(f)).toHaveLength(2);
+    expect(imageReferences(f)[1]).toEqual([]);
   });
   it("检查未完成的图片继续检查，不再次生图", async () => {
     const f = await fixture(false);
-    await expect(runCreation(f.options, f.hooks)).rejects.toThrow("检查未通过");
-    const original = f.analyse.getMockImplementation()!;
-    f.analyse.mockImplementation(async (...args) => {
-      if (args[2].startsWith("Inspect"))
+    await refused(runCreation(f.options, f.hooks));
+    f.model.override((call, fallback) => {
+      if (call.role === "critic")
         throw new ModelError("invalidOutput", "检查结果格式无效");
-      return original(...args);
+      return fallback(call);
     });
-    await expect(
+    await refused(
       runCreation(
         { ...f.options, redoAssetId: f.get().project.assets[0].id },
         f.hooks,
       ),
-    ).rejects.toThrow("格式无效");
+    );
     const unchecked = f.get().project.assets[1];
     expect(unchecked.creation!.criticId).toBeNull();
-    f.analyse.mockImplementation(async (...args) =>
-      args[2].startsWith("Inspect")
-        ? {
-            ...meta,
-            output: { ...failedReview.output, state: true, issues: [] },
-          }
-        : original(...args),
+    f.model.override((call, fallback) =>
+      call.role === "critic" ? passingReview : fallback(call),
     );
     await runCreation(f.options, f.hooks);
     expect(f.image).toHaveBeenCalledTimes(2);
@@ -1084,57 +1118,63 @@ describe("创作流程的中断、性能与范围", () => {
     ]);
   });
   it("图片检查的原文依据超过请求大小时按字节截取", async () => {
-    const f = await fixture();
-    f.options.boundaries = [ends(f.get().project)[2]];
-    const original = f.analyse.getMockImplementation()!;
-    f.analyse.mockImplementation(async (...args) => {
-      const prompt = args[2],
-        data = promptData(prompt);
-      if (prompt.startsWith("Extract"))
+    // A long chapter gives more cited observations than one request holds.
+    const f = await fixture(true, [
+      ...story.slice(0, 2),
+      {
+        title: "第三章 雾港",
+        paragraphs: Array.from({ length: 5 }, (_, i) => ({
+          text: `${i}${"雾".repeat(10000)}`,
+          subject: "地理",
+          category: "setting" as const,
+          key: "fog",
+        })),
+      },
+    ]);
+    const boundary = after(f.get().project, 2);
+    f.options.boundaries = [boundary];
+    f.model.override((call, fallback) => {
+      if (call.role === "read")
         return {
-          ...meta,
-          output: {
-            observations: Array.from({ length: 60 }, (_, i) => ({
+          observations: Array.from({ length: 60 }, (_, i) => ({
+            subject: "地理",
+            category: "setting",
+            key: `place${i}`,
+            detail: "雾".repeat(600),
+            storyTime: null,
+            // Long quotes: together they are far larger than one request.
+            evidence: [0, 1, 2, 3].map((part) => ({
+              blockId: call.data.slices[0].blockId,
+              start: call.data.slices[0].start + part * 1200,
+              quote: call.data.slices[0].text.slice(
+                part * 1200,
+                (part + 1) * 1200,
+              ),
+            })),
+          })),
+        };
+      if (call.role === "context")
+        return {
+          notes: [
+            {
               subject: "地理",
               category: "setting",
-              key: `place${i}`,
-              detail: "雾".repeat(600),
-              storyTime: null,
-              evidence: [
-                {
-                  blockId: data.slices[0].blockId,
-                  start: data.slices[0].start,
-                  quote: data.slices[0].text,
-                },
-              ],
-            })),
-          },
+              detail: "雾",
+              sourceIds: (call.data.observations || call.data.notes).flatMap(
+                (o: { id?: string; sourceIds?: string[] }) =>
+                  o.sourceIds || [o.id],
+              ),
+            },
+          ],
         };
-      if (prompt.startsWith("Compress"))
-        return {
-          ...meta,
-          output: {
-            notes: [
-              {
-                subject: "地理",
-                category: "setting",
-                detail: "雾",
-                sourceIds: (data.observations || data.notes).flatMap(
-                  (o: { id?: string; sourceIds?: string[] }) =>
-                    o.sourceIds || [o.id],
-                ),
-              },
-            ],
-          },
-        };
-      return original(...args);
+      return fallback(call);
     });
+    // An oversized request stops the run, so finishing shows the check fit.
     await runCreation(f.options, f.hooks);
     expect(f.get().project.illustrations).toHaveLength(1);
-    const critic = f.analyse.mock.calls.find((c) =>
-      c[2].startsWith("Inspect"),
-    )![2];
-    expect(new TextEncoder().encode(critic).length).toBeLessThanOrEqual(190000);
-    expect(promptData(critic).evidence.length).toBeGreaterThan(0);
+    const [critic] = f.model.of("critic");
+    const cited = observationsAt(f.get().project, boundary).length;
+    expect(critic.data.evidence.length).toBeGreaterThan(0);
+    expect(critic.data.evidence.length).toBeLessThan(cited);
   });
 });

@@ -1,134 +1,134 @@
-import { projectSchema } from "../../src/core/model";
 import { expect, test, type Page } from "@playwright/test";
-import { previewFrames } from "./reader-helpers";
-import { diagramFixture } from "../fixtures/diagrams";
+import type { Project } from "../../src/core/model";
+import { diagramCurrent } from "../../src/core/diagram-current";
 import { serializeWorkspace } from "../../src/core/project";
-import JSZip from "jszip";
-import { readFile } from "node:fs/promises";
+import { diagramFixture } from "../fixtures/diagrams";
+import { laterKnowledge } from "../support/book";
+import { previewFrames } from "./reader-helpers";
+import { draft, savedDraft } from "./support/state";
+import { openCreation, openEditor, openProjectFile } from "./support/creation";
+import {
+  addEdge,
+  addNode,
+  autoLayout,
+  clearStaleBasis,
+  dragNode,
+  drawn,
+  editParagraph,
+  exportEpub,
+  exportSvg,
+  insertButton,
+  insertDiagram,
+  listedDiagrams,
+  mapNotice,
+  newDiagram,
+  nudgeNode,
+  openDiagrams,
+  openPreview,
+  readTo,
+  saveProjectFile,
+  workspaceText,
+} from "./support/diagrams";
 
 async function start(page: Page) {
-  const { w } = await diagramFixture();
-  await page.goto("/");
-  await page.getByLabel("选择项目文件").setInputFiles({
-    name: "同行.bookloom",
-    mimeType: "application/zip",
-    buffer: Buffer.from(await serializeWorkspace(w)),
-  });
-  await page.getByRole("button", { name: "小说设定", exact: true }).click();
-  await page.getByRole("tab", { name: "地图与关系图" }).click();
-  return w;
+  const { w, at } = await diagramFixture();
+  await openProjectFile(page, await serializeWorkspace(w));
+  await openCreation(page);
+  await openEditor(page);
+  await openDiagrams(page);
+  const p = w.project;
+  // Confirmed facts of the first chapter, which the diagram may use.
+  const fact = (subject: string) =>
+    p.knowledge.facts.find(
+      (f) => f.subject === subject && f.revealedAt.chapterId === at.chapterId,
+    )!;
+  return { p, at, fact, later: laterKnowledge(p, at) };
 }
-async function node(page: Page, subject: string, index = 0) {
-  await page.getByLabel("节点原文设定").selectOption({ index: index + 1 });
-  await page.getByLabel("节点名称").fill(subject);
-  await page.getByRole("button", { name: "添加节点", exact: true }).click();
-  await expect(
-    page.locator(".react-flow__node").getByText(subject, { exact: true }),
-  ).toBeVisible();
-}
-async function saved(page: Page, path: string) {
-  const download = page.waitForEvent("download");
-  await page.getByRole("button", { name: "保存项目", exact: true }).click();
-  await (await download).saveAs(path);
-  const zip = await JSZip.loadAsync(await readFile(path));
-  return {
-    p: JSON.parse(await zip.file("project.json")!.async("string")),
-    zip,
-  };
-}
+const diagram = (p: Project) => p.diagrams.at(-1)!;
+// Width and height from a PNG's header.
+const pngSize = (bytes: Uint8Array) => {
+  expect([...bytes.slice(1, 4)]).toEqual([0x50, 0x4e, 0x47]);
+  const view = new DataView(bytes.buffer, bytes.byteOffset);
+  return { width: view.getUint32(16), height: view.getUint32(20) };
+};
+
 test("relationship canvas draws grounded labels, persists dragged positions and exports real PNG and SVG", async ({
   page,
-}, info) => {
+}) => {
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
-  await start(page);
-  await page.getByRole("button", { name: "新建图", exact: true }).click();
-  await node(page, "林舟");
-  await node(page, "阿澜", 1);
-  await page.locator("summary").filter({ hasText: "添加连线" }).click();
-  await page.getByLabel("连线起点").selectOption({ index: 1 });
-  await page.getByLabel("连线终点").selectOption({ index: 1 });
-  await page.getByLabel("连线依据").selectOption({ index: 1 });
-  await page.getByLabel("连线方向").selectOption("both");
-  await page.getByRole("button", { name: "添加连线", exact: true }).click();
-  await page.getByRole("button", { name: "自动布局", exact: true }).click();
-  await page.locator(".react-flow__controls-fitview").click();
-  await expect(page.locator(".diagram-edge-label")).toHaveText("同行的伙伴");
-  await expect(page.locator(".diagram-panel")).not.toContainText("兄妹");
-  await page.getByLabel("连线起点").selectOption({ index: 2 });
-  await page.getByLabel("连线终点").selectOption({ index: 1 });
-  await page.getByLabel("连线依据").selectOption("");
-  await page.getByLabel("连线文字").fill("构图中的归途路线与位置安排");
-  await page.getByRole("button", { name: "添加连线", exact: true }).click();
-  await page.getByRole("button", { name: "自动布局", exact: true }).click();
-  await page.locator(".react-flow__controls-fitview").click();
-  const labels = page.locator(".diagram-edge-label");
-  const firstLabel = (await labels.nth(0).boundingBox())!,
-    secondLabel = (await labels.nth(1).boundingBox())!;
-  expect(firstLabel.y + firstLabel.height).toBeLessThan(secondLabel.y);
+  const { p, at, fact, later } = await start(page);
+  const lin = fact("林舟"),
+    lan = fact("阿澜");
+  await newDiagram(page, "relationship");
+  await addNode(page, lin.id, "林舟");
+  await addNode(page, lan.id, "阿澜");
+  const [a, b] = diagram(
+    await savedDraft(page, (d) => diagram(d)?.nodes.length === 2),
+  ).nodes;
+  await addEdge(page, {
+    source: a.id,
+    target: b.id,
+    factId: lin.id,
+    direction: "both",
+  });
+  // An edge without a basis carries only the user's label.
+  await addEdge(page, { source: b.id, target: a.id, label: "归途的安排" });
+  await autoLayout(page);
+  const laid = diagram(
+    await savedDraft(page, (d) => diagram(d)?.edges.length === 2),
+  );
+  expect(laid.edges.map((e) => [e.label, e.basis?.factId ?? null])).toEqual([
+    [lin.value, lin.id],
+    ["归途的安排", null],
+  ]);
+  await expect(drawn(page, lin.value)).toBeVisible();
+  // Nothing revealed after the diagram's position reaches the panel.
+  const panel = await workspaceText(page);
+  expect(later.filter((t) => panel.includes(t))).toEqual([]);
 
-  const before = await saved(page, info.outputPath("before.bookloom"));
-  const graphNode = page
-    .locator(".react-flow__node")
-    .filter({ hasText: "林舟" });
-  const box = (await graphNode.boundingBox())!;
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(
-    box.x + box.width / 2 + 60,
-    box.y + box.height / 2 + 35,
-    { steps: 5 },
+  await dragNode(page, "林舟", 60, 35);
+  const dragged = diagram(
+    await savedDraft(page, (d) => {
+      const n = diagram(d).nodes.find((n) => n.id === a.id)!;
+      const was = laid.nodes.find((n) => n.id === a.id)!;
+      return n.x > was.x && n.y > was.y;
+    }),
   );
-  await page.mouse.up();
-  const after = await saved(page, info.outputPath("dragged.bookloom"));
-  expect(after.p.diagrams[0].nodes[0].x).toBeGreaterThan(
-    before.p.diagrams[0].nodes[0].x,
+  const saved = await saveProjectFile(page);
+  expect(diagram(saved.project).nodes).toEqual(dragged.nodes);
+
+  const svg = await exportSvg(page);
+  expect(svg).toContain(lin.value);
+  expect(later.filter((t) => svg.includes(t))).toEqual([]);
+
+  await insertDiagram(page);
+  const inserted = await savedDraft(page, (d) =>
+    d.assets.some((x) => x.role === "relationship"),
   );
-  expect(after.p.diagrams[0].nodes[0].y).toBeGreaterThan(
-    before.p.diagrams[0].nodes[0].y,
-  );
-  await page.screenshot({ path: info.outputPath("relationship-editor.png") });
-  await page.getByLabel("已核对图的名称连线标签和范围").check();
-  const svgDownload = page.waitForEvent("download");
-  await page.getByRole("button", { name: "导出 SVG", exact: true }).click();
-  await (await svgDownload).saveAs(info.outputPath("relationship.svg"));
-  const svg = await readFile(info.outputPath("relationship.svg"), "utf8");
-  expect(svg).toContain("同行的伙伴");
-  expect(svg).not.toContain("兄妹");
-  await page
-    .getByRole("button", { name: "保存并插入正文", exact: true })
-    .click();
-  await expect(
-    page.getByText("图已插入正文，可在插图面板调整位置。", { exact: true }),
-  ).toBeVisible();
-  const result = await saved(page, info.outputPath("diagram.bookloom"));
-  expect(result.p.schemaVersion).toBe(projectSchema.shape.schemaVersion.value);
-  expect(result.p.assets[0].role).toBe("relationship");
-  const a = result.p.assets[0];
-  expect(a.width).toBeGreaterThan(600);
-  expect(a.height).toBeGreaterThan(400);
-  const file = result.zip.file(`assets/${a.id}`)!;
-  expect(file).toBeTruthy();
-  await import("node:fs/promises").then(async (fs) =>
-    fs.writeFile(
-      info.outputPath("relationship.png"),
-      await file.async("nodebuffer"),
-    ),
-  );
-  await expect(page.getByText("草稿已保存", { exact: true })).toBeVisible();
+  const asset = inserted.assets.find((x) => x.role === "relationship")!;
+  const placed = inserted.illustrations.find((i) => i.assetId === asset.id)!;
+  expect(placed.position).toEqual(at);
+  const file = await saveProjectFile(page);
+  const png = await file.zip.file(`assets/${asset.id}`)!.async("uint8array");
+  expect(pngSize(png)).toEqual({ width: asset.width, height: asset.height });
+  expect(asset.width).toBeGreaterThan(600);
+  expect(asset.height).toBeGreaterThan(400);
+
   await page.reload();
-  await page.getByRole("button", { name: "小说设定", exact: true }).click();
-  await page.getByRole("tab", { name: "地图与关系图" }).click();
-  await expect(page.locator(".react-flow__node")).toHaveCount(2);
-  await page.getByRole("button", { name: "阅读预览", exact: true }).click();
-  // The diagram is in the chapter's EPUB page, as the reader shows it.
+  await openEditor(page);
+  await openDiagrams(page);
+  await expect(drawn(page, "林舟")).toBeVisible();
+  await expect(drawn(page, "阿澜")).toBeVisible();
+  // The diagram is in the chapter's page, as the reader shows it.
+  await openPreview(page);
   await expect
     .poll(async () => {
       for (const frame of await previewFrames(page).all())
         if (
           await frame
             .contentFrame()
-            .getByAltText("人物关系图")
+            .getByAltText(placed.alt)
             .count()
             .catch(() => 0)
         )
@@ -136,113 +136,81 @@ test("relationship canvas draws grounded labels, persists dragged positions and 
       return false;
     })
     .toBe(true);
-  await page.screenshot({ path: info.outputPath("relationship-epub.png") });
-  await page.getByRole("button", { name: "导出 EPUB", exact: true }).click();
-  const exportDialog = page.getByRole("dialog", {
-    name: "导出 EPUB",
-    exact: true,
-  });
-  await exportDialog.getByRole("radio", { name: "指定章节" }).check();
-  await exportDialog
-    .getByRole("combobox", { name: "结束章节" })
-    .selectOption("0");
-  await exportDialog.getByRole("checkbox", { name: "已了解以上提示" }).check();
-  const epubDownload = page.waitForEvent("download");
-  await exportDialog
-    .getByRole("button", { name: "导出 EPUB", exact: true })
-    .click();
-  await (await epubDownload).saveAs(info.outputPath("relationship.epub"));
-  const epub = await JSZip.loadAsync(
-    await readFile(info.outputPath("relationship.epub")),
-  );
-  const readerText = (
-    await Promise.all(
-      Object.values(epub.files)
-        .filter((f) => /\.(xhtml|opf|ncx)$/.test(f.name))
-        .map((f) => f.async("string")),
-    )
-  ).join("\n");
-  expect(readerText).not.toContain("兄妹");
-  const embedded = Object.values(epub.files).find((f) =>
-    /\.png$/.test(f.name),
-  )!;
-  expect(await embedded.async("nodebuffer")).toEqual(
-    await file.async("nodebuffer"),
-  );
 
-  await page.getByRole("button", { name: "小说设定", exact: true }).click();
-  await page.getByRole("tab", { name: "地图与关系图" }).click();
-  await page.getByLabel("分析到").selectOption({ index: 0 });
-  await expect(page.locator(".react-flow__node")).toHaveCount(0);
-  await expect(page.getByLabel("已保存的图").locator("option")).toHaveCount(1);
+  const epub = await exportEpub(page, 0);
+  expect(epub.figures.map((f) => f.id)).toEqual([placed.id]);
+  expect(await epub.bytes(epub.figures[0].image)).toEqual(png);
+  const text = await epub.allText();
+  expect(later.filter((t) => text.includes(t))).toEqual([]);
+
+  // Before the diagram's position it is neither listed nor drawn.
+  await openDiagrams(page);
+  await readTo(page, p.chapters[0].blocks[0].id);
+  await expect(drawn(page, "林舟")).toHaveCount(0);
+  expect(await listedDiagrams(page)).toEqual([]);
   expect(errors).toEqual([]);
 });
+
 test("map shows unknown positions and a stale diagram conceals labels until rebuilt", async ({
   page,
-}, info) => {
-  await start(page);
-  await page.getByLabel("新图类型").selectOption("map");
-  await page.getByRole("button", { name: "新建图", exact: true }).click();
-  await node(page, "旧码头");
-  await node(page, "石城", 1);
-  await expect(
-    page.getByText("示意图，不代表实际方位", { exact: true }),
-  ).toBeVisible();
+}) => {
+  const { p, fact } = await start(page);
+  await newDiagram(page, "map");
+  await addNode(page, fact("旧码头").id, "旧码头");
+  await addNode(page, fact("石城").id, "石城");
+  await expect(mapNotice(page)).toBeVisible();
+  // A narrow window keeps the workspace within its width.
   await page.setViewportSize({ width: 950, height: 850 });
-  await page.screenshot({ path: info.outputPath("map-narrow.png") });
   expect(
-    await page
-      .locator(".workspace-scroll")
-      .evaluate((n) => n.scrollWidth <= n.clientWidth),
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    ),
   ).toBe(true);
-  await page.getByRole("button", { name: "正文编辑", exact: true }).click();
-  await page
-    .getByRole("textbox", { name: "第 2 段", exact: true })
-    .fill("旧码头已经拆除。");
-  await page.getByRole("button", { name: "小说设定", exact: true }).click();
-  await page.getByRole("tab", { name: "地图与关系图" }).click();
-  await expect(
-    page.getByText("图中引用的正文已修改。", { exact: true }),
-  ).toBeVisible();
-  await expect(page.locator(".react-flow__node")).toHaveCount(0);
-  await expect(
-    page.getByRole("button", { name: "保存并插入正文", exact: true }),
-  ).toBeDisabled();
+
+  // The places' source paragraph changes.
+  const cited = p.chapters[0].blocks.findIndex(
+    (b) => b.id === fact("旧码头").evidence[0].blockId,
+  );
+  await editParagraph(page, cited, "旧码头已经拆除。");
+  const edited = await savedDraft(
+    page,
+    (d) => !!diagram(d) && !diagramCurrent(d, diagram(d)),
+  );
+  expect(diagram(edited).nodes).toHaveLength(2);
+  await openDiagrams(page);
+  await expect(drawn(page, "旧码头")).toHaveCount(0);
+  await expect(drawn(page, "石城")).toHaveCount(0);
+  await expect(insertButton(page)).toBeDisabled();
+
+  await clearStaleBasis(page);
+  const rebuilt = await savedDraft(page, (d) => !diagram(d).nodes.length);
+  expect(diagramCurrent(rebuilt, diagram(rebuilt))).toBe(true);
 });
 
 test("keyboard node adjustments survive project save and reopen", async ({
   page,
-}, info) => {
-  await start(page);
-  await page.getByRole("button", { name: "新建图", exact: true }).click();
-  await node(page, "林舟");
-  const before = await saved(page, info.outputPath("keyboard-before.bookloom"));
-  const n = page.locator(".react-flow__node").filter({ hasText: "林舟" });
-  await n.focus();
-  await n.press("Enter");
-  await n.press("ArrowRight");
-  await n.press("ArrowRight");
-  const after = await saved(page, info.outputPath("keyboard-after.bookloom"));
-  expect(after.p.diagrams[0].nodes[0].x).toBe(
-    before.p.diagrams[0].nodes[0].x + 10,
-  );
-  await expect(page.getByText("草稿已保存", { exact: true })).toBeVisible();
-  await page.reload();
-  await page.getByRole("button", { name: "小说设定", exact: true }).click();
-  await page.getByRole("tab", { name: "地图与关系图" }).click();
-  const reopened = await saved(
+}) => {
+  const { fact } = await start(page);
+  await newDiagram(page, "relationship");
+  await addNode(page, fact("林舟").id, "林舟");
+  const before = diagram(
+    await savedDraft(page, (d) => diagram(d)?.nodes.length === 1),
+  ).nodes[0];
+  await nudgeNode(page, "林舟", 2);
+  const moved = await savedDraft(
     page,
-    info.outputPath("keyboard-reopened.bookloom"),
+    (d) => diagram(d).nodes[0].x !== before.x,
   );
-  expect(reopened.p.diagrams[0].nodes[0].x).toBe(
-    after.p.diagrams[0].nodes[0].x,
-  );
-});
-
-// Existing workflow checks explicitly exercise the production workspace.
-test.beforeEach(async ({ page }) => {
-  await page.addInitScript(() => {
-    localStorage.setItem("bookloom-surface", "studio");
-    localStorage.setItem("bookloom-creation-editor", "true");
+  // Each arrow press moves the node by 5.
+  expect(diagram(moved).nodes[0]).toMatchObject({
+    x: before.x + 10,
+    y: before.y,
   });
+  const saved = await saveProjectFile(page);
+  expect(diagram(saved.project).nodes[0].x).toBe(before.x + 10);
+  await page.reload();
+  expect(diagram((await draft(page))!).nodes[0].x).toBe(before.x + 10);
+  await openEditor(page);
+  await openDiagrams(page);
+  await expect(drawn(page, "林舟")).toBeVisible();
 });

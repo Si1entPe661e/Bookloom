@@ -2,6 +2,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { importNovel } from "../src/core/import";
 import JSZip from "jszip";
 import { png } from "./fixtures/image";
+import { refused } from "./support/rules";
 import {
   listLibrary,
   loadShelf,
@@ -45,7 +46,11 @@ it("retains multiple books during concurrent saves and opens complete project re
   ).toMatchObject({ title: "更新后的书名", addedAt });
   await removeLibraryBook(a.project.id);
   expect((await listLibrary()).map((book) => book.id)).toEqual([b.project.id]);
-  await expect(openLibraryBook(a.project.id)).rejects.toThrow("未找到");
+  await refused(openLibraryBook(a.project.id));
+  // Removing one book leaves the other complete.
+  const other = await openLibraryBook(b.project.id);
+  expect(other.project.chapters).toEqual(b.project.chapters);
+  expect(Array.from(other.sourceBytes)).toEqual(Array.from(b.sourceBytes));
 });
 it("shows the same cover on the shelf as the reader allows", async () => {
   const workspace = await importNovel(
@@ -85,9 +90,9 @@ it("shows the same cover on the shelf as the reader allows", async () => {
     project,
     assetBytes: { [id]: bytes },
   });
-  expect(Array.from((await listLibrary())[0].cover?.bytes ?? [])).toEqual([
-    1, 2, 3,
-  ]);
+  expect(Array.from((await listLibrary())[0].cover?.bytes ?? [])).toEqual(
+    Array.from(bytes),
+  );
 });
 
 // A published EPUB whose cover is declared only the EPUB 2 way.
@@ -116,7 +121,10 @@ it("shows an imported EPUB's own cover on the shelf, including books added befor
     Array.from(png),
   );
   // An entry saved by an earlier version has no source cover recorded.
-  const index = database.get("bookloom-library-v1") as Record<string, unknown>[];
+  const index = database.get("bookloom-library-v1") as Record<
+    string,
+    unknown
+  >[];
   delete index[0].cover;
   delete index[0].sourceCover;
   const [shelf] = await loadShelf();

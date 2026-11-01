@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import JSZip from "jszip";
+import { readEpub, type Epub } from "./support/epub";
 import { importNovel } from "../src/core/import";
 import { generateEpub, exportSnapshot } from "../src/core/export";
 import {
@@ -10,6 +10,7 @@ import {
   layoutDocuments,
   layoutRequestData,
   layoutTextIssue,
+  moodLabels,
   resolveLayout,
   splitTitle,
   stylesheetIssues,
@@ -30,20 +31,30 @@ async function book(text = headed) {
   );
   return { ...project, title: "潮汐来信", author: "林遥" };
 }
-async function files(bytes: Uint8Array) {
-  const zip = await JSZip.loadAsync(bytes);
-  const read = async (suffix: string) =>
-    zip
-      .file(Object.keys(zip.files).find((p) => p.endsWith(suffix))!)!
-      .async("string");
-  const opf = await read(".opf");
-  const spine = [...opf.matchAll(/<itemref idref="([^"]+)"/g)].map((m) => m[1]);
-  const hrefs = new Map(
-    [...opf.matchAll(/<item [^>]*id="([^"]+)"[^>]*href="([^"]+)"/g)].map(
-      (m) => [m[1], m[2]],
-    ),
+const parse = (text: string) =>
+  new DOMParser().parseFromString(text, "application/xml");
+const docText = (doc: Document) =>
+  (doc.documentElement.textContent || "").replace(/\s+/g, " ").trim();
+// The spine document that holds a paragraph of the project.
+const docOf = (epub: Epub, blockId: string) =>
+  epub.sequence.find((i) => i.type === "block" && i.id === blockId)?.doc;
+// The CSS the reading system applies to a spine document.
+async function appliedCss(epub: Epub, path: string) {
+  const links = [...epub.docs.get(path)!.getElementsByTagName("link")].filter(
+    (l) => l.getAttribute("rel") === "stylesheet",
   );
-  return { zip, read, spine: spine.map((id) => hrefs.get(id)!) };
+  const base = new URL(path, "https://book.invalid/");
+  return (
+    await Promise.all(
+      links.map((l) =>
+        epub.string(
+          decodeURIComponent(
+            new URL(l.getAttribute("href")!, base).pathname,
+          ).slice(1),
+        ),
+      ),
+    )
+  ).join("\n");
 }
 
 describe("layout plan safety", () => {
@@ -102,7 +113,7 @@ describe("layout plan safety", () => {
       }),
     );
     expect(plan.intro.omitBlockIds).toEqual([titleLine.id, authorLine.id]);
-    expect(plan.titlePage.authorLine).toBe("林遥");
+    expect(plan.titlePage.authorLine).toBe(project.author);
     expect(plan.ending.include).toBe(false);
     expect(notes.length).toBeGreaterThan(0);
     const later = resolveLayout(
@@ -143,31 +154,60 @@ describe("layout plan safety", () => {
   it("sends the model the book's structure, not its whole text", async () => {
     const project = await book();
     const data = layoutRequestData(project, defaultLayoutChoices, null);
-    expect(data.front.blocks[0].text).toBe("《潮汐来信》");
-    expect(data.titles).toContain("第二章 灯塔");
-    expect(data.volumes).toEqual([{ name: "第一卷 海边", chapters: 3 }]);
-    expect(data.choices.mood).toBe("自动");
-    expect(JSON.stringify(data).length).toBeLessThan(8000);
-    expect(data.front).toMatchObject({ chapterId: "c0" });
-    expect(data.front.blocks.map((b) => b.id).slice(0, 2)).toEqual([
-      "b0",
-      "b1",
+    const sent = JSON.stringify(data);
+    expect(data.front.blocks[0].text).toBe(project.chapters[0].blocks[0].text);
+    for (const chapter of project.chapters)
+      expect(data.titles).toContain(chapter.title);
+    const volume = project.chapters[1].volume;
+    expect(data.volumes).toEqual([
+      {
+        name: volume,
+        chapters: project.chapters.filter((c) => c.volume === volume).length,
+      },
     ]);
-    expect(data.ending.chapters.at(-1)!.id).toBe(
-      `c${project.chapters.length - 1}`,
+    expect(data.choices).toEqual({
+      ...defaultLayoutChoices,
+      mood: moodLabels[defaultLayoutChoices.mood],
+    });
+    // A middle chapter's body text stays out of the request.
+    const middle = project.chapters[2].blocks.filter((b) => b.text.length > 8);
+    expect(middle.length).toBeGreaterThan(0);
+    for (const block of middle) expect(sent).not.toContain(block.text);
+    // The short references the model sees bind back to this book.
+    const bound = bindLayoutRefs(
+      project,
+      layoutPlan(project, {
+        intro: {
+          chapterId: data.front.chapterId,
+          heading: "内容简介",
+          omitBlockIds: data.front.blocks.slice(0, 2).map((b) => b.id),
+        },
+        ending: {
+          include: true,
+          chapterId: data.ending.chapters.at(-1)!.id,
+          text: "完",
+        },
+      }),
     );
+    expect(bound.intro.chapterId).toBe(project.chapters[0].id);
+    expect(bound.intro.omitBlockIds).toEqual(
+      project.chapters[0].blocks.slice(0, 2).map((b) => b.id),
+    );
+    expect(bound.ending.chapterId).toBe(project.chapters.at(-1)!.id);
   });
   it("binds the model's short references to this book and sends them back for revisions", async () => {
     const project = await book();
+    const refs = layoutRequestData(project, defaultLayoutChoices, null);
+    const [first, second] = refs.front.blocks.map((b) => b.id);
     const answer = layoutPlan(project, {
       intro: {
-        chapterId: "c0",
+        chapterId: refs.front.chapterId,
         heading: "内容简介",
-        omitBlockIds: ["b0", "b1", "b99"],
+        omitBlockIds: [first, second, "b99"],
       },
       ending: {
         include: true,
-        chapterId: `c${project.chapters.length - 1}`,
+        chapterId: refs.ending.chapters.at(-1)!.id,
         text: "完",
       },
     });
@@ -189,84 +229,118 @@ describe("layout plan safety", () => {
       bound,
     ).previous!;
     expect(previous.intro).toMatchObject({
-      chapterId: "c0",
-      omitBlockIds: ["b0", "b1"],
+      chapterId: refs.front.chapterId,
+      omitBlockIds: [first, second],
     });
-    expect(previous.ending.chapterId).toBe(`c${project.chapters.length - 1}`);
+    expect(previous.ending.chapterId).toBe(refs.ending.chapters.at(-1)!.id);
   });
 });
 
 describe("EPUB with a layout plan", () => {
   it("adds title, introduction and volume pages, two-line headings and an end mark around unchanged text", async () => {
     const base = await book();
-    const [titleLine, authorLine] = base.chapters[0].blocks;
-    const project = withLayout(
-      base,
-      layoutPlan(base, {
-        intro: {
-          chapterId: base.chapters[0].id,
-          heading: "内容简介",
-          omitBlockIds: [titleLine.id, authorLine.id],
-        },
-      }),
-    );
+    const [titleLine, authorLine, introLine] = base.chapters[0].blocks;
+    const plan = layoutPlan(base, {
+      intro: {
+        chapterId: base.chapters[0].id,
+        heading: "内容简介",
+        omitBlockIds: [titleLine.id, authorLine.id],
+      },
+    });
+    const project = withLayout(base, plan);
+    const resolved = activeLayout(project)!.plan;
     const bytes = await generateEpub(project);
-    const { read, spine, zip } = await files(bytes);
-    expect(spine).toEqual([
-      "bl-title.xhtml",
-      "bl-0001.xhtml",
-      "toc.xhtml",
-      "bl-volume-3.xhtml",
-      "bl-0002.xhtml",
-      "bl-0003.xhtml",
-      "bl-0004.xhtml",
-    ]);
-    const title = await read("bl-title.xhtml");
-    expect(title).toContain('<h1 class="bl-book-title">潮汐来信</h1>');
-    expect(title).toContain("林遥 著");
-    const intro = await read("bl-0001.xhtml");
-    expect(intro).toContain("内容简介");
-    expect(intro).not.toContain("作者：林遥");
-    expect(intro).toContain(">一只铁盒，一封二十年前的信。</p>");
-    expect(await read("bl-volume-3.xhtml")).toContain(
-      '<span class="bl-volume-label">第一卷</span> <span class="bl-volume-name">海边</span>',
+    const epub = await readEpub(bytes);
+    const [, ...story] = project.chapters;
+    const volume = story[0].volume;
+
+    // Reading order: title page, introduction, contents, volume page, chapters.
+    const titlePage = epub.spine[0];
+    const titleText = docText(epub.docs.get(titlePage)!);
+    expect(titleText).toContain(project.title);
+    expect(titleText).toContain(resolved.titlePage.authorLine);
+    expect(epub.sequence.some((i) => i.doc === titlePage)).toBe(false);
+    const intro = docOf(epub, introLine.id)!;
+    const nav = epub.manifest.find((i) => i.properties.includes("nav"))!.path;
+    const volumePage = epub.toc.find((t) => t.label === volume)!.path;
+    const chapters = story.map((c) => docOf(epub, c.blocks[0].id)!);
+    const order = [titlePage, intro, nav, volumePage, ...chapters];
+    expect(new Set(order).size).toBe(order.length);
+    expect(order.map((path) => epub.spine.indexOf(path))).toEqual(
+      [...order.map((path) => epub.spine.indexOf(path))].sort((a, b) => a - b),
     );
-    const first = await read("bl-0002.xhtml");
-    expect(first).toContain(
-      '<h1 class="bl-chapter-title bl-two-line"><span class="bl-chapter-label">第一章</span> <span class="bl-chapter-name">潮声</span></h1>',
+    expect(epub.spine).toHaveLength(order.length);
+    const volumeText = docText(epub.docs.get(volumePage)!);
+    for (const part of Object.values(
+      splitTitle(volume, compilePattern(resolved.volumes.pattern)),
+    ))
+      expect(volumeText).toContain(part);
+
+    // Every source line outside the title page ships once, in order, without
+    // the leading spaces the plan removes.
+    const shown = project.chapters.flatMap((c) =>
+      c.blocks.filter((b) => !resolved.intro.omitBlockIds.includes(b.id)),
     );
-    expect(first).toContain(">傍晚，林遥在旧码头捡到了一只铁盒。");
-    expect(first).not.toContain("　");
-    expect(await read("bl-0004.xhtml")).toContain(
-      '<p class="bl-end bl-generated">完</p>',
+    expect(epub.blockIds).toEqual(shown.map((b) => b.id));
+    expect(epub.sequence.map((i) => i.type === "block" && i.text)).toEqual(
+      shown.map((b) => b.text.trim()),
     );
-    const nav = await read("toc.xhtml");
-    expect(nav).toMatch(
-      /<a href="bl-volume-3.xhtml">第一卷 海边<\/a><ol><li><a href="bl-0002.xhtml">第一章 潮声<\/a>/,
+    expect(docText(epub.docs.get(intro)!)).not.toContain(authorLine.text);
+
+    // Two-line chapter headings carry the label and the name separately.
+    const headings = compilePattern(resolved.headings.pattern);
+    for (const [i, chapter] of story.entries()) {
+      const h1 = epub.docs.get(chapters[i])!.getElementsByTagName("h1")[0];
+      const { label, name } = splitTitle(chapter.title, headings);
+      expect(label).not.toBe("");
+      expect([...h1.children].map((c) => c.textContent)).toEqual([label, name]);
+    }
+    // The end mark closes only the last chapter.
+    const endsWithMark = chapters.map((path) =>
+      docText(epub.docs.get(path)!).endsWith(resolved.ending.text),
     );
-    expect(nav).not.toContain("潮汐来信</a>");
-    const ncx = await read("toc.ncx");
-    expect(ncx).toMatch(
-      /<text>第一卷 海边<\/text><\/navLabel><content src="bl-volume-3.xhtml"\/><navPoint/,
-    );
-    const css = await zip
-      .file(Object.keys(zip.files).find((p) => p.endsWith(".css"))!)!
-      .async("string");
-    expect(css).toContain(".bl-chapter-name { font-size: 1.4em");
+    expect(endsWithMark).toEqual(story.map((_, i) => i === story.length - 1));
+
+    // Contents: the volume is a parent entry for its chapters; the title page is left out.
+    const volumeEntry = epub.toc.find((t) => t.path === volumePage)!;
+    expect(volumeEntry.depth).toBe(0);
+    expect(
+      epub.toc
+        .filter((t) => chapters.includes(t.path))
+        .map((t) => [t.label, t.depth, t.path]),
+    ).toEqual(story.map((c, i) => [c.title, 1, chapters[i]]));
+    expect(epub.toc.some((t) => t.label === project.title)).toBe(false);
+    const ncxItem = epub.manifest.find(
+      (i) => i.mediaType === "application/x-dtbncx+xml",
+    )!;
+    const ncx = parse((await epub.string(ncxItem.path))!);
+    const volumePoint = [...ncx.getElementsByTagName("navPoint")].find(
+      (n) => n.getElementsByTagName("text")[0].textContent === volume,
+    )!;
+    expect(
+      new URL(
+        volumePoint.getElementsByTagName("content")[0].getAttribute("src")!,
+        `https://book.invalid/${ncxItem.path}`,
+      ).pathname.slice(1),
+    ).toBe(volumePage);
+    expect(
+      [...volumePoint.children]
+        .filter((n) => n.localName === "navPoint")
+        .map((n) => n.getElementsByTagName("text")[0].textContent),
+    ).toEqual(story.map((c) => c.title));
+
+    // The plan's stylesheet applies to the chapters.
+    expect(await appliedCss(epub, chapters[0])).toContain(plan.stylesheet);
 
     const reopened = await importNovel("潮汐来信.epub", bytes);
     expect(reopened.project.chapters.map((c) => [c.title, c.volume])).toEqual([
-      ["内容简介", ""],
-      ["第一章 潮声", "第一卷 海边"],
-      ["第二章 灯塔", "第一卷 海边"],
-      ["第三章 晴日", "第一卷 海边"],
+      [resolved.intro.heading, ""],
+      ...story.map((c) => [c.title, volume]),
     ]);
     const text = (chapters: typeof project.chapters) =>
       chapters.flatMap((c) => c.blocks.map((b) => b.text.trim()));
     expect(text(reopened.project.chapters)).toEqual(
-      text(project.chapters).filter(
-        (t) => t !== "《潮汐来信》" && t !== "作者：林遥",
-      ),
+      shown.map((b) => b.text.trim()),
     );
     const snapshot = await exportSnapshot(project, "潮汐来信.epub");
     expect(snapshot.layoutRecordId).toBe(project.layout.active!.recordId);
@@ -274,7 +348,28 @@ describe("EPUB with a layout plan", () => {
 
   it("leaves the end mark out once chapters are appended after the plan", async () => {
     const base = await book();
-    const project = withLayout(base, layoutPlan(base));
+    const mark = "全书终";
+    const project = withLayout(
+      base,
+      layoutPlan(base, {
+        ending: {
+          include: true,
+          chapterId: base.chapters.at(-1)!.id,
+          text: mark,
+        },
+      }),
+    );
+    const pages = (p: typeof project) =>
+      layoutDocuments(
+        p,
+        activeLayout(p)!.plan,
+        p.chapters,
+        activeLayout(p)!.lastChapterId,
+      ).map(
+        (page) =>
+          parse(`<body>${page.html}</body>`).documentElement.textContent,
+      );
+    expect(pages(project).some((text) => text?.includes(mark))).toBe(true);
     const appended = {
       ...project,
       chapters: [
@@ -287,13 +382,7 @@ describe("EPUB with a layout plan", () => {
         },
       ],
     };
-    const pages = layoutDocuments(
-      appended,
-      activeLayout(appended)!.plan,
-      appended.chapters,
-      activeLayout(appended)!.lastChapterId,
-    );
-    expect(pages.some((page) => page.html.includes("bl-end"))).toBe(false);
+    expect(pages(appended).some((text) => text?.includes(mark))).toBe(false);
   });
 
   it("detects changed, missing or added source text", async () => {
@@ -305,39 +394,50 @@ describe("EPUB with a layout plan", () => {
       project.chapters,
       project.chapters.at(-1)!.id,
     ).find((p) => p.kind === "chapter")!;
-    const parse = (html: string) =>
-      new DOMParser().parseFromString(
-        `<html xmlns="http://www.w3.org/1999/xhtml"><body>${html}</body></html>`,
+    const render = (change: (body: Element) => void = () => {}) => {
+      const doc = new DOMParser().parseFromString(
+        `<html xmlns="http://www.w3.org/1999/xhtml"><body>${page.html}</body></html>`,
         "application/xhtml+xml",
       );
-    expect(layoutTextIssue(parse(page.html), page)).toBeUndefined();
-    const id = page.blocks[0].id;
-    expect(
-      layoutTextIssue(parse(page.html.replace("傍晚", "黄昏")), page),
-    ).toContain("正文与原文不一致");
-    expect(
-      layoutTextIssue(
-        parse(page.html.replace(new RegExp(`<p id="b-${id}">.*?</p>`), "")),
-        page,
-      ),
-    ).toContain("正文与原文不一致");
-    expect(
-      layoutTextIssue(parse(`${page.html}<p>多出来的话</p>`), page),
-    ).toContain("原文以外的文字");
-    expect(
-      layoutTextIssue(parse(page.html.replace("潮声", "海浪")), page),
-    ).toContain("标题与原文不一致");
+      change(doc.getElementsByTagName("body")[0]);
+      return doc;
+    };
+    const paragraph = (body: Element) =>
+      body.ownerDocument.getElementById(`b-${page.blocks[0].id}`)!;
+    expect(layoutTextIssue(render(), page)).toBeUndefined();
+    // Changed wording, a dropped paragraph, added words and a changed title.
+    for (const change of [
+      (body: Element) => (paragraph(body).textContent += "又"),
+      (body: Element) => paragraph(body).remove(),
+      (body: Element) =>
+        body
+          .appendChild(body.ownerDocument.createElement("p"))
+          .append("多出来的话"),
+      (body: Element) => {
+        const h1 = body.getElementsByTagName("h1")[0];
+        h1.lastElementChild!.textContent += "又";
+      },
+    ])
+      expect(layoutTextIssue(render(change), page)).toBeDefined();
   });
 
   it("falls back to the default style when the plan's stylesheet is unsafe", async () => {
     const base = await book();
+    const unsafeCss = "p { display: none }";
+    expect(stylesheetIssues(unsafeCss)).not.toEqual([]);
     const project = withLayout(
       base,
-      layoutPlan(base, { stylesheet: "p { display: none }" }),
+      layoutPlan(base, {
+        stylesheet: `${unsafeCss} .unsafe-plan { color: red }`,
+      }),
     );
     expect(activeLayout(project)).toBeUndefined();
-    const { spine } = await files(await generateEpub(project));
-    expect(spine.some((href) => href.startsWith("bl-"))).toBe(false);
+    const unsafe = await readEpub(await generateEpub(project));
+    const plain = await readEpub(await generateEpub(base));
+    expect(unsafe.spine).toEqual(plain.spine);
+    expect(unsafe.toc).toEqual(plain.toc);
+    expect(unsafe.sequence).toEqual(plain.sequence);
+    expect(await unsafe.allText()).not.toContain(".unsafe-plan");
   });
 
   it("opens projects saved before layout plans existed", async () => {
