@@ -166,7 +166,20 @@ async fn cancellation_waits_for_the_actual_interrupted_result_and_rejects_concur
     cancel_analysis(&state, "fixture-request".into())
         .await
         .unwrap();
-    assert_eq!(handle.await.unwrap().err().unwrap().code, "cancelled");
+    // The interrupted turn ends the request at once; a second interrupt to the
+    // finished turn would wait for a reply that never comes.
+    let result = tokio::time::timeout(Duration::from_secs(5), handle)
+        .await
+        .expect("pausing waited for an unanswered interrupt");
+    assert_eq!(result.unwrap().err().unwrap().code, "cancelled");
+    assert_eq!(
+        fixture
+            .calls()
+            .iter()
+            .filter(|c| c["method"] == "turn/interrupt")
+            .count(),
+        1
+    );
     client(&state).await.unwrap().stop().await;
 }
 #[tokio::test]

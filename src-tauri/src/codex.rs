@@ -707,6 +707,9 @@ async fn run_inner(
     let mut output = None;
     let mut image = None;
     let mut image_calls = HashSet::new();
+    // The app-server answers an interrupt only when its turn stops, so a turn
+    // that already ended or was already interrupted must not be interrupted again.
+    let mut stopped = false;
     let completion = timeout(
         Duration::from_secs(if generating { 420 } else { 180 }),
         async {
@@ -722,6 +725,7 @@ async fn run_inner(
                         if item["type"] == "imageGeneration" {
                             image_calls.insert(item["id"].as_str().unwrap_or("unknown").to_owned());
                             if !generating || image_calls.len() > 1 {
+                                stopped = true;
                                 let _ = client
                                     .call(
                                         "turn/interrupt",
@@ -767,6 +771,7 @@ async fn run_inner(
                         if turn["id"] != turn_id {
                             continue;
                         }
+                        stopped = true;
                         if turn["status"] == "completed" {
                             if output.is_none() {
                                 output = final_text(&turn["items"]);
@@ -798,26 +803,27 @@ async fn run_inner(
     )
     .await;
     client.events.lock().await.remove(&thread_id);
-    if completion.is_err() {
+    if let Some(job) = client.jobs.lock().await.get_mut(request_id) {
+        // A later pause has no running turn to interrupt.
+        job.remote = None;
+    }
+    if completion.as_ref().map_or(true, |c| c.is_err()) && !stopped {
         let _ = client
             .call(
                 "turn/interrupt",
                 json!({"threadId": thread_id, "turnId": turn_id}),
             )
             .await;
-        return Err(BridgeError::new(
-            "unknown",
-            "等待结果超时，本次请求可能已有用量，请核实后再重试。",
-        ));
     }
-    if let Err(error) = completion.unwrap() {
-        let _ = client
-            .call(
-                "turn/interrupt",
-                json!({"threadId":thread_id,"turnId":turn_id}),
-            )
-            .await;
-        return Err(error);
+    match completion {
+        Err(_) => {
+            return Err(BridgeError::new(
+                "unknown",
+                "等待结果超时，本次请求可能已有用量，请核实后再重试。",
+            ))
+        }
+        Ok(Err(error)) => return Err(error),
+        Ok(Ok(())) => {}
     }
     Ok(TurnResult {
         output,

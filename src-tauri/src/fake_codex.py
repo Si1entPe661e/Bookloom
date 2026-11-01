@@ -1,6 +1,7 @@
 # Local protocol fixture, used only by Rust tests. It never calls a provider.
 import base64, json, pathlib, sys
 logged = False
+active = False
 calls = pathlib.Path(__file__).with_suffix('.calls')
 def emit(value):
     try:
@@ -10,6 +11,8 @@ def emit(value):
 def notification(method, params):
     emit({'method': method, 'params': params})
 def completed(status='completed'):
+    global active
+    active = False
     notification('turn/completed', {'threadId': 'fixture-thread', 'turn': {'id': 'fixture-turn', 'status': status, 'items': [{'type':'agentMessage','phase':'final_answer','text':'{"facts":[]}' }]}})
 for line in sys.stdin:
     request = json.loads(line)
@@ -59,6 +62,13 @@ for line in sys.stdin:
             emit({'id':request['id'],'error':{'code':-32602,'message':'invalid sandbox access params private credential fixture'}})
             continue
         result = {'turn':{'id':'fixture-turn'}}
+        active = True
+    elif method == 'turn/interrupt':
+        # Like the app-server, an interrupt is answered when its turn stops;
+        # one sent to a finished turn is never answered.
+        if not active:
+            continue
+        completed('interrupted')
     elif method == 'private/error':
         emit({'id':request['id'],'error':{'code':-1,'message':'private-token-fixture'}})
         continue
@@ -78,5 +88,3 @@ for line in sys.stdin:
             elif MODE != "image-cancel":
                 data = base64.b64encode(b'\x89PNG\r\n\x1a\n' + b'\0' * 24).decode() if MODE == 'image' else base64.b64encode(b'private-token-fixture').decode()
                 notification('item/completed', {'threadId':'fixture-thread','item':{'type':'imageGeneration','id':'image-1','status':'completed','result':data,'savedPath':'/private/never-read-this-path'}})
-    if method == 'turn/interrupt':
-        completed('interrupted')
