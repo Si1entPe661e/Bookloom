@@ -170,13 +170,10 @@ describe("reader settings and saved reading", () => {
       bookmarks: [{ id: "m1" }],
       annotations: [{ id: "old", color: "red" }],
     });
-    // The recovered state written back reads the same, legacy addresses included.
-    const kept = {
-      ...state,
-      legacy: { ...state.legacy!, annotations: [] },
-    };
-    writeReadingState("book", kept);
-    expect(readReadingState("book")).toEqual(kept);
+    // The recovered state written back reads the same, earlier notes included,
+    // so a second launch before conversion loses nothing.
+    writeReadingState("book", state);
+    expect(readReadingState("book")).toEqual(state);
   });
 });
 

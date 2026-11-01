@@ -250,8 +250,9 @@ const legacyAnnotationSchema = z.object({
   ),
   quote: z.string(),
   note: z.string().max(10000),
+  // "red" is how the reader writes a converted "pink" back before conversion.
   color: z
-    .enum(["yellow", "green", "blue", "pink"])
+    .enum(["yellow", "green", "blue", "pink", "red"])
     .transform((c) => (c === "pink" ? "red" : c)),
   createdAt: z.string(),
 });
