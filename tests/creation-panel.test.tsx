@@ -96,6 +96,7 @@ it("检查未完成的候选图片点击重新生成时继续检查，不请求�
           running={false}
           progress=""
           onRun={onRun}
+          onRequestLimit={noop}
           onLayout={noop}
           onLayoutUse={noop}
           onPause={noop}
@@ -128,6 +129,80 @@ it("检查未完成的候选图片点击重新生成时继续检查，不请求�
     expect(runFor(unchecked).redoAssetId).toBeUndefined();
     expect(runFor(unchecked).imageModel).toBe(unchecked.paint.model);
     expect(runFor(oversized).redoAssetId).toBe(oversized.asset.id);
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+  }
+});
+
+it("本书请求用完后，提高上限会写入本书并继续被停下的那次生成", async () => {
+  const w = await importNovel(
+    "雨舟.txt",
+    new TextEncoder().encode("第一章 初见\n林舟穿着灰色旧外套。"),
+  );
+  const chapter = w.project.chapters[0];
+  w.project.creation.records = Array.from(
+    { length: w.project.production.requestLimit },
+    () => ({ id: crypto.randomUUID(), status: "completed" }) as CreationRecord,
+  );
+  const stopped = {
+    boundaries: [
+      { chapterId: chapter.id, blockId: chapter.blocks[0].id, edge: "after" },
+    ],
+  } as CreationOptions;
+  (
+    globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }
+  ).IS_REACT_ACT_ENVIRONMENT = true;
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  const onRun = vi.fn(),
+    onRequestLimit = vi.fn();
+  const noop = () => undefined;
+  localStorage.setItem("bookloom-creation-tab", "illustrations");
+  try {
+    await act(async () =>
+      root.render(
+        <Creation
+          workspace={w}
+          chapterId={chapter.id}
+          onChapter={noop}
+          connection={
+            {
+              accountType: "chatgpt",
+              models: [
+                { id: "main", name: "Main", isDefault: true, efforts: [] },
+              ],
+            } as unknown as CodexConnection
+          }
+          running={false}
+          progress=""
+          stoppedRun={stopped}
+          onRun={onRun}
+          onRequestLimit={onRequestLimit}
+          onLayout={noop}
+          onLayoutUse={noop}
+          onPause={noop}
+          onAccount={noop}
+          onLibrary={noop}
+          onRead={noop}
+          onEdit={noop}
+          onSave={noop}
+          onExport={noop}
+          onRetry={noop}
+        />,
+      ),
+    );
+    const raise = [...container.querySelectorAll("button")].find(
+      (b) => b.textContent === "提高上限并继续",
+    )!;
+    await act(async () => raise.click());
+    const [limit] = onRequestLimit.mock.calls[0];
+    expect(limit).toBeGreaterThan(w.project.creation.records.length);
+    expect(onRun).toHaveBeenCalledWith(stopped);
+    expect(onRequestLimit.mock.invocationCallOrder[0]).toBeLessThan(
+      onRun.mock.invocationCallOrder[0],
+    );
   } finally {
     await act(async () => root.unmount());
     container.remove();

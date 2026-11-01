@@ -18,6 +18,12 @@ import {
 import { creationRecordCurrent } from "../core/creation-validity";
 import { assetAllowedAt, illustrationReady } from "../core/media";
 import { critiqueOutputSchema } from "../core/creation-schema";
+import {
+  DEFAULT_REQUEST_LIMIT,
+  remainingRequests,
+  requestCount,
+  reservedRequests,
+} from "../core/budget";
 import AssetImage from "./AssetImage";
 import BookPreview from "./BookPreview";
 import BookCover from "./reader/BookCover";
@@ -32,7 +38,9 @@ export default function Creation({
   connection,
   running,
   progress,
+  stoppedRun,
   onRun,
+  onRequestLimit,
   onLayout,
   onLayoutUse,
   onPause,
@@ -50,7 +58,10 @@ export default function Creation({
   connection?: CodexConnection;
   running: boolean;
   progress: string;
+  // The run the book's request limit stopped, continued after raising it.
+  stoppedRun?: CreationOptions;
   onRun: (options: CreationOptions) => void;
+  onRequestLimit: (limit: number) => void;
   onLayout: (choices: LayoutChoices, revise: boolean, model: string) => void;
   onLayoutUse: (recordId: string | null) => void;
   onPause: () => void;
@@ -69,8 +80,8 @@ export default function Creation({
   const [readingModel, setReadingModel] = useState(""),
     [imageModel, setImageModel] = useState(""),
     [reviewModel, setReviewModel] = useState("");
-  const [requestLimit, setRequestLimit] = useState(200),
-    [blockId, setBlockId] = useState("");
+  const [blockId, setBlockId] = useState(""),
+    [raisedLimit, setRaisedLimit] = useState<number>();
   const [search, setSearch] = useState(""),
     [visible, setVisible] = useState(160);
   const [tab, setTabState] = useState<"layout" | "illustrations">(() => {
@@ -104,6 +115,10 @@ export default function Creation({
   );
   const records = p.creation.records;
   const unknown = records.some((r) => r.status === "unknown");
+  const limit = p.production.requestLimit,
+    used = requestCount(p),
+    reserved = reservedRequests(p),
+    exhausted = remainingRequests(p) === 0;
   // Recomputed only when the book or insertion point changes, not on every
   // progress update or keystroke.
   const notes = useMemo(
@@ -143,7 +158,6 @@ export default function Creation({
     readingEffort: readingEffort(models, reader),
     imageModel: imageModel || mainModel,
     reviewModel: reviewModel || mainModel,
-    requestLimit,
     kind,
     boundaries:
       scope === "book"
@@ -156,6 +170,42 @@ export default function Creation({
             }))
         : [boundary],
   });
+  const nextLimit =
+    raisedLimit ??
+    Math.min(10000, Math.max(limit, used + reserved) + DEFAULT_REQUEST_LIMIT);
+  const limitReached = exhausted && !running && (
+    <div className="creation-limit">
+      <p>
+        本书已用 {used} 次请求
+        {reserved ? `，${reserved} 次留给计划` : ""}，达到上限 {limit} 次。
+      </p>
+      <label>
+        新的上限
+        <input
+          type="number"
+          min="1"
+          max="10000"
+          value={nextLimit}
+          onChange={(e) => setRaisedLimit(Number(e.target.value))}
+        />
+      </label>
+      <button
+        className="quiet-button"
+        disabled={
+          !Number.isInteger(nextLimit) ||
+          nextLimit <= used + reserved ||
+          nextLimit > 10000
+        }
+        onClick={() => {
+          onRequestLimit(nextLimit);
+          setRaisedLimit(undefined);
+          if (stoppedRun && tab === "illustrations") onRun(stoppedRun);
+        }}
+      >
+        {stoppedRun && tab === "illustrations" ? "提高上限并继续" : "提高上限"}
+      </button>
+    </div>
+  );
   return (
     <div className="creation-app">
       <header className="creation-header">
@@ -264,18 +314,23 @@ export default function Creation({
           ))}
         </div>
         {tab === "layout" ? (
-          <LayoutControls
-            project={p}
-            connected={connection?.accountType === "chatgpt"}
-            running={running}
-            unknown={unknown}
-            progress={progress}
-            onLayout={(choices, revise) => onLayout(choices, revise, mainModel)}
-            onUse={onLayoutUse}
-            onAccount={onAccount}
-            onPause={onPause}
-            onRetry={onRetry}
-          />
+          <>
+            <LayoutControls
+              project={p}
+              connected={connection?.accountType === "chatgpt"}
+              running={running}
+              unknown={unknown}
+              progress={progress}
+              onLayout={(choices, revise) =>
+                onLayout(choices, revise, mainModel)
+              }
+              onUse={onLayoutUse}
+              onAccount={onAccount}
+              onPause={onPause}
+              onRetry={onRetry}
+            />
+            {limitReached}
+          </>
         ) : (
           <>
             <label>
@@ -320,10 +375,13 @@ export default function Creation({
             )}
             <p className="creation-count">
               {ready} 张插图
-              <span className="creation-budget">
-                本次最多 {requestLimit} 次请求
-              </span>
+              {!exhausted && (
+                <span className="creation-budget">
+                  已用 {used} / {limit} 次请求
+                </span>
+              )}
             </p>
+            {limitReached}
             {unknown && (
               <div className="creation-unknown">
                 <p>上次请求中断，可能已计入订阅用量。</p>
@@ -409,21 +467,18 @@ export default function Creation({
                   </select>
                 </label>
                 <label>
-                  本次请求上限
+                  本书请求上限
                   <input
                     disabled={running}
                     type="number"
                     min="1"
-                    max="5000"
-                    value={requestLimit}
-                    onChange={(e) =>
-                      setRequestLimit(
-                        Math.max(
-                          1,
-                          Math.min(5000, Number(e.target.value) || 1),
-                        ),
-                      )
-                    }
+                    max="10000"
+                    value={limit}
+                    onChange={(e) => {
+                      const n = Number(e.target.value);
+                      if (Number.isInteger(n) && n >= 1 && n <= 10000)
+                        onRequestLimit(n);
+                    }}
                   />
                 </label>
               </div>

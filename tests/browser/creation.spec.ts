@@ -149,6 +149,36 @@ test("一次操作完成阅读、设计、实际图片检查和插入，再次�
   expect(errors).toEqual([]);
 });
 
+test("本书请求用完时停下，提高上限后继续生成，不重发已完成的请求", async ({
+  page,
+}) => {
+  await start(page);
+  const requests = async () =>
+    (await calls(page)).filter((c) =>
+      ["codex_analyse", "codex_generate"].includes(c.command),
+    );
+  await page.getByText("设置", { exact: true }).click();
+  await page.getByLabel("本书请求上限", { exact: true }).fill("2");
+  await generateIllustrations(page);
+  const stopped = await savedDraft(page, (d) => d.creation.records.length > 0);
+  // The book limit, not a separate per-run limit, stopped the run.
+  expect(stopped.production.requestLimit).toBe(2);
+  expect(stopped.creation.records).toHaveLength(2);
+  expect(await requests()).toHaveLength(2);
+  expect(ready(stopped)).toEqual([]);
+  await page.screenshot({ path: "output/playwright/creation-limit.png" });
+
+  await page.getByRole("button", { name: "提高上限并继续" }).click();
+  const made = await savedDraft(page, (d) => ready(d).length === 1);
+  expect(made.production.requestLimit).toBeGreaterThan(2);
+  // Each saved request was sent once; the continued run reused the first two.
+  expect(await requests()).toHaveLength(made.creation.records.length);
+  await expect.poll(() => previewShowsImage(page)).toBe(true);
+  await page.screenshot({
+    path: "output/playwright/creation-limit-raised.png",
+  });
+});
+
 test("检查不通过时保留图片，不插入正文", async ({ page }) => {
   const p = await start(page, true);
   await generateIllustrations(page);

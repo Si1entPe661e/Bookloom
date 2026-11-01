@@ -5,6 +5,7 @@ import { knowledgeSchema, productionSchema } from "./knowledge-schema";
 import { diagramSchema } from "./diagram-schema";
 import { styleImportSchema } from "./style-bundle-schema";
 import { creationSchema } from "./creation-schema";
+import { DEFAULT_REQUEST_LIMIT } from "./budget";
 import { defaultLayoutChoices, layoutStateSchema } from "./layout-schema";
 export { typographySchema } from "./style-schema";
 
@@ -91,7 +92,7 @@ export const projectSchema = z.object({
     identityChanges: [],
   }),
   production: productionSchema.default({
-    requestLimit: 10,
+    requestLimit: DEFAULT_REQUEST_LIMIT,
     tasks: [],
     imageTasks: [],
     plans: [],

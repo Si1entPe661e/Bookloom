@@ -286,11 +286,19 @@
   margin-top: 8px;
 }
 .creation-progress,
-.creation-unknown p {
+.creation-unknown p,
+.creation-limit p {
   font-size: 14px;
   line-height: 1.7;
   color: var(--base-content);
   overflow-wrap: anywhere;
+}
+.creation-limit {
+  margin: 0 0 24px;
+}
+.creation-limit p,
+.creation-controls .creation-limit label {
+  margin: 0 0 12px;
 }
 .creation-count {
   margin: 16px 0 24px;

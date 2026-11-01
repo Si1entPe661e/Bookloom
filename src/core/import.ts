@@ -9,6 +9,7 @@ import {
 } from "./model";
 import { defaultTypography } from "./templates";
 import { defaultLayoutChoices } from "./layout-schema";
+import { DEFAULT_REQUEST_LIMIT } from "./budget";
 import { parseTxt, sceneBreak } from "./txt-structure";
 import { possibleHeadings } from "./structure-review";
 
@@ -424,7 +425,12 @@ async function parseEpub(
         artChoices: [],
         identityChanges: [],
       },
-      production: { requestLimit: 10, tasks: [], imageTasks: [], plans: [] },
+      production: {
+        requestLimit: DEFAULT_REQUEST_LIMIT,
+        tasks: [],
+        imageTasks: [],
+        plans: [],
+      },
       chapters,
       title: metadata.title,
       author: metadata.creator,
@@ -546,7 +552,12 @@ export async function importNovel(
         artChoices: [],
         identityChanges: [],
       },
-      production: { requestLimit: 10, tasks: [], imageTasks: [], plans: [] },
+      production: {
+        requestLimit: DEFAULT_REQUEST_LIMIT,
+        tasks: [],
+        imageTasks: [],
+        plans: [],
+      },
       chapters,
       importWarnings: warnings,
       revisions: [],

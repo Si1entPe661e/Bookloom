@@ -112,7 +112,6 @@ it("阅读没有返回任何描写时不作为完成结果保存，再次生成�
         reviewModel: "review",
         boundaries: [boundary],
         kind: "scene",
-        requestLimit: 20,
       },
       {
         get: () => workspace,

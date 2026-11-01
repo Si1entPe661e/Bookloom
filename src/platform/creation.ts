@@ -46,7 +46,6 @@ export type CreationOptions = {
   reviewModel: string;
   boundaries: ContentPosition[];
   kind: "scene" | "map";
-  requestLimit: number;
   redoAssetId?: string;
 };
 export type CreationHooks = {
@@ -172,8 +171,7 @@ export async function runCreation(
   };
   const reserve = async (input: Parameters<typeof reserveCreation>[1]) => {
     checkpoint();
-    if (issued >= options.requestLimit)
-      throw new CreationStop("已达到本次请求上限，已完成的内容已保存。");
+    // The book's shared request limit is the only bound on a run.
     const w = current(),
       record = reserveCreation(w.project, input);
     try {

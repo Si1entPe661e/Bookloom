@@ -68,6 +68,7 @@ import { runCreation, type CreationOptions } from "./platform/creation";
 import { runLayout } from "./platform/layout";
 import type { LayoutChoices } from "./core/layout-schema";
 import { recoverCreation } from "./core/creation";
+import { RequestLimitError } from "./core/budget";
 import { openLibraryBook, saveLibraryBook } from "./core/library";
 import { importNovel } from "./core/import";
 import {
@@ -176,6 +177,11 @@ export default function App() {
     }
   });
   const [creationProgress, setCreationProgress] = useState("");
+  // The illustration run the book's request limit stopped, per book.
+  const [stoppedRun, setStoppedRun] = useState<{
+    projectId: string;
+    options: CreationOptions;
+  } | null>(null);
   const [structureMessage, setStructureMessage] = useState("");
   const [structureRunning, setStructureRunning] = useState(false);
   const creationPaused = useRef(false);
@@ -462,8 +468,10 @@ export default function App() {
       return;
     analysisStarting.current = true;
     setAnalysisRunning(true);
+    setStoppedRun(null);
     creationPaused.current = false;
     let cancelled = false;
+    const projectId = workspaceRef.current.project.id;
     try {
       await runCreation(options, {
         get: () => workspaceRef.current,
@@ -504,9 +512,14 @@ export default function App() {
           ),
       });
     } catch (error) {
-      setCreationProgress(
-        error instanceof Error ? error.message : "插图生成未完成。",
-      );
+      // The panel shows the reached limit with a way to raise it.
+      if (error instanceof RequestLimitError) {
+        setStoppedRun({ projectId, options });
+        setCreationProgress("");
+      } else
+        setCreationProgress(
+          error instanceof Error ? error.message : "插图生成未完成。",
+        );
     } finally {
       activeAnalysis.current = null;
       analysisStarting.current = false;
@@ -557,7 +570,11 @@ export default function App() {
       setCreationProgress("");
     } catch (error) {
       setCreationProgress(
-        error instanceof Error ? error.message : "排版未完成，请重试。",
+        error instanceof RequestLimitError
+          ? ""
+          : error instanceof Error
+            ? error.message
+            : "排版未完成，请重试。",
       );
     } finally {
       activeAnalysis.current = null;
@@ -1222,9 +1239,20 @@ export default function App() {
           connection={connection}
           running={analysisRunning}
           progress={creationProgress}
+          stoppedRun={
+            stoppedRun?.projectId === workspace.project.id
+              ? stoppedRun.options
+              : undefined
+          }
           onRun={(options) => {
             void createIllustrations(options);
           }}
+          onRequestLimit={(limit) =>
+            applyProject((p) => ({
+              ...p,
+              production: { ...p.production, requestLimit: limit },
+            }))
+          }
           onLayout={(choices, revise, model) => {
             void designLayout(choices, revise, model);
           }}

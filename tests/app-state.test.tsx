@@ -62,7 +62,6 @@ vi.mock("../src/components/Creation", () => ({
             reviewModel: "fixture",
             boundaries: [],
             kind: "scene",
-            requestLimit: 20,
           })
         }
       >
@@ -388,8 +387,7 @@ it("keeps the book request limit when a creation run asks for more", async () =>
   await click("stub-connect");
   await click("stub-run");
   await settle(() => expect(vi.mocked(runCreation)).toHaveBeenCalled());
-  const [options, hooks] = vi.mocked(runCreation).mock.calls[0];
-  expect(options.requestLimit).not.toBe(limit);
+  const [, hooks] = vi.mocked(runCreation).mock.calls[0];
   expect(hooks.get()?.project.production.requestLimit).toBe(limit);
   expect(testId("request-limit")).toBe(String(limit));
 });

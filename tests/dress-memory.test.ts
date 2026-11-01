@@ -226,7 +226,6 @@ async function fixture() {
         reviewModel: "review",
         boundaries: [boundary],
         kind: "scene",
-        requestLimit: 100,
       },
       {
         get: () => workspace,

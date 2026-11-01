@@ -19,7 +19,12 @@ import {
   scopeStructure,
   validateCreationOutput,
 } from "../src/core/creation";
-import { assertCanRequest, BudgetError } from "../src/core/budget";
+import {
+  assertCanRequest,
+  remainingRequests,
+  requestCount,
+  RequestLimitError,
+} from "../src/core/budget";
 import { creationAssetCurrent } from "../src/core/creation-validity";
 import { illustrationReady, resolvePosition } from "../src/core/media";
 import type { ContentPosition } from "../src/core/media-schema";
@@ -255,7 +260,6 @@ async function fixture(criticPass = true, book = story) {
     reviewModel: "review",
     boundaries: [after(workspace.project, 0)],
     kind: "scene",
-    requestLimit: 100,
   };
   return {
     hooks,
@@ -534,21 +538,65 @@ describe("创作的原文边界和缓存", () => {
     expect(disk.analyse).not.toHaveBeenCalled();
     expect(disk.get().project.creation.records[0].status).toBe("failed");
   });
-  it("每个模型调用先持久化，所有辅助角色共用请求上限", async () => {
+  it("每个模型调用先持久化，所有辅助角色共用本书请求上限", async () => {
     const f = await fixture();
-    f.options.requestLimit = 1;
+    f.get().project.production.requestLimit = 1;
     expect(await refused(runCreation(f.options, f.hooks))).toBeInstanceOf(
-      CreationStop,
+      RequestLimitError,
     );
     expect(f.analyse).toHaveBeenCalledTimes(1);
     expect(f.get().project.creation.records).toHaveLength(1);
     expect(f.persist.mock.invocationCallOrder[0]).toBeLessThan(
       f.analyse.mock.invocationCallOrder[0],
     );
-    f.get().project.production.requestLimit = 1;
     expect(
       await refused(() => assertCanRequest(f.get().project)),
-    ).toBeInstanceOf(BudgetError);
+    ).toBeInstanceOf(RequestLimitError);
+  });
+  it("新书的默认请求上限够全书范围生成多张插图", async () => {
+    const fresh = await importNovel(
+      "新书.txt",
+      new TextEncoder().encode("第一章 初见\n林舟穿着灰色旧外套。"),
+    );
+    const f = await fixture();
+    f.get().project.production.requestLimit =
+      fresh.project.production.requestLimit;
+    f.options.boundaries = f.get().project.chapters.map((c) => ({
+      chapterId: c.id,
+      blockId: c.blocks.at(-1)!.id,
+      edge: "after",
+    }));
+    await runCreation(f.options, f.hooks);
+    expect(f.get().project.illustrations).toHaveLength(
+      f.get().project.chapters.length,
+    );
+    expect(requestCount(f.get().project)).toBeLessThanOrEqual(
+      fresh.project.production.requestLimit,
+    );
+  });
+  it("本书上限停止整轮并给出已用次数，提高上限后继续，不重发已完成的请求", async () => {
+    const f = await fixture();
+    f.get().project.production.requestLimit = 3;
+    f.options.boundaries = f.get().project.chapters.map((c) => ({
+      chapterId: c.id,
+      blockId: c.blocks.at(-1)!.id,
+      edge: "after",
+    }));
+    const stopped = await refused(runCreation(f.options, f.hooks));
+    // The limit stops the whole run instead of being skipped per chapter.
+    expect(stopped).toBeInstanceOf(RequestLimitError);
+    expect(stopped).toMatchObject({ used: 3, reserved: 0, limit: 3 });
+    expect(remainingRequests(f.get().project)).toBe(0);
+    expect(f.get().project.illustrations).toHaveLength(0);
+    f.get().project.production.requestLimit = 100;
+    await runCreation(f.options, f.hooks);
+    expect(f.get().project.illustrations).toHaveLength(
+      f.get().project.chapters.length,
+    );
+    // Every saved request was sent once: the continued run reused the first three.
+    expect(f.analyse.mock.calls.length + f.image.mock.calls.length).toBe(
+      requestCount(f.get().project),
+    );
   });
   it("图片返回后保存失败仍保留结果与用量，恢复时不重复生图", async () => {
     const f = await fixture();
