@@ -107,6 +107,47 @@ export async function frameWith(
   return marked.contentFrame();
 }
 
+// Keeps the file this many files after the current one from being read until it
+// is released, as on a slow computer. Releasing it waits until its pages are in
+// place or have been given up.
+export async function holdFile(page: Page, ahead: number) {
+  type Pages = HTMLElement & {
+    lastLocation: { section: { current: number } };
+    renderer: EventTarget & { sections: { load: () => unknown }[] };
+  };
+  const view = page.locator(".page-sheet foliate-view");
+  await view.evaluate((el, ahead) => {
+    const { renderer, lastLocation } = el as Pages;
+    const file = renderer.sections[lastLocation.section.current + ahead];
+    const load = file.load.bind(file);
+    let open = () => {};
+    const gate = new Promise<void>((resolve) => (open = resolve));
+    let asked = false;
+    file.load = async () => {
+      asked = true;
+      await gate;
+      return load();
+    };
+    Object.assign(el, { held: { asked: () => asked, open } });
+  }, ahead);
+  type Held = { held: { asked: () => boolean; open: () => void } };
+  return {
+    asked: () => view.evaluate((el) => (el as unknown as Held).held.asked()),
+    release: () =>
+      view.evaluate(
+        (el) =>
+          new Promise<void>((resolve) => {
+            (el as Pages).renderer.addEventListener(
+              "stabilized",
+              () => resolve(),
+              { once: true },
+            );
+            (el as unknown as Held).held.open();
+          }),
+      ),
+  };
+}
+
 // Selects text inside a book page the way a pointer drag ends.
 export async function selectText(frame: FrameLocator, text: string) {
   await frame.locator("body").evaluate((body, text) => {

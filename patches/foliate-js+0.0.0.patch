@@ -1,5 +1,5 @@
 diff --git a/node_modules/foliate-js/paginator.js b/node_modules/foliate-js/paginator.js
-index 8f032d7..85864fd 100644
+index 8f032d7..93a86df 100644
 --- a/node_modules/foliate-js/paginator.js
 +++ b/node_modules/foliate-js/paginator.js
 @@ -1560,6 +1560,7 @@ export class Paginator extends HTMLElement {
@@ -32,7 +32,22 @@ index 8f032d7..85864fd 100644
          // In multi-view, detect which section is primary
          if (this.#views.size > 1 && reason !== 'anchor' && reason !== 'navigation') {
              this.#detectPrimaryView()
-@@ -4127,11 +4134,13 @@ export class Paginator extends HTMLElement {
+@@ -3898,6 +3905,14 @@ export class Paginator extends HTMLElement {
+         try {
+             const src = await section.load()
+             const data = await section.loadContent?.()
++            // A jump made meanwhile may have loaded this section itself, or have
++            // cleared the views it belongs to: put next to the new ones, it
++            // would hide the sections in between.
++            if (this.#views.has(index) || ![-1, 1].some(dir =>
++                this.#views.has(this.#adjacentIndex(dir, index)))) {
++                section.unload?.()
++                return
++            }
+             const view = this.#createView(index)
+             const afterLoad = async doc => {
+                 if (doc.head) {
+@@ -4127,11 +4142,13 @@ export class Paginator extends HTMLElement {
              if (directionChanged) {
                  this.#destroyAllViews()
              } else {

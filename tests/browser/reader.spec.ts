@@ -27,6 +27,7 @@ import {
   focusReading,
   footnote,
   highlight,
+  holdFile,
   imageViewer,
   nextChapter,
   openBookmark,
@@ -400,6 +401,36 @@ test("paging back from a chapter reached through the contents shows the chapter 
   await atChapter(page, book.chapters[1].title);
   // It lands on that chapter's last page, not its first.
   expect(await readerFraction(page)).toBeGreaterThan(secondStart);
+});
+
+// A book of twelve chapters, each a few pages long.
+const twelveChapters = Array.from({ length: 12 }, (_, chapter) => [
+  `第${"一二三四五六七八九十"[chapter] ?? `十${"一二"[chapter - 10]}`}章 长堤`,
+  ...Array.from(
+    { length: 24 },
+    (_, i) =>
+      `　　第${chapter + 1}段堤岸的第${i + 1}盏灯亮了。${"海风越过旧码头，带来潮水和湿木头的气味。".repeat(5)}`,
+  ),
+])
+  .flat()
+  .join("\n");
+
+test("paging back never skips a chapter when pages for the place before arrive late", async ({
+  page,
+}) => {
+  await importBook(page, "长堤.txt", twelveChapters);
+  const { chapters } = await opened(page);
+  await atChapter(page, chapters[0].title);
+  const late = await holdFile(page, 6);
+  await openContents(page, chapters[5].title);
+  await atChapter(page, chapters[5].title);
+  // The chapter after this one is still being read when the reader moves on.
+  await expect.poll(late.asked).toBe(true);
+  await openContents(page, chapters[8].title);
+  await atChapter(page, chapters[8].title);
+  await late.release();
+  await turnPage(page, "back");
+  await atChapter(page, chapters[7].title);
 });
 
 test("bookmarks stay on their page each time the book is opened again", async ({
