@@ -178,10 +178,10 @@ function packageDocument(book: EpubPackage, start?: string) {
   const author = book.author.trim();
   return `<?xml version="1.0" encoding="UTF-8"?>
 <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="BookId" xml:lang="${escapeXml(book.language)}" prefix="ibooks: http://vocabulary.itunes.apple.com/rdf/ibooks/vocabulary-extensions-1.0/">
-<metadata xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:opf="http://www.idpf.org/2007/opf">
+<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
 <dc:identifier id="BookId">${escapeXml(book.identifier)}</dc:identifier>
 <dc:title id="title">${escapeXml(book.title)}</dc:title>
-${author ? `<dc:creator id="creator" opf:role="aut">${escapeXml(author)}</dc:creator>\n<meta refines="#creator" property="role" scheme="marc:relators">aut</meta>\n` : ""}<dc:language>${escapeXml(book.language)}</dc:language>
+${author ? `<dc:creator id="creator">${escapeXml(author)}</dc:creator>\n<meta refines="#creator" property="role" scheme="marc:relators">aut</meta>\n` : ""}<dc:language>${escapeXml(book.language)}</dc:language>
 <dc:date>${escapeXml(book.date)}</dc:date>
 <meta property="dcterms:modified">${escapeXml(book.modified)}</meta>
 <meta property="ibooks:specified-fonts">true</meta>

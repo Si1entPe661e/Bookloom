@@ -319,6 +319,33 @@ describe("EPUB generation, input isolation and scope", () => {
       opf.getElementsByTagNameNS("http://purl.org/dc/elements/1.1/", "creator"),
     ).toHaveLength(0);
   });
+  it("names the author the way EPUB 3 does, without the EPUB 2 attributes EPUBCheck rejects", async () => {
+    const { project } = await imported();
+    const { opf } = await readEpub(
+      await generateEpub({ ...project, author: "林遥" }),
+    );
+    const metadata = [...opf.querySelector("metadata")!.children];
+    const creator = metadata.find((item) => item.localName === "creator")!;
+    expect(creator.textContent).toBe("林遥");
+    expect(
+      metadata
+        .filter(
+          (item) =>
+            item.getAttribute("refines") === `#${creator.id}` &&
+            item.getAttribute("property") === "role",
+        )
+        .map((item) => item.textContent),
+    ).toEqual(["aut"]);
+    expect(
+      metadata
+        .flatMap((item) => [...item.attributes])
+        .filter(
+          (attribute) =>
+            attribute.namespaceURI === "http://www.idpf.org/2007/opf",
+        )
+        .map((attribute) => attribute.name),
+    ).toEqual([]);
+  });
   it("blocks blank titles, invalid XML characters and empty scopes", async () => {
     const { project } = await imported();
     expect(
