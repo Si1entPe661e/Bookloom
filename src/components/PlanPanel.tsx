@@ -16,7 +16,7 @@ import {
   planUsage,
 } from "../core/plans";
 import { usageLabel, type CodexConnection } from "../platform/codex";
-import Dialog from "./Dialog";
+import Dialog from "../ui/Dialog";
 
 const planLabels = {
   draft: "待确认",
@@ -34,7 +34,7 @@ const itemLabels = {
   completed: "已完成",
   failed: "未完成",
   unknown: "已中断",
-  stale: "依据已变化",
+  stale: "正文或设定已改",
   skipped: "已跳过",
 };
 export default function PlanPanel({
@@ -144,7 +144,7 @@ export default function PlanPanel({
       </div>
       <div className="analysis-meta">
         <span>
-          已提交 {requestCount(p)} 次 · 已预留 {reservedRequests(p)} 次
+          已提交 {requestCount(p)} 次 · {reservedRequests(p)} 次留给计划
         </span>
         <span>{usageLabel(connection)}</span>
       </div>
@@ -288,7 +288,7 @@ export default function PlanPanel({
                   ? "尚无本计划用量"
                   : usage.unknownRequests === usage.requests
                     ? `${usage.unknownRequests} 次用量未知`
-                    : `${usage.knownTokens.toLocaleString()} tokens 已记录${usage.unknownRequests ? ` · ${usage.unknownRequests} 次用量未知` : ""}`}
+                    : `${usage.knownTokens.toLocaleString()} tokens${usage.unknownRequests ? ` · ${usage.unknownRequests} 次用量未知` : ""}`}
               </span>
             )}
           </div>

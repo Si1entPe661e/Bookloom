@@ -48,7 +48,7 @@ export default function PositionSelect({
         {!chapter?.blocks.length && <option value="">章首</option>}
         {chapter?.blocks.map((b, i) => (
           <option key={b.id} value={b.id}>
-            第 {i + 1} 段 · {b.text.slice(0, 24)}
+            第 {i + 1} 段 · {b.text.trim().slice(0, 24)}
           </option>
         ))}
       </select>

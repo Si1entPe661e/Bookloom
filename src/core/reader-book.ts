@@ -3,7 +3,7 @@ import type { Project, Workspace } from "./model";
 import { activeLayout } from "./layout";
 import { readerMedia } from "./media";
 import { previewEpub } from "./export";
-import { defaultTypography } from "./templates";
+import { defaultTypography, designFor } from "./templates";
 import type {
   LegacyReading,
   ReaderAnnotation,
@@ -71,8 +71,9 @@ const objectKey = (value: object | undefined) => {
   return String(objectKeys.get(value));
 };
 
-// Changes whenever the book the reader opens would change, so a preview is
-// rebuilt only then and not for every task record or progress update.
+// Changes whenever the pages of the open book have to be made again: its text,
+// pictures or structure. Colours, fonts and spacing are put on the open pages
+// directly, and task records or progress updates change nothing in the book.
 export function readerBookKey(
   project: Project,
   assetBytes: Workspace["assetBytes"],
@@ -87,10 +88,9 @@ export function readerBookKey(
     project.author,
     project.language,
     objectKey(project.chapters),
-    objectKey(project.typography),
-    project.templateId,
-    objectKey(project.stylePack),
-    layout ? `${layout.record.id}:${layout.lastChapterId}` : "",
+    layout
+      ? `${layout.record.id}:${layout.lastChapterId}`
+      : designFor(project).ornament,
     media.cover?.id || "",
     ...media.illustrations.map((item) => objectKey(item)),
   ].join("\n");

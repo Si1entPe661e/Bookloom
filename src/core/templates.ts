@@ -66,8 +66,19 @@ export function designFor(
     }
   );
 }
+// Exported books carry no font files, so each choice names fonts that come
+// with macOS, Windows and common reading devices.
+export const bookFonts: Record<
+  BookDesign["fontFamily"],
+  { name: string; value: string }
+> = {
+  serif: { name: "宋体", value: templates[0].font },
+  sans: { name: "黑体", value: templates[1].font },
+  kai: { name: "楷体", value: '"Kaiti SC", "STKaiti", "KaiTi", serif' },
+  fangsong: { name: "仿宋", value: '"STFangsong", "FangSong", serif' },
+};
 export function fontFor(family: BookDesign["fontFamily"]) {
-  return family === "sans" ? templates[1].font : templates[0].font;
+  return bookFonts[family].value;
 }
 export function bookCss(
   project: Pick<Project, "templateId" | "typography" | "stylePack">,

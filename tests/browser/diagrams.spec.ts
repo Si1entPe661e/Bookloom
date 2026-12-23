@@ -6,7 +6,7 @@ import { diagramFixture } from "../fixtures/diagrams";
 import { laterKnowledge } from "../support/book";
 import { previewFrames } from "./reader-helpers";
 import { draft, savedDraft } from "./support/state";
-import { openCreation, openEditor, openProjectFile } from "./support/creation";
+import { openProjectFile } from "./support/creation";
 import {
   addEdge,
   addNode,
@@ -14,8 +14,6 @@ import {
   clearStaleBasis,
   dragNode,
   drawn,
-  editParagraph,
-  exportEpub,
   exportSvg,
   insertButton,
   insertDiagram,
@@ -24,17 +22,15 @@ import {
   newDiagram,
   nudgeNode,
   openDiagrams,
-  openPreview,
   readTo,
-  saveProjectFile,
   workspaceText,
 } from "./support/diagrams";
+import { fitsWindow, showMode } from "./support/window";
+import { editParagraph, exportEpub, saveProject } from "./support/workflow";
 
 async function start(page: Page) {
   const { w, at } = await diagramFixture();
   await openProjectFile(page, await serializeWorkspace(w));
-  await openCreation(page);
-  await openEditor(page);
   await openDiagrams(page);
   const p = w.project;
   // Confirmed facts of the first chapter, which the diagram may use.
@@ -54,7 +50,7 @@ const pngSize = (bytes: Uint8Array) => {
 
 test("relationship canvas draws grounded labels, persists dragged positions and exports real PNG and SVG", async ({
   page,
-}) => {
+}, info) => {
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
   const { p, at, fact, later } = await start(page);
@@ -95,7 +91,7 @@ test("relationship canvas draws grounded labels, persists dragged positions and 
       return n.x > was.x && n.y > was.y;
     }),
   );
-  const saved = await saveProjectFile(page);
+  const saved = await saveProject(page, info.outputPath("diagrams.bookloom"));
   expect(diagram(saved.project).nodes).toEqual(dragged.nodes);
 
   const svg = await exportSvg(page);
@@ -109,19 +105,18 @@ test("relationship canvas draws grounded labels, persists dragged positions and 
   const asset = inserted.assets.find((x) => x.role === "relationship")!;
   const placed = inserted.illustrations.find((i) => i.assetId === asset.id)!;
   expect(placed.position).toEqual(at);
-  const file = await saveProjectFile(page);
+  const file = await saveProject(page, info.outputPath("diagrams.bookloom"));
   const png = await file.zip.file(`assets/${asset.id}`)!.async("uint8array");
   expect(pngSize(png)).toEqual({ width: asset.width, height: asset.height });
   expect(asset.width).toBeGreaterThan(600);
   expect(asset.height).toBeGreaterThan(400);
 
   await page.reload();
-  await openEditor(page);
   await openDiagrams(page);
   await expect(drawn(page, "林舟")).toBeVisible();
   await expect(drawn(page, "阿澜")).toBeVisible();
   // The diagram is in the chapter's page, as the reader shows it.
-  await openPreview(page);
+  await showMode(page, "read");
   await expect
     .poll(async () => {
       for (const frame of await previewFrames(page).all())
@@ -137,7 +132,7 @@ test("relationship canvas draws grounded labels, persists dragged positions and 
     })
     .toBe(true);
 
-  const epub = await exportEpub(page, 0);
+  const epub = await exportEpub(page, { to: 0 });
   expect(epub.figures.map((f) => f.id)).toEqual([placed.id]);
   expect(await epub.bytes(epub.figures[0].image)).toEqual(png);
   const text = await epub.allText();
@@ -161,11 +156,7 @@ test("map shows unknown positions and a stale diagram conceals labels until rebu
   await expect(mapNotice(page)).toBeVisible();
   // A narrow window keeps the workspace within its width.
   await page.setViewportSize({ width: 950, height: 850 });
-  expect(
-    await page.evaluate(
-      () => document.documentElement.scrollWidth <= window.innerWidth,
-    ),
-  ).toBe(true);
+  expect(await fitsWindow(page)).toBe(true);
 
   // The places' source paragraph changes.
   const cited = p.chapters[0].blocks.findIndex(
@@ -189,7 +180,7 @@ test("map shows unknown positions and a stale diagram conceals labels until rebu
 
 test("keyboard node adjustments survive project save and reopen", async ({
   page,
-}) => {
+}, info) => {
   const { fact } = await start(page);
   await newDiagram(page, "relationship");
   await addNode(page, fact("林舟").id, "林舟");
@@ -206,11 +197,10 @@ test("keyboard node adjustments survive project save and reopen", async ({
     x: before.x + 10,
     y: before.y,
   });
-  const saved = await saveProjectFile(page);
+  const saved = await saveProject(page, info.outputPath("diagrams.bookloom"));
   expect(diagram(saved.project).nodes[0].x).toBe(before.x + 10);
   await page.reload();
   expect(diagram((await draft(page))!).nodes[0].x).toBe(before.x + 10);
-  await openEditor(page);
   await openDiagrams(page);
   await expect(drawn(page, "林舟")).toBeVisible();
 });

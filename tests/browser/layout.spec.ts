@@ -2,16 +2,12 @@ import { test, expect, type Page } from "@playwright/test";
 import { frameWith, styledEpub } from "./reader-helpers";
 import { calls, desktop, type ModelCall } from "./support/desktop";
 import { savedDraft } from "./support/state";
-import {
-  chooseChapter,
-  connectAccount,
-  creationTab,
-  importNovel,
-  openCreation,
-} from "./support/creation";
+import { connectAccount, importNovel } from "./support/creation";
+import { openContents } from "./support/reader";
+import { fitsWindow, showMode } from "./support/window";
 import {
   headingParts,
-  previewRight,
+  pagesRight,
   previousPage,
   requestLayout,
   resetLayout,
@@ -75,7 +71,6 @@ test("the model's layout plan shapes the EPUB preview, can be revised, and can b
   page.on("pageerror", (error) => errors.push(error.message));
   await desktop(page, model);
   await importNovel(page, "雨舟.txt", novel);
-  await openCreation(page);
   await connectAccount(page);
   await requestLayout(page, "章名用深红色");
   const first = await savedDraft(page, (p) => !!p.layout.active);
@@ -87,7 +82,7 @@ test("the model's layout plan shapes the EPUB preview, can be revised, and can b
 
   // The chosen chapter opens in the made book with the plan's two-line heading.
   const chapter = first.chapters.find((c) => c.title.startsWith("第一章"))!;
-  await chooseChapter(page, chapter.title);
+  await openContents(page, chapter.title);
   const text = chapter.blocks[0].text.trim();
   await expect
     .poll(() => headingParts(page, chapter.title))
@@ -98,14 +93,10 @@ test("the model's layout plan shapes the EPUB preview, can be revised, and can b
     .poll(() => headingParts(page, chapter.volume))
     .toEqual(words(chapter.volume));
 
-  // A narrow window keeps the page and the preview within its width.
-  await page.setViewportSize({ width: 390, height: 844 });
-  expect(
-    await page.evaluate(
-      () => document.documentElement.scrollWidth <= window.innerWidth,
-    ),
-  ).toBe(true);
-  await expect.poll(() => previewRight(page)).toBeLessThanOrEqual(390);
+  // A narrow window keeps the pages within its width.
+  await page.setViewportSize({ width: 720, height: 600 });
+  expect(await fitsWindow(page)).toBe(true);
+  await expect.poll(() => pagesRight(page)).toBeLessThanOrEqual(720);
   await page.setViewportSize({ width: 1440, height: 920 });
 
   await requestLayout(page, "卷首页用深色底");
@@ -128,7 +119,7 @@ test("the model's layout plan shapes the EPUB preview, can be revised, and can b
   await resetLayout(page);
   const plain = await savedDraft(page, (p) => p.layout.active === null);
   expect(plain.creation.records).toEqual(revised.creation.records);
-  await chooseChapter(page, chapter.title);
+  await openContents(page, chapter.title);
   // The default layout keeps the chapter title on one line.
   await shownPage(page, text);
   await expect.poll(() => headingParts(page, chapter.title)).toEqual([]);
@@ -137,7 +128,7 @@ test("the model's layout plan shapes the EPUB preview, can be revised, and can b
   expect(errors).toEqual([]);
 });
 
-test("创作 previews the book as the reader shows it, with the book's own styles and the reading settings", async ({
+test("排版 and 插图 show the same pages as reading, with the book's own styles and the reading size", async ({
   page,
 }) => {
   const errors: string[] = [];
@@ -157,14 +148,14 @@ test("创作 previews the book as the reader shows it, with the book's own style
         ]),
     ]);
   const reading = await look(await frameWith(page, one.blocks[1].text));
-  await openCreation(page);
-  // The preview applies the book's stylesheet and the reader's settings.
+  await showMode(page, "design");
+  // The pages keep the book's stylesheet and the reader's size.
   const preview = await shownPage(page, one.blocks[1].text);
   expect(await look(preview)).toEqual(reading);
-  // Both tabs show the same book, including its own images.
-  await creationTab(page, "illustrations");
+  // Both modes show the same book, including its own images.
+  await showMode(page, "pictures");
   await expect(preview.locator("h1").first()).toHaveText(one.title);
-  await chooseChapter(page, two.title);
+  await openContents(page, two.title);
   const second = await shownPage(page, two.blocks[0].text);
   await expect(second.getByRole("img")).not.toHaveCount(0);
   expect(errors).toEqual([]);

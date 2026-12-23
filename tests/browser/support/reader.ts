@@ -12,6 +12,7 @@ import {
   type ReaderSettings,
 } from "../../../src/core/reader";
 import { draft, library } from "./state";
+import { choose, openMenu, openSidebar } from "./window";
 
 // The reader, the shelf and their controls. Every name the reader tests rely
 // on is looked up here once.
@@ -25,9 +26,9 @@ const shelf = (page: Page) => page.getByRole("main", { name: "书架" });
 const button = (page: Page, name: string) =>
   page.getByRole("button", { name, exact: true });
 
-// The app has started and can take a novel.
+// The app has started on the shelf and can take a novel.
 export const appReady = (page: Page) =>
-  expect(button(page, "导入小说").first()).toBeEnabled();
+  expect(button(page, "添加书籍")).toBeEnabled();
 
 type NovelFile = { name: string; mimeType: string; buffer: Buffer } | string;
 export async function chooseNovel(page: Page, file: NovelFile, first = true) {
@@ -38,15 +39,17 @@ export async function chooseNovel(page: Page, file: NovelFile, first = true) {
   await page.getByLabel("选择小说文件", { exact: true }).setInputFiles(file);
 }
 
-// The reader is mounted and foliate-js has drawn the first page; page turns
-// are enabled once the book is ready.
+// The pages are shown and foliate-js has drawn the first one; page turns are
+// enabled once the book is ready.
 export async function readerReady(page: Page, timeout = 30_000) {
   await expect(reader(page)).toBeVisible({ timeout });
   await expect(
     reader(page).locator("foliate-view iframe").first(),
   ).toBeAttached({ timeout });
   await expect(
-    reader(page).getByRole("button", { name: "下一页", exact: true }),
+    reader(page)
+      .getByRole("button", { name: /^(向后翻页|下一页)$/ })
+      .first(),
   ).toBeEnabled({ timeout });
 }
 
@@ -126,7 +129,11 @@ export async function selectText(frame: FrameLocator, text: string) {
 
 // The chapter heading the reader shows for the current page.
 export const runningHead = (page: Page) =>
-  reader(page).locator(".reader-running-head > span");
+  reader(page).locator(".running-head > span");
+
+// The chapter named under the pages while working on layout or pictures.
+export const chapterShown = (page: Page) =>
+  reader(page).locator('[aria-live="polite"] > b');
 
 export type SavedReading = {
   location?: {
@@ -205,21 +212,20 @@ export async function nextChapter(page: Page) {
     .click();
 }
 
-async function showContents(page: Page) {
-  if (!(await sidebar(page).isVisible()))
-    await button(page, "展开阅读侧栏").click();
-  const tab = sidebar(page).getByRole("button", { name: "目录", exact: true });
-  if ((await tab.getAttribute("aria-pressed")) !== "true") await tab.click();
-}
-// Opens a contents entry; `find` looks it up through the contents filter,
-// as in a long book.
+const showContents = (page: Page) => openSidebar(page, "目录");
+// Opens a contents entry, unfolding volumes until it is listed; `find` looks it
+// up through the contents filter, as in a long book.
 export async function openContents(page: Page, label: string, find = false) {
   await showContents(page);
   if (find) await page.getByLabel("筛选目录").fill(label);
-  await contents(page)
+  const entry = contents(page)
     .getByRole("button", { name: label, exact: true })
-    .first()
-    .click();
+    .first();
+  const folded = contents(page).getByRole("button", { name: /^展开 / });
+  await expect(contents(page).getByRole("button").first()).toBeVisible();
+  while (!(await entry.isVisible()) && (await folded.count()))
+    await folded.first().click();
+  await entry.click();
   if (find) await page.getByLabel("筛选目录").fill("");
 }
 // The labels of the contents entries shown, in order.
@@ -234,9 +240,42 @@ export async function contentsLabels(page: Page) {
     .filter((label) => !/^(收起|展开) /.test(label))
     .map((label) => label.trim());
 }
+// Shows or hides the sidebar beside the pages, which reflows them.
+export const toggleSidebar = (page: Page) =>
+  page.getByRole("button", { name: /^(展开|收起)侧栏$/ }).click();
+// How many chapters have text on the spread in view.
+export const chaptersInView = (page: Page) =>
+  page.locator(".page-sheet").evaluate((sheet) => {
+    const root = sheet
+      .querySelector("foliate-view")!
+      .shadowRoot!.querySelector("foliate-paginator")!.shadowRoot!;
+    const area = sheet.getBoundingClientRect();
+    return [...root.querySelectorAll("iframe")].filter((frame) => {
+      const box = frame.getBoundingClientRect();
+      return box.left < area.right - 20 && box.right > area.left + 20;
+    }).length;
+  });
+// Whether the start of the first element with this text is on the page in view.
+export const onPage = (page: Page, text: string) =>
+  page.locator(".page-sheet").evaluate((sheet, text) => {
+    const root = sheet
+      .querySelector("foliate-view")!
+      .shadowRoot!.querySelector("foliate-paginator")!.shadowRoot!;
+    const area = sheet.getBoundingClientRect();
+    return [...root.querySelectorAll("iframe")].some((frame) => {
+      const line = [
+        ...(frame.contentDocument?.querySelectorAll("p, h1, h2") || []),
+      ].find((el) => el.textContent!.includes(text));
+      const rect = line?.getClientRects()[0];
+      if (!rect) return false;
+      const left = frame.getBoundingClientRect().left + rect.left;
+      return left >= area.left && left < area.right;
+    });
+  }, text);
 export const sidebarShown = (page: Page) => sidebar(page).isVisible();
 // Contents entries that hold other entries, by label.
 export async function contentsGroups(page: Page) {
+  await showContents(page);
   const names = await contents(page)
     .getByRole("button", { name: /^(收起|展开) / })
     .evaluateAll((buttons) =>
@@ -252,10 +291,8 @@ export async function toggleBookmark(page: Page) {
 export const bookmarkedHere = (page: Page) =>
   button(page, "移除当前书签").isVisible();
 export async function openBookmark(page: Page, label: string) {
-  await sidebar(page)
-    .getByRole("button", { name: "书签", exact: true })
-    .click();
-  await sidebar(page)
+  const list = await openSidebar(page, "书签");
+  await list
     .getByRole("button", { name: new RegExp(`^${label}`) })
     .first()
     .click();
@@ -263,13 +300,9 @@ export async function openBookmark(page: Page, label: string) {
 
 // Searches the whole book; returns the result entries once searching ends.
 export async function searchBook(page: Page, text: string) {
-  await sidebar(page)
-    .getByRole("button", { name: "搜索全书", exact: true })
-    .click();
+  const list = await openSidebar(page, "搜索");
   await page.getByLabel("搜索正文").fill(text);
-  return sidebar(page)
-    .getByRole("button")
-    .filter({ has: page.locator("mark") });
+  return list.getByRole("button").filter({ has: page.locator("mark") });
 }
 
 export async function changeReaderSettings(
@@ -279,41 +312,27 @@ export async function changeReaderSettings(
     theme?: keyof typeof readerThemes;
     mode?: "paged" | "scroll";
     weight?: number;
-    overrideFont?: boolean;
+    // The reader's own font, or the book's.
+    font?: ReaderSettings["font"] | "book";
   },
 ) {
   await button(page, "阅读设置").click();
-  const dialog = page.getByRole("dialog", { name: "阅读设置" });
-  const tab = (name: string) => dialog.getByRole("tab", { name }).click();
+  const panel = page.getByRole("dialog", { name: "阅读设置" });
   for (let i = 0; i < (change.larger || 0); i++)
-    await dialog.getByRole("button", { name: "增大字号", exact: true }).click();
-  if (change.weight)
-    await dialog
+    await panel.getByRole("button", { name: "增大字号", exact: true }).click();
+  if (change.weight) {
+    await panel.getByText("更多", { exact: true }).click();
+    await panel
       .getByRole("slider", { name: "阅读字重", exact: true })
       .fill(String(change.weight));
-  if (change.overrideFont !== undefined)
-    await dialog
-      .getByRole("switch", { name: "覆盖书籍字体" })
-      .setChecked(change.overrideFont);
-  if (change.mode) {
-    await tab("布局");
-    await dialog
-      .getByRole("button", {
-        name: change.mode === "scroll" ? "滚动" : "翻页",
-        exact: true,
-      })
-      .click();
   }
-  if (change.theme) {
-    await tab("颜色");
-    await dialog
-      .getByRole("button", {
-        name: readerThemes[change.theme].name,
-        exact: true,
-      })
-      .click();
-  }
-  await dialog.getByRole("button", { name: "关闭", exact: true }).click();
+  if (change.font) await panel.getByLabel("阅读字体").selectOption(change.font);
+  if (change.mode)
+    await choose(page, "阅读方式", change.mode === "scroll" ? "滚动" : "翻页");
+  if (change.theme)
+    await choose(page, "阅读主题", readerThemes[change.theme].name);
+  await page.keyboard.press("Escape");
+  await expect(panel).toHaveCount(0);
 }
 
 // Scrolls on in scrolled mode until the check holds.
@@ -332,7 +351,7 @@ export async function scrollUntil(page: Page, check: () => Promise<boolean>) {
     .toBe(true);
 }
 
-export const focusReading = (page: Page) => button(page, "专注阅读").click();
+export const focusReading = (page: Page) => openMenu(page, "专注阅读");
 // Whether the reader's own controls are showing.
 export const controlsShown = (page: Page) =>
   button(page, "返回书架").isVisible();
@@ -381,11 +400,7 @@ async function saveNote(page: Page, note: string) {
   await page.getByLabel("笔记内容").fill(note);
   await button(page, "保存笔记").click();
 }
-async function notes(page: Page) {
-  const tab = sidebar(page).getByRole("button", { name: "笔记", exact: true });
-  if ((await tab.getAttribute("aria-pressed")) !== "true") await tab.click();
-  return sidebar(page);
-}
+const notes = (page: Page) => openSidebar(page, "笔记");
 // Changes the note of the only highlight.
 export async function editNote(page: Page, note: string) {
   await (await notes(page)).getByRole("button", { name: "编辑笔记" }).click();
@@ -450,22 +465,17 @@ export const shelfFilter = (page: Page, filter: "reading") =>
     .getByRole("navigation", { name: "书架筛选" })
     .getByRole("button", { name: { reading: /^正在阅读/ }[filter] })
     .click();
+// Asks to take a book off the shelf; returns the dialog the answer is given in.
+export async function askToRemove(page: Page, title: string) {
+  await button(page, `《${title}》的操作`).click();
+  await page.getByRole("menuitem", { name: "从书架移除…" }).click();
+  const dialog = page.getByRole("dialog", { name: "从书架移除" });
+  await dialog.getByRole("button", { name: "移除", exact: true }).click();
+  return dialog;
+}
 export async function removeFromShelf(page: Page, title: string) {
-  await button(page, `移除《${title}》`).click();
-  await button(page, "移除书籍").click();
+  await expect(await askToRemove(page, title)).toHaveCount(0);
   await expect
     .poll(async () => (await library(page)).map((b) => b.title))
     .not.toContain(title);
 }
-
-// Leaves the reader for the full editor of this book.
-export async function editInStudio(page: Page) {
-  await reader(page).getByRole("button", { name: "创作" }).click();
-  await page.getByLabel("更多操作").click();
-  await button(page, "编辑").click();
-}
-export async function startReading(page: Page) {
-  await button(page, "开始阅读").click();
-  await readerReady(page);
-}
-export const toShelf = (page: Page) => button(page, "书架").click();

@@ -9,7 +9,7 @@ import {
 import type { Project } from "../core/model";
 import type { ContentPosition } from "../core/media-schema";
 import { choicesAt } from "../core/visuals";
-import Dialog from "./Dialog";
+import Dialog from "../ui/Dialog";
 
 export default function IdentityDialog({
   project,
@@ -130,7 +130,7 @@ export default function IdentityDialog({
             </p>
           </>
         )}
-        <p className="muted">从当前位置起生效，已有图片和记录会保留。</p>
+        <p className="muted">从当前位置起生效，已有图片会保留。</p>
         {impact.length > 0 && (
           <details open>
             <summary>{impact.length} 张图片需要复查</summary>

@@ -1,0 +1,89 @@
+/* Colours and measures of Libadwaita 1.9+, under its own variable names.
+   https://gnome.pages.gitlab.gnome.org/libadwaita/doc/main/css-variables.html */
+:root {
+  --font-ui:
+    "Inter", "PingFang SC", "Noto Sans SC Variable", "Microsoft YaHei UI",
+    "Microsoft YaHei", system-ui, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, monospace;
+  --ease: cubic-bezier(0.25, 0.46, 0.45, 0.94);
+  --header-height: 48px;
+  --sidebar-width: 268px;
+  --inspector-width: 328px;
+}
+:root,
+[data-scheme="light"] {
+  color-scheme: light;
+  --window-bg-color: #fafafb;
+  --window-fg-color: rgb(0 0 6 / 80%);
+  --view-bg-color: #ffffff;
+  --headerbar-bg-color: #fafafb;
+  --sidebar-bg-color: #ebebed;
+  --canvas-bg-color: #ededf0;
+  --card-bg-color: #ffffff;
+  --popover-bg-color: #ffffff;
+  --dialog-bg-color: #fafafb;
+  --active-toggle-bg-color: #ffffff;
+  --line-color: rgb(0 0 6 / 10%);
+  --shade-color: rgb(0 0 6 / 7%);
+  --dim-color: rgb(0 0 6 / 55%);
+  --accent-bg-color: #3584e4;
+  --accent-fg-color: #ffffff;
+  --accent-color: #0461be;
+  --destructive-bg-color: #e01b24;
+  --destructive-color: #c30000;
+  --success-color: #007c3d;
+  --warning-color: #905400;
+  --scrim-color: rgb(0 0 6 / 14%);
+  --popover-shadow:
+    0 0 0 1px rgb(0 0 0 / 5%), 0 1px 5px 1px rgb(0 0 0 / 9%),
+    0 2px 14px 3px rgb(0 0 0 / 5%);
+  --dialog-shadow:
+    0 0 0 1px rgb(0 0 0 / 5%), 0 0 5px 2px rgb(0 0 6 / 10%),
+    0 8px 40px 6px rgb(0 0 6 / 10%);
+  --sheet-shadow:
+    0 0 0 1px rgb(0 0 6 / 4%), 0 1px 3px 1px rgb(0 0 6 / 5%),
+    0 6px 28px 4px rgb(0 0 6 / 7%);
+  --cover-shadow:
+    0 0 0 1px rgb(0 0 6 / 5%), 0 1px 4px rgb(0 0 6 / 14%),
+    0 6px 16px rgb(0 0 6 / 9%);
+}
+[data-scheme="dark"] {
+  color-scheme: dark;
+  --window-bg-color: #222226;
+  --window-fg-color: #ffffff;
+  --view-bg-color: #1d1d20;
+  --headerbar-bg-color: #222226;
+  --sidebar-bg-color: #2e2e32;
+  --canvas-bg-color: #1b1b1e;
+  --card-bg-color: rgb(255 255 255 / 8%);
+  --popover-bg-color: #36363a;
+  --dialog-bg-color: #36363a;
+  --active-toggle-bg-color: rgb(255 255 255 / 20%);
+  --line-color: rgb(255 255 255 / 11%);
+  --shade-color: rgb(0 0 6 / 25%);
+  --dim-color: rgb(255 255 255 / 58%);
+  --accent-bg-color: #3584e4;
+  --accent-fg-color: #ffffff;
+  --accent-color: #81d0ff;
+  --destructive-bg-color: #c01c28;
+  --destructive-color: #ff938c;
+  --success-color: #78e9ab;
+  --warning-color: #ffc252;
+  --scrim-color: rgb(0 0 6 / 50%);
+  --popover-shadow:
+    0 0 0 1px rgb(0 0 6 / 75%), 0 1px 5px 1px rgb(0 0 0 / 20%),
+    0 4px 18px 3px rgb(0 0 0 / 18%);
+  --dialog-shadow:
+    0 0 0 1px rgb(0 0 6 / 75%), 0 0 5px 2px rgb(0 0 6 / 20%),
+    0 8px 40px 6px rgb(0 0 6 / 30%);
+  --sheet-shadow:
+    0 0 0 1px rgb(255 255 255 / 5%), 0 6px 28px 4px rgb(0 0 0 / 25%);
+  --cover-shadow: 0 0 0 1px rgb(255 255 255 / 6%), 0 4px 16px rgb(0 0 0 / 35%);
+}
+@media (prefers-contrast: more) {
+  :root,
+  [data-scheme] {
+    --line-color: color-mix(in srgb, var(--window-fg-color) 50%, transparent);
+    --dim-color: color-mix(in srgb, var(--window-fg-color) 90%, transparent);
+  }
+}

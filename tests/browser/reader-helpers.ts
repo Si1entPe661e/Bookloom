@@ -28,19 +28,21 @@ export async function importBook(
   await bookShown(page);
 }
 
-// The reader is mounted and foliate-js has drawn the first page.
+// The pages are shown and foliate-js has drawn the first one.
 export const bookShown = readerReady;
 
-// The book pages in the 创作 and editor previews.
+// The book pages in the window, without those of an open footnote.
 export const previewFrames = (page: Page) =>
-  page.locator(".book-preview foliate-view iframe");
+  page
+    .getByRole("main", { name: "书籍正文" })
+    .locator(".page-sheet foliate-view iframe");
 
-// The preview page that shows this text, once the preview has opened it.
+// The page that shows this text, once the book has opened it.
 export const previewPage = (page: Page, text: string) =>
   frameWith(page, text, previewFrames(page));
 
-// The text of matching elements in the preview's loaded pages; a replaced
-// view counts until it is removed.
+// The text of matching elements in the loaded pages; a replaced view counts
+// until it is removed.
 export async function previewTexts(page: Page, selector: string) {
   const texts: string[] = [];
   for (const frame of await previewFrames(page).all())

@@ -7,19 +7,14 @@ import { calls, desktop, type ModelCall } from "./support/desktop";
 import { draft, savedDraft } from "./support/state";
 import {
   connectAccount,
-  creationTab,
   generateIllustrations,
   importNovel,
-  leaveEditor,
-  openCreation,
-  openEditor,
-  openReader,
+  pagesShowImage,
   pendingImages,
-  previewShowsImage,
-  readerShowsImage,
-  setAuthor,
-  undo,
+  setRequestLimit,
 } from "./support/creation";
+import { fitsWindow, showMode } from "./support/window";
+import { setAuthor, undo } from "./support/workflow";
 
 const novel =
   "第一章 初见\n林舟有一双黑色眼睛。\n林舟穿着灰色旧外套，沿着码头向前走。\n第二章 归来\n多年后，林舟脸上有一道伤疤，换上红色制服。";
@@ -88,8 +83,6 @@ function model(call: ModelCall, arg: { reject: boolean; issue: string }) {
 async function start(page: Page, reject = false) {
   await desktop(page, model, { reject, issue });
   await importNovel(page, "雨舟.txt", novel);
-  await openCreation(page);
-  await creationTab(page, "illustrations");
   await connectAccount(page);
   return (await savedDraft(page))!;
 }
@@ -107,7 +100,7 @@ test("一次操作完成阅读、设计、实际图片检查和插入，再次�
   await generateIllustrations(page);
   const made = await savedDraft(page, (d) => ready(d).length === 1);
   expect(ready(made)[0].position).toEqual(boundary);
-  await expect.poll(() => previewShowsImage(page)).toBe(true);
+  await expect.poll(() => pagesShowImage(page)).toBe(true);
 
   const sent = await calls(page);
   const reads = sent.filter((c) => c.kind === "observations");
@@ -135,17 +128,13 @@ test("一次操作完成阅读、设计、实际图片检查和插入，再次�
   expect(ready((await draft(page))!)).toHaveLength(1);
 
   await page.reload();
-  await expect.poll(() => previewShowsImage(page)).toBe(true);
+  await expect.poll(() => pagesShowImage(page)).toBe(true);
   // A narrow window keeps the page within its width.
-  await page.setViewportSize({ width: 390, height: 844 });
-  expect(
-    await page.evaluate(
-      () => document.documentElement.scrollWidth <= innerWidth,
-    ),
-  ).toBe(true);
-  await openReader(page);
+  await page.setViewportSize({ width: 720, height: 600 });
+  expect(await fitsWindow(page)).toBe(true);
+  await showMode(page, "read");
   await bookShown(page);
-  await expect.poll(() => readerShowsImage(page)).toBe(true);
+  await expect.poll(() => pagesShowImage(page)).toBe(true);
   expect(errors).toEqual([]);
 });
 
@@ -157,8 +146,7 @@ test("本书请求用完时停下，提高上限后继续生成，不重发已�
     (await calls(page)).filter((c) =>
       ["codex_analyse", "codex_generate"].includes(c.command),
     );
-  await page.getByText("设置", { exact: true }).click();
-  await page.getByLabel("本书请求上限", { exact: true }).fill("2");
+  await setRequestLimit(page, 2);
   await generateIllustrations(page);
   const stopped = await savedDraft(page, (d) => d.creation.records.length > 0);
   // The book limit, not a separate per-run limit, stopped the run.
@@ -173,7 +161,7 @@ test("本书请求用完时停下，提高上限后继续生成，不重发已�
   expect(made.production.requestLimit).toBeGreaterThan(2);
   // Each saved request was sent once; the continued run reused the first two.
   expect(await requests()).toHaveLength(made.creation.records.length);
-  await expect.poll(() => previewShowsImage(page)).toBe(true);
+  await expect.poll(() => pagesShowImage(page)).toBe(true);
   await page.screenshot({
     path: "output/playwright/creation-limit-raised.png",
   });
@@ -193,22 +181,18 @@ test("检查不通过时保留图片，不插入正文", async ({ page }) => {
   // findings.
   await previewPage(page, p.chapters[0].blocks[0].text);
   expect(await previewCount(page, "figure")).toBe(0);
-  await expect(await pendingImages(page)).toContainText(issue);
+  await expect(pendingImages(page)).toContainText(issue);
 });
 
 test("撤销创作之前的书籍编辑保留自动插图和已返回记录", async ({ page }) => {
   const p = await start(page);
-  await openEditor(page);
   await setAuthor(page, "测试作者");
-  await leaveEditor(page);
   await generateIllustrations(page);
   await savedDraft(page, (d) => ready(d).length === 1);
-  await openEditor(page);
   await undo(page);
   const undone = await savedDraft(page, (d) => d.author === p.author);
   expect(ready(undone)).toHaveLength(1);
-  await leaveEditor(page);
-  await expect.poll(() => previewShowsImage(page)).toBe(true);
+  await expect.poll(() => pagesShowImage(page)).toBe(true);
   // The kept records answer a second run; no image is requested again.
   await generateIllustrations(page);
   expect(await calls(page, "codex_generate")).toHaveLength(1);

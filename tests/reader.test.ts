@@ -21,7 +21,14 @@ import {
   reanchor,
   sectionChapters,
 } from "../src/core/reader-book";
-import { bookStyles } from "../src/components/reader/book-styles";
+import { bookStyles } from "../src/book/page-styles";
+import { pageLook, pageTheme } from "../src/core/page-look";
+import {
+  applyPreset,
+  changeDesign,
+  changeTypography,
+  stylePresets,
+} from "../src/core/presets";
 import type { Project } from "../src/core/model";
 import { readEpub } from "./support/epub";
 
@@ -282,6 +289,85 @@ describe("reader settings applied to book pages", () => {
   });
 });
 
+describe("a book made here keeps its own layout while reading", () => {
+  // One of the made book's paragraphs, with its stylesheet and the reader's.
+  function made(project: Project, settings: Partial<ReaderSettings> = {}) {
+    const s = { ...defaultReaderSettings, ...settings };
+    const look = pageLook(project, "made");
+    const theme = pageTheme(look, s.theme, false);
+    document.head.innerHTML = `<style>${bookStyles(s, theme, { look })}</style>`;
+    document.body.innerHTML = "<p>海风吹过旧码头。</p>";
+    return getComputedStyle(document.querySelector("p")!);
+  }
+
+  it("shows the book's line height and indent instead of the reading defaults", async () => {
+    const { project } = await novel();
+    const styled = changeTypography(project, {
+      lineHeight: 2.3,
+      indent: false,
+    });
+    expect(made(styled, { lineHeight: 1.4 }).lineHeight).toBe("2.3");
+    expect(parseFloat(made(styled).textIndent) || 0).toBe(0);
+    expect(
+      made(styled, { lineHeight: 1.4, overrideLayout: true }).lineHeight,
+    ).toBe("1.4");
+  });
+
+  it("uses the reading font only when the reader puts it above the book's", async () => {
+    const { project } = await novel();
+    const styled = changeDesign(project, { fontFamily: "kai" });
+    expect(made(styled, { font: "sans" }).fontFamily).not.toBe(
+      readerFonts.sans.value,
+    );
+    expect(made(styled, { font: "sans", overrideFont: true }).fontFamily).toBe(
+      readerFonts.sans.value,
+    );
+  });
+
+  it("scales the chosen reading size with the book's own", async () => {
+    const { project } = await novel();
+    const size = (p: Project) => parseFloat(made(p, { fontSize: 20 }).fontSize);
+    expect(size(project)).toBe(20);
+    const larger = changeTypography(project, {
+      fontSize: project.typography.fontSize * 1.5,
+    });
+    expect(size(larger)).toBe(30);
+  });
+});
+
+describe("page colours", () => {
+  it("shows the book's paper until a theme is chosen or the app turns dark", async () => {
+    const { project } = await novel();
+    const look = pageLook(
+      changeDesign(project, { paper: "#eef3ea", ink: "#26332b" }),
+      "made",
+    );
+    expect(pageTheme(look, "auto", false)).toMatchObject({
+      paper: "#eef3ea",
+      ink: "#26332b",
+      dark: false,
+    });
+    expect(pageTheme(look, "auto", true).dark).toBe(true);
+    expect(pageTheme(look, "sepia", true).paper).toBe(readerThemes.sepia.paper);
+    // A book with dark paper is already dark.
+    const night = pageLook(changeDesign(project, { paper: "#232b32" }), "made");
+    expect(pageTheme(night, "auto", true).paper).toBe("#232b32");
+  });
+
+  it("covers the whole page with a chosen theme", async () => {
+    const { project } = await novel();
+    const look = pageLook(project, "source");
+    const covers = (theme: ReaderSettings["theme"]) =>
+      /--override-color: (\w+)/.exec(
+        bookStyles(defaultReaderSettings, pageTheme(look, theme, false), {
+          look,
+        }),
+      )![1];
+    expect(covers("auto")).toBe("false");
+    expect(covers("sepia")).toBe("true");
+  });
+});
+
 describe("which edition the reader shows", () => {
   it("reads an imported EPUB as published until Bookloom has made something of it", async () => {
     const { project } = await novel();
@@ -298,7 +384,7 @@ describe("which edition the reader shows", () => {
   });
 });
 
-describe("the 创作 preview opens the reader's book", () => {
+describe("the pages shown while the book is being made", () => {
   it("uses the imported EPUB itself until Bookloom has made something of it", async () => {
     const w = await novel();
     const epub = {
@@ -337,9 +423,6 @@ describe("the 创作 preview opens the reader's book", () => {
         {},
       ),
     ).not.toBe(key);
-    expect(readerBookKey({ ...project, templateId: "modern" }, {})).not.toBe(
-      key,
-    );
     expect(readerBookKey({ ...project, title: "新书名" }, {})).not.toBe(key);
     const epub = {
       ...project,
@@ -348,6 +431,30 @@ describe("the 创作 preview opens the reader's book", () => {
     expect(readerBookKey(epub, {})).toBe(
       readerBookKey({ ...epub, title: "新书名" }, {}),
     );
+  });
+
+  // The style is put on the open pages directly, so changing it is immediate.
+  it("is not rebuilt for a change of style, only for one of structure", async () => {
+    const { project } = await novel();
+    const key = readerBookKey(project, {});
+    for (const change of [
+      (p: Project) => changeTypography(p, { lineHeight: 2.3 }),
+      (p: Project) => changeDesign(p, { paper: "#eef3ea", fontFamily: "kai" }),
+      (p: Project) => applyPreset(p, stylePresets[1]),
+    ]) {
+      expect(readerBookKey(change(project), {})).toBe(key);
+      expect(pageLook(change(project), "made")).not.toEqual(
+        pageLook(project, "made"),
+      );
+    }
+    // An imported EPUB shows its own pages until it gets a style here.
+    const epub = {
+      ...project,
+      source: { ...project.source, format: "epub" as const },
+    };
+    expect(
+      readerBookKey(changeDesign(epub, { paper: "#eef3ea" }), {}),
+    ).not.toBe(readerBookKey(epub, {}));
   });
 
   it("opens a chapter's page, or the next chapter's when it has none", async () => {

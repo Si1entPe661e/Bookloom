@@ -1,8 +1,6 @@
 import { useRef, useState, type CSSProperties } from "react";
-import { Download, Upload, SlidersHorizontal } from "lucide-react";
-import Dialog from "./Dialog";
-import type { Project } from "../core/model";
-import { fileName } from "../core/model";
+import Dialog from "../ui/Dialog";
+import { fileName, type Project } from "../core/model";
 import {
   createStylePack,
   openStylePack,
@@ -11,7 +9,16 @@ import {
 import { fontFor, hasSourceIndent } from "../core/templates";
 import type { StylePack } from "../core/style-schema";
 import { isTauri, pickDesktopFile, saveFile } from "../platform/files";
+import { Section } from "../ui/controls";
 
+const titles = {
+  import: "导入风格包",
+  save: "保存风格包",
+  prompts: "插图提示词",
+};
+
+// A style pack carries the page style and the directions for pictures from one
+// book to another.
 export default function StylePanel({
   project,
   busy,
@@ -25,21 +32,18 @@ export default function StylePanel({
 }) {
   const input = useRef<HTMLInputElement>(null);
   const [pack, setPack] = useState<StylePack>();
-  const [mode, setMode] = useState<"import" | "edit" | "save">("edit");
+  const [mode, setMode] = useState<keyof typeof titles>("import");
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
-  const openEditor = (nextMode: "edit" | "save") => {
+  const edit = (next: "save" | "prompts") => {
     setError("");
-    setMode(nextMode);
-    const current = createStylePack(
-      project,
-      project.stylePack?.name || `${project.title.slice(0, 90)}排版`,
+    setMode(next);
+    setPack(
+      createStylePack(
+        project,
+        project.stylePack?.name || `${project.title.slice(0, 90)}排版`,
+      ),
     );
-    if (nextMode === "edit" && project.stylePack) {
-      const [major, minor, patch] = current.version.split(".").map(Number);
-      current.version = `${major}.${minor}.${patch + 1}`;
-    }
-    setPack(current);
   };
   async function read(bytes: Uint8Array) {
     setPack(await openStylePack(bytes));
@@ -50,11 +54,7 @@ export default function StylePanel({
     if (isTauri())
       await run("正在选择风格包…", async () => {
         const file = await pickDesktopFile(["bookloom-style"]);
-        if (file) {
-          setPack(await openStylePack(file.bytes));
-          setMode("import");
-          setError("");
-        }
+        if (file) await read(file.bytes);
       });
     else input.current?.click();
   }
@@ -81,39 +81,54 @@ export default function StylePanel({
   }
   const patch = <K extends keyof StylePack>(key: K, value: StylePack[K]) =>
     setPack(pack ? { ...pack, [key]: value } : undefined);
+  const text = (
+    label: string,
+    key: "name" | "author" | "version" | "license",
+    maxLength = 100,
+  ) => (
+    <label className="field-label">
+      {label}
+      <input
+        aria-label={`风格包${label}`}
+        value={pack![key]}
+        maxLength={maxLength}
+        onChange={(e) => patch(key, e.target.value)}
+      />
+    </label>
+  );
+  const chapter = project.chapters[0];
   return (
-    <div className="inspector-section style-tools">
-      <h2>风格包</h2>
+    <Section title="风格包">
       {project.stylePack && (
-        <p className="current-style">
-          {project.stylePack.name} <span>{project.stylePack.version}</span>
+        <p className="section-note">
+          {project.stylePack.name} {project.stylePack.version}
         </p>
       )}
-      <div className="inline-actions">
+      <div className="button-pair">
         <button
-          className="quiet-button"
+          type="button"
+          className="secondary-button"
           disabled={busy}
           onClick={() => void selectFile()}
         >
-          <Upload size={14} />
-          导入风格包
+          导入…
         </button>
         <button
-          className="quiet-button"
+          type="button"
+          className="secondary-button"
           disabled={busy}
-          onClick={() => openEditor("save")}
+          onClick={() => edit("save")}
         >
-          <Download size={14} />
-          保存风格包
+          保存…
         </button>
       </div>
       <button
+        type="button"
         className="quiet-button"
         disabled={busy}
-        onClick={() => openEditor("edit")}
+        onClick={() => edit("prompts")}
       >
-        <SlidersHorizontal size={14} />
-        调整书页
+        插图提示词…
       </button>
       <input
         ref={input}
@@ -132,194 +147,104 @@ export default function StylePanel({
       />
       {pack && (
         <Dialog
-          title={
-            mode === "import"
-              ? "预览风格包"
-              : mode === "save"
-                ? "保存风格包"
-                : "调整书页"
-          }
-          wide
+          title={titles[mode]}
+          wide={mode === "import"}
           onClose={() => setPack(undefined)}
         >
-          <div className="dialog-body style-dialog-layout">
-            <div className="style-controls">
-              {error && (
-                <p role="alert" className="dialog-error">
-                  {error}
-                </p>
-              )}
-              <label className="field-label">
-                名称
-                <input
-                  aria-label="风格包名称"
-                  value={pack.name}
-                  maxLength={100}
-                  onChange={(e) => patch("name", e.target.value)}
-                />
-              </label>
-              <div className="two-fields">
-                <label className="field-label">
-                  作者
-                  <input
-                    aria-label="风格包作者"
-                    value={pack.author}
-                    maxLength={100}
-                    onChange={(e) => patch("author", e.target.value)}
-                  />
-                </label>
-                <label className="field-label">
-                  版本
-                  <input
-                    aria-label="风格包版本"
-                    value={pack.version}
-                    onChange={(e) => patch("version", e.target.value)}
-                  />
-                </label>
-              </div>
-              <label className="select-label">
-                正文字体
-                <select
-                  aria-label="风格包字体"
-                  value={pack.design.fontFamily}
-                  onChange={(e) =>
-                    patch("design", {
-                      ...pack.design,
-                      fontFamily: e.target.value as "serif" | "sans",
-                    })
+          <div
+            className={`dialog-body ${mode === "import" ? "pack-body" : ""}`}
+          >
+            {error && (
+              <p role="alert" className="dialog-error">
+                {error}
+              </p>
+            )}
+            {mode === "import" && (
+              <>
+                <div className="pack-facts">
+                  <h3>{pack.name}</h3>
+                  <p className="muted">
+                    {[pack.author, pack.version, pack.license]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </p>
+                  {pack.description && <p>{pack.description}</p>}
+                </div>
+                <article
+                  className="style-preview"
+                  aria-label="风格预览"
+                  style={
+                    {
+                      background: pack.design.paper,
+                      color: pack.design.ink,
+                      fontFamily: fontFor(pack.design.fontFamily),
+                      fontSize: `${pack.typography.fontSize}px`,
+                      lineHeight: pack.typography.lineHeight,
+                    } as CSSProperties
                   }
                 >
-                  <option value="serif">宋体</option>
-                  <option value="sans">黑体</option>
-                </select>
-              </label>
-              <div className="color-fields">
-                {[
-                  ["paper", "纸色"],
-                  ["ink", "文字"],
-                  ["accent", "标题"],
-                ].map(([key, label]) => (
-                  <label key={key}>
-                    {label}
-                    <input
-                      type="color"
-                      aria-label={`风格包${label}颜色`}
-                      value={pack.design[key as "paper" | "ink" | "accent"]}
-                      onChange={(e) =>
-                        patch("design", {
-                          ...pack.design,
-                          [key]: e.target.value,
-                        })
-                      }
-                    />
-                  </label>
-                ))}
-              </div>
-              <label className="range-label">
-                章名大小<span>{pack.design.headingSize.toFixed(1)} 倍</span>
-                <input
-                  aria-label="风格包章名大小"
-                  type="range"
-                  min="1.1"
-                  max="2.4"
-                  step="0.1"
-                  value={pack.design.headingSize}
-                  onChange={(e) =>
-                    patch("design", {
-                      ...pack.design,
-                      headingSize: Number(e.target.value),
-                    })
-                  }
-                />
-              </label>
-              <label className="select-label">
-                章名对齐
-                <select
-                  aria-label="风格包章名对齐"
-                  value={pack.design.headingAlign}
-                  onChange={(e) =>
-                    patch("design", {
-                      ...pack.design,
-                      headingAlign: e.target.value as "center" | "start",
-                    })
-                  }
-                >
-                  <option value="center">居中</option>
-                  <option value="start">靠左</option>
-                </select>
-              </label>
-              <label className="range-label">
-                章名前后留白
-                <span>{pack.design.headingSpace.toFixed(1)} 倍</span>
-                <input
-                  aria-label="风格包章名留白"
-                  type="range"
-                  min="0.5"
-                  max="4"
-                  step="0.5"
-                  value={pack.design.headingSpace}
-                  onChange={(e) =>
-                    patch("design", {
-                      ...pack.design,
-                      headingSpace: Number(e.target.value),
-                    })
-                  }
-                />
-              </label>
-              <label className="field-label">
-                章首装饰
-                <input
-                  aria-label="风格包章首装饰"
-                  value={pack.design.ornament}
-                  maxLength={12}
-                  onChange={(e) =>
-                    patch("design", {
-                      ...pack.design,
-                      ornament: e.target.value,
-                    })
-                  }
-                />
-              </label>
-              <label className="range-label">
-                插图宽度<span>{pack.design.imageWidth}%</span>
-                <input
-                  aria-label="风格包插图宽度"
-                  type="range"
-                  min="40"
-                  max="100"
-                  step="5"
-                  value={pack.design.imageWidth}
-                  onChange={(e) =>
-                    patch("design", {
-                      ...pack.design,
-                      imageWidth: Number(e.target.value),
-                    })
-                  }
-                />
-              </label>
-              <details>
-                <summary>说明、来源与视觉提示词</summary>
+                  <h3
+                    style={{
+                      color: pack.design.accent,
+                      fontSize: `${pack.design.headingSize}em`,
+                      textAlign: pack.design.headingAlign,
+                      margin: `${pack.design.headingSpace}em 0`,
+                    }}
+                  >
+                    {chapter.title}
+                  </h3>
+                  <div
+                    className="style-ornament"
+                    style={{ color: pack.design.accent }}
+                  >
+                    {pack.design.ornament}
+                  </div>
+                  {chapter.blocks.slice(0, 3).map((block) => (
+                    <p
+                      key={block.id}
+                      style={{
+                        marginBottom: `${pack.typography.paragraphGap}em`,
+                        textIndent:
+                          block.kind === "paragraph" &&
+                          pack.typography.indent &&
+                          !hasSourceIndent(block.text)
+                            ? "2em"
+                            : "0",
+                      }}
+                    >
+                      {block.text.slice(0, 250)}
+                    </p>
+                  ))}
+                </article>
+              </>
+            )}
+            {mode === "save" && (
+              <>
+                {text("名称", "name")}
+                <div className="two-fields">
+                  {text("作者", "author")}
+                  {text("版本", "version")}
+                </div>
+                {text("授权", "license", 500)}
                 <label className="field-label">
-                  风格说明
+                  说明
                   <textarea
+                    aria-label="风格包说明"
+                    rows={3}
                     value={pack.description}
                     maxLength={1000}
                     onChange={(e) => patch("description", e.target.value)}
                   />
                 </label>
-                <label className="field-label">
-                  授权
-                  <input
-                    aria-label="风格包授权"
-                    value={pack.license}
-                    maxLength={500}
-                    onChange={(e) => patch("license", e.target.value)}
-                  />
-                </label>
+              </>
+            )}
+            {mode === "prompts" && (
+              <>
                 <label className="field-label">
                   画风
                   <textarea
                     aria-label="风格包画风"
+                    rows={3}
                     value={pack.visualDirection}
                     maxLength={8000}
                     onChange={(e) => patch("visualDirection", e.target.value)}
@@ -327,16 +252,17 @@ export default function StylePanel({
                 </label>
                 {(
                   [
-                    ["cover", "封面提示词"],
-                    ["character", "人物提示词"],
-                    ["scene", "场景提示词"],
-                    ["revision", "修订提示词"],
+                    ["cover", "封面"],
+                    ["character", "人物"],
+                    ["scene", "场景"],
+                    ["revision", "修改"],
                   ] as const
                 ).map(([key, label]) => (
                   <label className="field-label" key={key}>
                     {label}
                     <textarea
-                      aria-label={label}
+                      aria-label={`${label}提示词`}
+                      rows={2}
                       value={pack.prompts[key]}
                       maxLength={8000}
                       onChange={(e) =>
@@ -348,72 +274,29 @@ export default function StylePanel({
                     />
                   </label>
                 ))}
-              </details>
-            </div>
-            <article
-              className="style-preview"
-              style={
-                {
-                  background: pack.design.paper,
-                  color: pack.design.ink,
-                  fontFamily: fontFor(pack.design.fontFamily),
-                  fontSize: `${pack.typography.fontSize}px`,
-                  lineHeight: pack.typography.lineHeight,
-                } as CSSProperties
-              }
-            >
-              <h3
-                style={{
-                  color: pack.design.accent,
-                  fontSize: `${pack.design.headingSize}em`,
-                  textAlign: pack.design.headingAlign,
-                  margin: `${pack.design.headingSpace}em 0`,
-                }}
-              >
-                {project.chapters[0].title}
-              </h3>
-              <div
-                className="style-ornament"
-                style={{ color: pack.design.accent }}
-              >
-                {pack.design.ornament}
-              </div>
-              {project.chapters[0].blocks.slice(0, 3).map((block) => (
-                <p
-                  key={block.id}
-                  style={{
-                    marginBottom: `${pack.typography.paragraphGap}em`,
-                    textIndent:
-                      block.kind === "paragraph" &&
-                      pack.typography.indent &&
-                      !hasSourceIndent(block.text)
-                        ? "2em"
-                        : "0",
-                  }}
-                >
-                  {block.text.slice(0, 250)}
-                </p>
-              ))}
-            </article>
+              </>
+            )}
           </div>
           <footer className="dialog-actions">
             <button
-              className="quiet-button"
+              type="button"
+              className="secondary-button"
               disabled={saving}
               onClick={() => setPack(undefined)}
             >
               取消
             </button>
             <button
+              type="button"
               className="primary-button"
               disabled={busy || saving}
               onClick={() => void accept()}
             >
-              {mode === "save" ? "保存风格包" : "套用风格"}
+              {mode === "import" ? "使用这个风格" : "保存"}
             </button>
           </footer>
         </Dialog>
       )}
-    </div>
+    </Section>
   );
 }

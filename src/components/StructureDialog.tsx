@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import Dialog from "./Dialog";
+import Dialog from "../ui/Dialog";
 import type { Project } from "../core/model";
 import {
   MAX_STRUCTURE_CANDIDATES,

@@ -22,7 +22,7 @@ import {
 import { saveFile, isTauri, pickDesktopFile } from "../platform/files";
 import type { CodexConnection } from "../platform/codex";
 import AssetImage from "./AssetImage";
-import Dialog from "./Dialog";
+import Dialog from "../ui/Dialog";
 import PositionSelect from "./PositionSelect";
 import IdentityDialog from "./IdentityDialog";
 import {
@@ -646,7 +646,7 @@ export default function VisualPanel({
         </p>
       )}
       <div className="analysis-list-heading">
-        <h3>图片候选与记录</h3>
+        <h3>待选图片</h3>
       </div>
       {!tasks.length && kind !== "cover" && (
         <p className="muted">
@@ -1018,9 +1018,9 @@ export default function VisualPanel({
             )}
             {reviewTask && (
               <label className="field-label">
-                审阅记录
+                备注
                 <textarea
-                  aria-label="图片审阅记录"
+                  aria-label="图片备注"
                   maxLength={1000}
                   rows={2}
                   value={notes}

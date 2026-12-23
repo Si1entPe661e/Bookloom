@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { LoaderCircle } from "lucide-react";
-import Dialog from "./Dialog";
+import Dialog from "../ui/Dialog";
 import {
   cancelCodexLogin,
   connectCodex,

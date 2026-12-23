@@ -11,6 +11,23 @@ export function revise(
   draft.revisions.push({ id: newId(), at: draft.updatedAt, label });
   return draft;
 }
+// Changes how the book looks without copying its text, so dragging a slider
+// stays immediate in long novels and the open book keeps its pages.
+export function reviseStyle(
+  project: Project,
+  label: string,
+  change: Partial<
+    Pick<Project, "templateId" | "typography" | "stylePack" | "layout">
+  >,
+): Project {
+  const at = new Date().toISOString();
+  return {
+    ...project,
+    ...change,
+    updatedAt: at,
+    revisions: [...project.revisions, { id: newId(), at, label }],
+  };
+}
 export const cleanSpaces = (text: string) =>
   text.replace(/^[\t \u3000]+|[\t \u3000]+$/g, "").replace(/[\t ]{2,}/g, " ");
 export const cleaningChanges = (project: Project) =>

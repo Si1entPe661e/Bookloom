@@ -1,7 +1,7 @@
 import { get, set, setMany, del } from "idb-keyval";
 import JSZip from "jszip";
 import { assetAllowedAt } from "./media";
-import { validateProject, type Workspace } from "./model";
+import { newId, validateProject, type Workspace } from "./model";
 
 export interface LibraryBook {
   id: string;
@@ -127,6 +127,19 @@ export async function openLibraryBook(id: string): Promise<Workspace> {
   const workspace = await get<Workspace>(bookKey(id));
   if (!workspace) throw new Error("这本书的本地文件未找到，请重新导入。");
   return { ...workspace, project: validateProject(workspace.project) };
+}
+// A project file takes the place of the same book on the shelf only when nothing
+// done to that book would be lost; otherwise it opens as a book of its own.
+export async function besideShelf(opened: Workspace): Promise<Workspace> {
+  const { project } = opened;
+  const kept = await openLibraryBook(project.id).catch(() => undefined);
+  if (
+    !kept ||
+    project.updatedAt > kept.project.updatedAt ||
+    JSON.stringify(project) === JSON.stringify(kept.project)
+  )
+    return opened;
+  return { ...opened, project: { ...project, id: newId() } };
 }
 export function removeLibraryBook(id: string) {
   const operation = writes

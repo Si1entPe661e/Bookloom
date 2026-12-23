@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ImagePlus, Trash2 } from "lucide-react";
 import type { Chapter, Project, Workspace } from "../core/model";
 import type {
@@ -17,11 +17,13 @@ import {
   resolvePosition,
 } from "../core/media";
 import { isTauri, pickDesktopFile } from "../platform/files";
+import { Section, SwitchRow } from "../ui/controls";
 import AssetImage from "./AssetImage";
 
 export default function MediaPanel({
   workspace,
   chapter,
+  picked = "",
   busy,
   getWorkspace,
   onWorkspace,
@@ -31,6 +33,8 @@ export default function MediaPanel({
 }: {
   workspace: Workspace;
   chapter: Chapter;
+  // The paragraph chosen on the page, where the next picture goes.
+  picked?: string;
   busy: boolean;
   getWorkspace: () => Workspace;
   onWorkspace: (workspace: Workspace) => void;
@@ -43,6 +47,9 @@ export default function MediaPanel({
   const role = useRef<"cover" | "illustration">("illustration");
   const [blockId, setBlockId] = useState("");
   const [expanded, setExpanded] = useState<string[]>([]);
+  useEffect(() => {
+    if (picked) setBlockId(picked);
+  }, [picked]);
   const position: ContentPosition = {
     chapterId: chapter.id,
     blockId:
@@ -176,7 +183,7 @@ export default function MediaPanel({
                     maxLength={1000}
                     onBlur={(event) => {
                       if (event.target.value !== asset[key])
-                        onChange("记录图片来源与授权", (draft) => {
+                        onChange("填写图片来源与授权", (draft) => {
                           draft.assets.find((item) => item.id === asset.id)![
                             key
                           ] = event.target.value;
@@ -344,8 +351,7 @@ export default function MediaPanel({
             });
         }}
       />
-      <div className="inspector-section">
-        <h2>封面</h2>
+      <Section title="封面">
         {cover && assetEditor(cover)}
         <button
           className="secondary-button"
@@ -354,9 +360,8 @@ export default function MediaPanel({
           <ImagePlus size={14} />
           {cover ? "更换封面" : "导入封面"}
         </button>
-      </div>
-      <div className="inspector-section">
-        <h2>本章插图</h2>
+      </Section>
+      <Section title="本章插图">
         <label className="select-label">
           放在段落之后
           <select
@@ -380,7 +385,7 @@ export default function MediaPanel({
           导入插图
         </button>
         {!illustrations.length && (
-          <p className="inspector-empty">选择段落，再导入图片。</p>
+          <p className="section-note">点书页上的段落选择位置，再导入图片。</p>
         )}
         {illustrations.map((item) => {
           const asset = project.assets.find(
@@ -394,22 +399,18 @@ export default function MediaPanel({
             </p>
           );
         })}
-      </div>
-      <div className="inspector-section">
-        <label className="checkbox-label">
-          <input
-            type="checkbox"
-            aria-label="允许插图透露后续剧情"
-            checked={project.spoilerMode === "full"}
-            onChange={(event) =>
-              onChange("切换图片剧情范围模式", (draft) => {
-                draft.spoilerMode = event.target.checked ? "full" : "position";
-              })
-            }
-          />
-          允许插图透露后续剧情
-        </label>
-      </div>
+      </Section>
+      <Section>
+        <SwitchRow
+          label="允许插图透露后续剧情"
+          checked={project.spoilerMode === "full"}
+          onChange={(full) =>
+            onChange("切换图片剧情范围模式", (draft) => {
+              draft.spoilerMode = full ? "full" : "position";
+            })
+          }
+        />
+      </Section>
     </fieldset>
   );
 }

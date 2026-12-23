@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { Check, LoaderCircle, Pencil, X } from "lucide-react";
-import Dialog from "./Dialog";
+import Dialog from "../ui/Dialog";
 import {
   addArtChoice,
   factCurrent,
@@ -211,14 +211,9 @@ export default function AnalysisPanel({
     <section
       className={`analysis-panel ${section === "diagrams" ? "analysis-diagrams" : ""}`}
     >
-      <div className="analysis-heading">
-        <div>
-          <p className="eyebrow">小说设定</p>
-          <h2>{section === "plans" ? project.title : chapter.title}</h2>
-        </div>
-      </div>
+      <h1>{section === "plans" ? project.title : chapter.title}</h1>
       <div
-        className="analysis-section-tabs"
+        className="toggle-group analysis-tabs"
         role="tablist"
         aria-label="小说设定工作区"
       >
@@ -269,7 +264,7 @@ export default function AnalysisPanel({
               >
                 {chapter.blocks.slice(0, 1000).map((b, i) => (
                   <option key={b.id} value={b.id}>
-                    第 {i + 1} 段 · {b.text.slice(0, 24)}
+                    第 {i + 1} 段 · {b.text.trim().slice(0, 24)}
                   </option>
                 ))}
               </select>
@@ -324,7 +319,7 @@ export default function AnalysisPanel({
                 <span>{confirmed} 条已确认</span>
               </div>
               <details className="analysis-settings">
-                <summary>制作设置与记录</summary>
+                <summary>设置与历史</summary>
                 <div className="analysis-settings-fields">
                   <label className="field-label">
                     本书请求上限
@@ -386,7 +381,7 @@ export default function AnalysisPanel({
                     ))}
                   </ol>
                 ) : (
-                  <p className="muted">尚无分析记录。</p>
+                  <p className="muted">还没有分析过。</p>
                 )}
               </details>
             </>
@@ -459,11 +454,9 @@ export default function AnalysisPanel({
               <p>
                 {factScope === "task"
                   ? "本次分析没有可展示的候选。"
-                  : "分析后，人物、地点与场景候选会显示在这里。"}
+                  : "分析后，人物、地点和场景会列在这里。"}
               </p>
-              <p className="muted">
-                核对正文依据后确认，或修正模型提出的内容。
-              </p>
+              <p className="muted">对照原文确认，或直接修改。</p>
               {connection?.accountType !== "chatgpt" && (
                 <button className="secondary-button" onClick={onAccount}>
                   连接 ChatGPT
@@ -498,7 +491,7 @@ export default function AnalysisPanel({
                     onClick={() => onEvidence(e.blockId)}
                   >
                     <span>“{e.quote}”</span>
-                    <small>查看正文依据</small>
+                    <small>查看原文</small>
                   </button>
                 ))}
                 <div className="fact-actions">

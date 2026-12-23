@@ -4,19 +4,14 @@ import { requestCount, reservedRequests } from "../../src/core/budget";
 import { after, laterClauses, leaks } from "../support/book";
 import { calls, desktop, type ModelCall } from "./support/desktop";
 import { draft, library, savedDraft } from "./support/state";
-import {
-  connectAccount,
-  importNovel,
-  openCreation,
-  openEditor,
-} from "./support/creation";
+import { connectAccount, importNovel } from "./support/creation";
+import { openFromShelf, readerReady } from "./support/reader";
 import {
   approvePlan,
   cancelDialog,
   confirmFact,
   confirmImage,
   generateImage,
-  openFromShelf,
   openSettings,
   pausePlan,
   planAnalysis,
@@ -74,8 +69,6 @@ async function start(page: Page, mode: Mode = "answer") {
     "雨舟.txt",
     "第一章 初见\n林舟穿着灰色旧外套。\n林舟走进码头。\n第二章 后来\n林舟是组织首领。",
   );
-  await openCreation(page);
-  await openEditor(page);
   await connectAccount(page);
   return (await draft(page))!;
 }
@@ -161,7 +154,6 @@ test("unknown outcomes stop the plan, survive reload, and require an explicit ne
   expect(await analyses(page)).toHaveLength(1);
 
   await page.reload();
-  await openEditor(page);
   const reopened = (await draft(page))!;
   expect(plan(reopened).items.map((i) => i.status)).toEqual([
     "unknown",
@@ -261,8 +253,7 @@ test("the shelf retains a book with an in-flight production request until that r
   await cancelDialog(page);
 
   await openFromShelf(page, p.title);
-  await openCreation(page);
-  await openEditor(page);
+  await readerReady(page);
   await openSettings(page, "plans");
   await pausePlan(page);
   await finish(page);

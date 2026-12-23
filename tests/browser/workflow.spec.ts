@@ -4,7 +4,7 @@ import { png } from "../fixtures/image";
 import { after, laterClauses, leaks } from "../support/book";
 import { illustrationReady } from "../../src/core/media";
 import { previewCount, previewPage } from "./reader-helpers";
-import { draft, savedDraft } from "./support/state";
+import { draft, library, savedDraft } from "./support/state";
 import {
   adjustStyle,
   applyStyleFile,
@@ -26,18 +26,13 @@ import {
   saveStyle,
   selectChapter,
   setBookTitle,
-  showView,
   typeParagraph,
   undo,
-  useEditor,
 } from "./support/workflow";
+import { fitsWindow, showMode } from "./support/window";
 
 const importDemo = (page: Parameters<typeof importNovel>[0]) =>
   importNovel(page, "示例小说.txt", novelText);
-
-test.beforeEach(async ({ page }) => {
-  await useEditor(page);
-});
 
 test("an unblurred paragraph edit survives immediate chapter reordering and draft recovery", async ({
   page,
@@ -66,7 +61,7 @@ test("an unblurred paragraph edit survives immediate chapter reordering and draf
   expect(await paragraphShown(page, 0)).toBe("编辑后保留的正文。");
 });
 
-test("the reading preview opens the chapter in the reader's EPUB renderer", async ({
+test("an imported TXT opens on its first chapter without a second indent", async ({
   page,
 }) => {
   const errors: string[] = [];
@@ -118,29 +113,31 @@ test("partial EPUB export excludes later fiction and project snapshots survive u
   expect(saved.project.exports[0].contentSnapshot.map((c) => c.id)).toEqual([
     first.id,
   ]);
+  // Work done after saving stays on the shelf when the older file is opened.
+  await chooseTemplate(page, "night");
+  const later = await savedDraft(page, (p) => p.templateId === "night");
   await openProject(page, saved.path);
-  const reopened = await savedDraft(
-    page,
-    (p) => p.id === saved.project.id && p.exports.length === 1,
-  );
-  expect(reopened.exports[0]).toMatchObject({
-    chapterIds: [first.id],
-    templateId: "modern",
+  const reopened = await savedDraft(page, (p) => p.id !== later.id);
+  expect(reopened).toMatchObject({
+    title: saved.project.title,
+    templateId: imported.templateId,
+    chapters: saved.project.chapters,
+    exports: [{ chapterIds: [first.id], templateId: "modern" }],
   });
-  expect(reopened.templateId).toBe(imported.templateId);
+  expect((await library(page)).map((b) => b.id).sort()).toEqual(
+    [later.id, reopened.id].sort(),
+  );
 });
 
-test("the narrow workspace does not overflow and keeps the preview reachable", async ({
+test("the narrow workspace does not overflow and keeps the pages reachable", async ({
   page,
 }) => {
   const project = await importDemo(page);
-  await page.setViewportSize({ width: 390, height: 844 });
-  expect(
-    await page.evaluate(
-      () => document.documentElement.scrollWidth <= window.innerWidth,
-    ),
-  ).toBe(true);
-  await showView(page, "reading");
+  await page.setViewportSize({ width: 720, height: 600 });
+  for (const mode of ["text", "pictures", "design"] as const) {
+    await showMode(page, mode);
+    expect(await fitsWindow(page)).toBe(true);
+  }
   await previewPage(page, project.chapters[0].title);
 });
 
@@ -150,29 +147,25 @@ test("a shared style previews, applies, survives recovery and returns to a built
   const imported = await importDemo(page);
   await setBookTitle(page, "海岸与灯塔".repeat(30));
   // A style named after a long title keeps a usable name.
-  await adjustStyle(page);
+  await saveStyle(page, testInfo.outputPath("long.bookloom-style"));
   const named = await savedDraft(page, (p) => !!p.stylePack);
   expect(named.stylePack!.name.length).toBeLessThanOrEqual(100);
-  await adjustStyle(page, {
-    name: "海岸书页",
+  const choice = {
     paper: "#eaf2f6",
     headingAlign: "start",
-    ornament: "·",
-  });
+    ornament: "❖",
+  } as const;
+  await adjustStyle(page, choice);
   const styled = await savedDraft(
     page,
-    (p) => p.stylePack?.name === "海岸书页",
+    (p) => p.stylePack?.design.ornament === choice.ornament,
   );
-  expect(styled.stylePack!.design).toMatchObject({
-    paper: "#eaf2f6",
-    headingAlign: "start",
-    ornament: "·",
-  });
-  // The reader keeps its own page colour, so the heading shows the style.
+  expect(styled.stylePack!.design).toMatchObject(choice);
   await expect.poll(() => previewHeadingAlign(page)).toContain("start");
   const style = await saveStyle(
     page,
     testInfo.outputPath("coast.bookloom-style"),
+    "海岸书页",
   );
   expect(Object.keys(style.files)).toEqual(["style.json"]);
   const shared = await style.file("style.json")!.async("string");
@@ -184,7 +177,11 @@ test("a shared style previews, applies, survives recovery and returns to a built
   await chooseTemplate(page, "press");
   await savedDraft(page, (p) => !p.stylePack && p.templateId === "press");
   await applyStyleFile(page, testInfo.outputPath("coast.bookloom-style"));
-  await savedDraft(page, (p) => p.stylePack?.name === "海岸书页");
+  const applied = await savedDraft(
+    page,
+    (p) => p.stylePack?.name === "海岸书页",
+  );
+  expect(applied.stylePack!.design).toMatchObject(choice);
   await page.reload();
   await expect
     .poll(async () => (await draft(page))?.stylePack?.name)
@@ -232,7 +229,7 @@ test("reviewed illustrations render in EPUB, persist with projects and require r
       p.chapters[0].blocks[at].text === "改写后的海岸段落。" &&
       !illustrationReady(p, p.illustrations[0]),
   );
-  await showView(page, "reading");
+  await showMode(page, "pictures");
   await expect.poll(() => previewCount(page, "figure")).toBe(0);
   await confirmIllustration(page);
   await savedDraft(page, (p) => illustrationReady(p, p.illustrations[0]));

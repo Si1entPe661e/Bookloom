@@ -6,7 +6,7 @@ import {
   readerFonts,
   readerThemes,
 } from "../src/core/reader";
-import { bookStyles } from "../src/components/reader/book-styles";
+import { bookStyles } from "../src/book/page-styles";
 
 afterEach(() => {
   localStorage.clear();
@@ -55,7 +55,7 @@ it("upgrades the old factory typography while retaining theme, layout, and custo
     }),
   );
   expect(readSettings()).toMatchObject({
-    typographyVersion: 2,
+    typographyVersion: 3,
     font: "wenkai",
     fontSize: 22,
     fontWeight: 400,
@@ -95,9 +95,19 @@ it("keeps new explicit choices, including the former default size, after restart
     }),
   );
   expect(readSettings()).toMatchObject({
-    typographyVersion: 2,
+    typographyVersion: 3,
     font: "serif",
     fontSize: 20,
     fontWeight: 700,
   });
+});
+it("shows the book's own page to readers who never chose a theme, and keeps a chosen one", () => {
+  for (const [stored, theme] of [
+    [{ typographyVersion: 2, theme: "light" }, "auto"],
+    [{ typographyVersion: 2, theme: "sepia" }, "sepia"],
+    [{ typographyVersion: 3, theme: "light" }, "light"],
+  ] as const) {
+    localStorage.setItem("bookloom-reader-settings", JSON.stringify(stored));
+    expect(readSettings().theme).toBe(theme);
+  }
 });

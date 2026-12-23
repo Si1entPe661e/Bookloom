@@ -1,6 +1,8 @@
 import { expect, type Page } from "@playwright/test";
 import type { ImageTask } from "../../../src/core/visual-schema";
+import { bookShown } from "../reader-helpers";
 import { savedDraft } from "./state";
+import { openMenu } from "./window";
 
 // Every lookup of the account, novel-settings and character screens lives here,
 // so a copy or layout change touches one line.
@@ -21,21 +23,31 @@ async function expand(page: Page, summary: string) {
     await page.getByText(summary, { exact: true }).click();
 }
 
-// Imports a TXT novel into the production workspace and waits for its draft.
+// Imports a TXT novel and waits for its pages and its draft.
 export async function openNovel(page: Page, name: string, text: string) {
   await page.goto("/");
-  await page.getByLabel("选择小说文件").setInputFiles({
+  await page.getByLabel("选择小说文件", { exact: true }).setInputFiles({
     name,
     mimeType: "text/plain",
     buffer: Buffer.from(text),
   });
-  await expect(button(page, "小说设定")).toBeVisible();
+  await bookShown(page);
   return savedDraft(page);
 }
 
 // Account dialog
 
-const openAccount = (page: Page) => button(page, "账户与模型").click();
+// From the open book's menu, or the shelf's.
+async function openAccount(page: Page) {
+  const shelf = button(page, "主菜单");
+  await expect(shelf.or(button(page, "更多操作"))).toBeVisible();
+  if (await shelf.isVisible()) {
+    await shelf.click();
+    await page
+      .getByRole("menuitem", { name: "账户与模型", exact: true })
+      .click();
+  } else await openMenu(page, "账户与模型");
+}
 const connectButton = (page: Page) =>
   dialog(page).getByRole("button", { name: /^(连接 ChatGPT|刷新连接)$/ });
 const refreshButton = (page: Page) =>
@@ -92,7 +104,7 @@ export const pageText = (page: Page) => page.locator("body").innerText();
 // Novel settings: facts and art choices
 
 export async function openSettings(page: Page) {
-  await button(page, "小说设定").click();
+  await openMenu(page, "小说设定");
   await page.getByRole("tab", { name: "原文设定", exact: true }).click();
 }
 // Sets the reading boundary of analysis and images to after this paragraph.
@@ -105,17 +117,15 @@ export async function analyse(page: Page, blockId: string) {
 export const cancelProduction = (page: Page) =>
   button(page, "取消制作").click();
 
-// Tries to open another project; true when the app offered to switch books.
-// The offer is dismissed.
+// Picks another novel while a request runs, and waits until the app has said
+// that the open book stays.
 export async function trySwitchBook(page: Page) {
-  await button(page, "打开项目").click();
-  const offered = await dialog(page)
-    .waitFor({ timeout: 1000 })
-    .then(() => true)
-    .catch(() => false);
-  if (offered) await page.keyboard.press("Escape");
-  await expect(dialog(page)).toHaveCount(0);
-  return offered;
+  await page.getByLabel("选择小说文件", { exact: true }).setInputFiles({
+    name: "另一本.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from("第一章 开始\n另一本书。"),
+  });
+  await expect(page.getByRole("alert")).toBeVisible();
 }
 export const canUndo = (page: Page) => button(page, "撤销上一步").isEnabled();
 export const undo = (page: Page) => button(page, "撤销上一步").click();

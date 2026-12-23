@@ -1,6 +1,8 @@
 import { expect, type Page } from "@playwright/test";
 import type { Project } from "../../../src/core/model";
+import { askToRemove, backToLibrary } from "./reader";
 import { savedDraft } from "./state";
+import { openMenu } from "./window";
 
 type Tab = "facts" | "visuals" | "diagrams" | "plans";
 const tabs: Record<Tab, string> = {
@@ -10,9 +12,9 @@ const tabs: Record<Tab, string> = {
   plans: "制作计划",
 };
 
-// Opens a part of the editor's novel settings.
+// Opens a part of the novel's settings.
 export async function openSettings(page: Page, tab: Tab) {
-  await page.getByRole("button", { name: "小说设定", exact: true }).click();
+  await openMenu(page, "小说设定");
   await page.getByRole("tab", { name: tabs[tab], exact: true }).click();
 }
 
@@ -122,16 +124,11 @@ export async function confirmImage(page: Page) {
 // Tries to remove the book from the shelf; returns the dialog left open when
 // the removal is refused.
 export async function removeFromShelf(page: Page, title: string) {
-  await button(page, "书架").click();
-  await button(page, `移除《${title}》`).click();
-  const dialog = page.getByRole("dialog", { name: "从书架移除" });
-  await dialog.getByRole("button", { name: "移除书籍", exact: true }).click();
-  return dialog;
+  await backToLibrary(page);
+  return askToRemove(page, title);
 }
 export const cancelDialog = (page: Page) =>
   page
     .getByRole("dialog")
     .getByRole("button", { name: "取消", exact: true })
     .click();
-export const openFromShelf = (page: Page, title: string) =>
-  button(page, `阅读《${title}》`).click();

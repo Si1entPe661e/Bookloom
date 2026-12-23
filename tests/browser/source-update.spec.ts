@@ -23,7 +23,6 @@ import {
   saveProject,
   typeParagraph,
   undo,
-  useEditor,
 } from "./support/workflow";
 
 const raw =
@@ -32,10 +31,6 @@ const start = (page: Parameters<typeof importNovel>[0], text = raw) =>
   importNovel(page, "雨舟.txt", text);
 const texts = (p: Project) =>
   p.chapters.map((c) => c.blocks.map((b) => b.text));
-
-test.beforeEach(async ({ page }) => {
-  await useEditor(page);
-});
 
 test("source comparison preserves an unblurred edit, archives each original and supports undo and recovery", async ({
   page,

@@ -40,8 +40,13 @@ export default function Dialog({
     >
       <header className="dialog-header">
         <h2 id={titleId}>{title}</h2>
-        <button className="icon-button" aria-label="关闭" onClick={onClose}>
-          <X size={16} />
+        <button
+          type="button"
+          className="icon-button circular"
+          aria-label="关闭"
+          onClick={onClose}
+        >
+          <X size={15} />
         </button>
       </header>
       {children}

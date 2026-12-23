@@ -36,7 +36,7 @@ test("the chosen reading size, weight and font reach the book page and survive r
     root: defaultReaderSettings.fontSize,
     weight: defaultReaderSettings.fontWeight,
   });
-  await changeReaderSettings(page, { weight: 700, overrideFont: true });
+  await changeReaderSettings(page, { weight: 700, font: "wenkai" });
   expect(await readerSettings(page)).toMatchObject({
     fontWeight: 700,
     overrideFont: true,

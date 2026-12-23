@@ -2,9 +2,11 @@ import { z } from "zod";
 import type { Project } from "./model";
 
 export const readerSettingsSchema = z.object({
-  typographyVersion: z.literal(2).default(2),
+  typographyVersion: z.literal(3).default(3),
+  // "auto" keeps the page the book was made with, and turns dark with the app.
   theme: z
     .enum([
+      "auto",
       "light",
       "gray",
       "sepia",
@@ -17,7 +19,7 @@ export const readerSettingsSchema = z.object({
       "nord",
       "contrast",
     ])
-    .default("light"),
+    .default("auto"),
   font: z.enum(["wenkai", "serif", "sans", "kai"]).default("wenkai"),
   fontSize: z.number().min(14).max(36).default(22),
   fontWeight: z.number().int().min(100).max(900).default(400),
@@ -163,7 +165,17 @@ export const readerThemes = {
     dark: true,
   },
 } as const;
-export type ReaderTheme = (typeof readerThemes)[keyof typeof readerThemes];
+export type ReaderTheme = {
+  name: string;
+  paper: string;
+  ink: string;
+  panel: string;
+  line: string;
+  muted: string;
+  active: string;
+  primary: string;
+  dark: boolean;
+};
 export const readerFonts = {
   wenkai: {
     name: "霞鹜文楷屏幕版",
@@ -274,33 +286,59 @@ export const readingStateSchema = z.object({
   legacy: legacySchema.optional(),
 });
 export type ReadingState = z.infer<typeof readingStateSchema>;
+// Settings saved by earlier versions, brought up to the current one step by step.
+function upgradeSettings(old: Record<string, unknown>) {
+  let next = old;
+  if (next.typographyVersion === undefined) {
+    // Update the previous factory typography once; preserve deliberate font,
+    // size, theme, and layout choices on all subsequent launches.
+    const factory =
+      next.font === "serif" &&
+      (next.fontSize ?? 20) === 20 &&
+      (next.lineHeight ?? 1.9) === 1.9 &&
+      (next.paragraphGap ?? 0.7) === 0.7;
+    next = {
+      ...next,
+      typographyVersion: 2,
+      ...(factory && {
+        font: "wenkai",
+        fontSize: 22,
+        lineHeight: 1.6,
+        paragraphGap: 1,
+      }),
+    };
+  }
+  if (next.typographyVersion === 2) {
+    // Books now show their own fonts and spacing until the reader picks others,
+    // so choices that were already made have to be marked as such.
+    const d = defaultReaderSettings;
+    const chose = (key: keyof ReaderSettings) =>
+      next[key] !== undefined && next[key] !== d[key];
+    next = {
+      ...next,
+      typographyVersion: 3,
+      theme: next.theme === "light" ? "auto" : next.theme,
+      overrideFont: !!next.overrideFont || chose("font"),
+      overrideLayout:
+        !!next.overrideLayout ||
+        chose("lineHeight") ||
+        chose("paragraphGap") ||
+        chose("indent") ||
+        chose("justify"),
+    };
+  }
+  return next;
+}
 export function readSettings(): ReaderSettings {
   try {
     const stored: unknown = JSON.parse(
       localStorage.getItem("bookloom-reader-settings") || "{}",
     );
-    if (stored && typeof stored === "object" && !Array.isArray(stored)) {
-      const old = stored as Record<string, unknown>;
-      // Update the previous factory typography once; preserve deliberate font,
-      // size, theme, and layout choices on all subsequent launches.
-      if (
-        old.typographyVersion === undefined &&
-        old.font === "serif" &&
-        (old.fontSize ?? 20) === 20 &&
-        (old.lineHeight ?? 1.9) === 1.9 &&
-        (old.paragraphGap ?? 0.7) === 0.7
-      ) {
-        return readerSettingsSchema.parse({
-          ...old,
-          typographyVersion: 2,
-          font: "wenkai",
-          fontSize: 22,
-          lineHeight: 1.6,
-          paragraphGap: 1,
-        });
-      }
-    }
-    return readerSettingsSchema.parse(stored);
+    const settings =
+      stored && typeof stored === "object" && !Array.isArray(stored)
+        ? upgradeSettings(stored as Record<string, unknown>)
+        : stored;
+    return readerSettingsSchema.parse(settings);
   } catch {
     return { ...defaultReaderSettings };
   }

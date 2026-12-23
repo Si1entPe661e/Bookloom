@@ -11,7 +11,7 @@ export const typographySchema = z
 
 export const designSchema = z
   .object({
-    fontFamily: z.enum(["serif", "sans"]),
+    fontFamily: z.enum(["serif", "sans", "kai", "fangsong"]),
     paper: z.string().regex(/^#[0-9a-fA-F]{6}$/),
     ink: z.string().regex(/^#[0-9a-fA-F]{6}$/),
     accent: z.string().regex(/^#[0-9a-fA-F]{6}$/),
@@ -50,5 +50,6 @@ export const stylePackSchema = z
   })
   .strict();
 
+export type BookTypography = z.infer<typeof typographySchema>;
 export type BookDesign = z.infer<typeof designSchema>;
 export type StylePack = z.infer<typeof stylePackSchema>;

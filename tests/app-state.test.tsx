@@ -3,10 +3,12 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import App from "../src/App";
+import type { App as AppState } from "../src/app/useApp";
 import { importNovel } from "../src/core/import";
 import { openLibraryBook, saveLibraryBook } from "../src/core/library";
 import type { Workspace } from "../src/core/model";
 import { loadDraft, saveDraft } from "../src/core/project";
+import { changeTypography } from "../src/core/presets";
 import { runCreation } from "../src/platform/creation";
 import { templates } from "../src/core/templates";
 
@@ -19,6 +21,7 @@ vi.mock("../src/core/project", async (original) => ({
 vi.mock("../src/core/library", () => ({
   saveLibraryBook: vi.fn().mockResolvedValue(undefined),
   openLibraryBook: vi.fn(),
+  loadShelf: vi.fn().mockResolvedValue([]),
 }));
 vi.mock("../src/platform/creation", () => ({ runCreation: vi.fn() }));
 type CloseHandler = (event: { preventDefault(): void }) => Promise<void>;
@@ -32,44 +35,90 @@ vi.mock("@tauri-apps/api/core", async (original) => ({
 }));
 vi.mock("@tauri-apps/api/window", () => ({
   getCurrentWindow: () => ({
+    isFullscreen: async () => false,
+    onResized: async () => () => {},
     onCloseRequested: async (handler: CloseHandler) => {
       desktopWindow.closeHandlers.add(handler);
       return () => desktopWindow.closeHandlers.delete(handler);
     },
   }),
 }));
-// Child surfaces are replaced by their prop contracts so these tests cover
-// App state only.
-vi.mock("../src/components/Creation", () => ({
-  default: (props: {
-    workspace: Workspace;
-    progress: string;
-    onRun: (options: unknown) => void;
-    onAccount: () => void;
-    onLibrary: () => void;
-  }) => (
-    <div>
-      <p data-testid="progress">{props.progress}</p>
-      <p data-testid="template">{props.workspace.project.templateId}</p>
-      <p data-testid="request-limit">
-        {props.workspace.project.production.requestLimit}
-      </p>
-      <button
-        onClick={() =>
-          props.onRun({
-            readingModel: "fixture",
-            imageModel: "fixture",
-            reviewModel: "fixture",
-            boundaries: [],
-            kind: "scene",
-          })
-        }
-      >
-        stub-run
-      </button>
-      <button onClick={props.onAccount}>stub-account</button>
-      <button onClick={props.onLibrary}>stub-library</button>
-    </div>
+// Child surfaces are replaced by stand-ins that call the app the way they do,
+// so these tests cover App state only. Book pages are drawn by foliate-js,
+// which jsdom cannot render; the stand-in shows the chapter's text. Editing
+// uses the real paragraph fields.
+vi.mock("../src/book/BookWindow", async () => {
+  const { default: TextEditor } = await import("../src/book/TextEditor");
+  return {
+    default: ({ app, workspace }: { app: AppState; workspace: Workspace }) => (
+      <div>
+        <p data-testid="mode">{app.mode}</p>
+        <p data-testid="progress">{app.progress}</p>
+        <p data-testid="template">{workspace.project.templateId}</p>
+        <p data-testid="line-height">
+          {workspace.project.typography.lineHeight}
+        </p>
+        <p data-testid="request-limit">
+          {workspace.project.production.requestLimit}
+        </p>
+        <p data-testid="text">
+          {workspace.project.chapters
+            .find((c) => c.id === app.chapterId)
+            ?.blocks.map((b) => b.text)
+            .join("")}
+        </p>
+        {(["read", "design", "text"] as const).map((mode) => (
+          <button key={mode} onClick={() => app.setMode(mode)}>
+            {`stub-${mode}`}
+          </button>
+        ))}
+        {templates.map((t) => (
+          <button
+            key={t.id}
+            onClick={() =>
+              app.applyProject((project) => ({ ...project, templateId: t.id }))
+            }
+          >
+            {`stub-template-${t.id}`}
+          </button>
+        ))}
+        {[2, 2.1, 2.2].map((lineHeight) => (
+          <button
+            key={lineHeight}
+            onClick={() =>
+              app.adjust("lineHeight", (project) =>
+                changeTypography(project, { lineHeight }),
+              )
+            }
+          >
+            {`stub-line-height-${lineHeight}`}
+          </button>
+        ))}
+        <button
+          onClick={() =>
+            void app.createIllustrations({
+              readingModel: "fixture",
+              imageModel: "fixture",
+              reviewModel: "fixture",
+              boundaries: [],
+              kind: "scene",
+            } as never)
+          }
+        >
+          stub-run
+        </button>
+        <button onClick={() => app.setModal("account")}>stub-account</button>
+        <button onClick={() => app.setSurface("shelf")}>stub-shelf</button>
+        {app.mode === "text" && (
+          <TextEditor app={app} project={workspace.project} view="edit" />
+        )}
+      </div>
+    ),
+  };
+});
+vi.mock("../src/shelf/Shelf", () => ({
+  default: ({ app }: { app: AppState }) => (
+    <button onClick={() => void app.openBook("other-book")}>stub-open</button>
   ),
 }));
 vi.mock("../src/components/AccountDialog", () => ({
@@ -93,38 +142,6 @@ vi.mock("../src/components/AccountDialog", () => ({
     </button>
   ),
 }));
-vi.mock("../src/components/reader/Library", () => ({
-  default: (props: { onOpen: (id: string) => void }) => (
-    <button onClick={() => props.onOpen("other-book")}>stub-open</button>
-  ),
-}));
-vi.mock("../src/components/reader/Reader", () => ({
-  default: (props: {
-    workspace: Workspace;
-    initialChapterId: string;
-    onStudio: (id: string) => void;
-  }) => (
-    <div>
-      <p data-testid="template">{props.workspace.project.templateId}</p>
-      <button onClick={() => props.onStudio(props.initialChapterId)}>
-        stub-studio
-      </button>
-    </div>
-  ),
-}));
-// The book preview opens EPUBs with foliate-js, which jsdom cannot render;
-// the stand-in shows the chapter's text.
-vi.mock("../src/components/BookPreview", () => ({
-  default: (props: { workspace: Workspace; chapterId: string }) => (
-    <p data-testid="preview">
-      {props.workspace.project.chapters
-        .find((c) => c.id === props.chapterId)
-        ?.blocks.map((b) => b.text)
-        .join("")}
-    </p>
-  ),
-}));
-
 const book = (name: string, text: string) =>
   importNovel(name, new TextEncoder().encode(text));
 const draft = () =>
@@ -162,25 +179,20 @@ afterEach(async () => {
   else Reflect.deleteProperty(HTMLElement.prototype, "scrollTo");
 });
 
-async function render(surface: "studio" | "library", editor = true) {
-  localStorage.setItem("bookloom-surface", surface);
-  if (editor) localStorage.setItem("bookloom-creation-editor", "true");
+async function render(mode: "read" | "design" | "text") {
+  localStorage.setItem("bookloom-surface", "book");
+  localStorage.setItem("bookloom-mode", mode);
+  await start();
+}
+async function start() {
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
   await act(async () => root!.render(<App />));
 }
-// The studio controls these tests use, found by their accessible names. A
-// copy change touches only this table.
-const studio = {
-  inspector: "显示设置",
-  read: "开始阅读",
-  editing: "正文编辑",
-};
 const button = (name: string) =>
   [...container.querySelectorAll("button")].find(
-    (node) =>
-      node.textContent === name || node.getAttribute("aria-label") === name,
+    (node) => node.textContent === name,
   )!;
 const click = (name: string) => act(async () => button(name).click());
 const testId = (id: string) =>
@@ -199,15 +211,6 @@ async function settle(check: () => void) {
     }
   }
 }
-// Template buttons are found by the template data the studio renders from.
-const templateButton = (id: string) =>
-  [...container.querySelectorAll("button")].find((node) =>
-    node.textContent?.includes(templates.find((t) => t.id === id)!.name),
-  )!;
-const pressedTemplate = () =>
-  templates.find(
-    (t) => templateButton(t.id)?.getAttribute("aria-pressed") === "true",
-  )?.id;
 // The paragraph editor showing a paragraph of the fixture book.
 const paragraphEditor = (text: string) =>
   [...container.querySelectorAll("textarea")].find((t) => t.value === text)!;
@@ -233,32 +236,28 @@ const undoKey = (init: KeyboardEventInit = {}) =>
 const lastSaved = (save: typeof saveDraft | typeof saveLibraryBook) =>
   vi.mocked(save).mock.calls.at(-1)?.[0];
 
-it("undoes with ⌘Z only in the studio, without Shift and with no dialog open", async () => {
+it("undoes with ⌘Z outside reading, without Shift and with no dialog open", async () => {
   const workspace = await draft();
   const original = workspace.project.templateId;
   const chosen = templates.find((t) => t.id !== original)!.id;
   vi.mocked(loadDraft).mockResolvedValue(workspace);
-  await render("studio");
-  await click(studio.inspector);
-  expect(pressedTemplate()).toBe(original);
-  await act(async () => templateButton(chosen).click());
-  expect(pressedTemplate()).toBe(chosen);
+  await render("design");
+  await click(`stub-template-${chosen}`);
   await settle(() =>
     expect(lastSaved(saveDraft)?.project.templateId).toBe(chosen),
   );
   await undoKey({ shiftKey: true });
-  expect(pressedTemplate()).toBe(chosen);
+  expect(testId("template")).toBe(chosen);
   const dialog = document.createElement("dialog");
   dialog.setAttribute("open", "");
   document.body.append(dialog);
   await undoKey();
-  expect(pressedTemplate()).toBe(chosen);
+  expect(testId("template")).toBe(chosen);
   dialog.remove();
-  await click(studio.read);
+  await click("stub-read");
   await undoKey();
   expect(testId("template")).toBe(chosen);
-  await click("stub-studio");
-  expect(testId("template")).toBe(chosen);
+  await click("stub-design");
   await undoKey();
   expect(testId("template")).toBe(original);
   await settle(() =>
@@ -266,13 +265,69 @@ it("undoes with ⌘Z only in the studio, without Shift and with no dialog open",
   );
 });
 
+it("undoes a dragged slider in one step", async () => {
+  const workspace = await draft();
+  const before = workspace.project.typography.lineHeight;
+  const revisions = workspace.project.revisions?.length;
+  vi.mocked(loadDraft).mockResolvedValue(workspace);
+  await render("design");
+  for (const value of [2, 2.1, 2.2]) await click(`stub-line-height-${value}`);
+  expect(testId("line-height")).toBe("2.2");
+  await settle(() =>
+    expect(lastSaved(saveDraft)?.project.typography.lineHeight).toBe(2.2),
+  );
+  if (revisions !== undefined)
+    expect(lastSaved(saveDraft)?.project.revisions).toHaveLength(revisions + 1);
+  await undoKey();
+  expect(testId("line-height")).toBe(String(before));
+});
+
+it("opens a book for reading, also when another one was left in the editor", async () => {
+  vi.mocked(loadDraft).mockResolvedValue(await draft());
+  vi.mocked(openLibraryBook).mockResolvedValue(
+    await book("灯塔.txt", "第一章 开端\n灯塔亮了。"),
+  );
+  await render("text");
+  expect(testId("mode")).toBe("text");
+  await click("stub-shelf");
+  await click("stub-open");
+  await settle(() => expect(testId("text")).toBe("灯塔亮了。"));
+  expect(testId("mode")).toBe("read");
+});
+
+it("reopens at the place earlier versions left", async () => {
+  vi.mocked(loadDraft).mockResolvedValue(await draft());
+  for (const [stored, mode] of [
+    [{ "bookloom-surface": "reader" }, "read"],
+    [{ "bookloom-surface": "studio" }, "design"],
+    [
+      {
+        "bookloom-surface": "studio",
+        "bookloom-creation-tab": "illustrations",
+      },
+      "pictures",
+    ],
+    [
+      { "bookloom-surface": "studio", "bookloom-creation-editor": "true" },
+      "text",
+    ],
+  ] as const) {
+    localStorage.clear();
+    for (const [key, value] of Object.entries(stored))
+      localStorage.setItem(key, value);
+    await start();
+    expect(testId("mode")).toBe(mode);
+    await act(async () => root?.unmount());
+    container.remove();
+  }
+});
+
 it("saves a paragraph still being edited when the page is hidden", async () => {
   const workspace = await draft();
   const paragraph = workspace.project.chapters[0].blocks[0];
   const edited = `${paragraph.text}后来换了衣服。`;
   vi.mocked(loadDraft).mockResolvedValue(workspace);
-  await render("studio");
-  await click(studio.editing);
+  await render("text");
   const editor = paragraphEditor(paragraph.text);
   editor.focus();
   await type(editor, edited);
@@ -294,8 +349,7 @@ it("saves a paragraph still being edited before the desktop window closes", asyn
   const paragraph = workspace.project.chapters[0].blocks[0];
   const edited = `${paragraph.text}后来换了衣服。`;
   vi.mocked(loadDraft).mockResolvedValue(workspace);
-  await render("studio");
-  await click(studio.editing);
+  await render("text");
   const editor = paragraphEditor(paragraph.text);
   editor.focus();
   await type(editor, edited);
@@ -332,7 +386,7 @@ it("keeps a book opened during startup when the earlier draft finishes loading",
   let finish!: (value: Workspace) => void;
   vi.mocked(loadDraft).mockReturnValue(new Promise((done) => (finish = done)));
   vi.mocked(openLibraryBook).mockRejectedValue(new Error("unavailable"));
-  await render("studio");
+  await render("read");
   const file = new File([new TextEncoder().encode(dropped)], "灯塔.txt");
   const drop = new Event("drop", { bubbles: true, cancelable: true });
   Object.defineProperty(drop, "dataTransfer", { value: { files: [file] } });
@@ -340,7 +394,7 @@ it("keeps a book opened during startup when the earlier draft finishes loading",
     container.firstElementChild!.dispatchEvent(drop);
   });
   const shown = expected![0].join("");
-  await settle(() => expect(testId("preview")).toBe(shown));
+  await settle(() => expect(testId("text")).toBe(shown));
   await act(async () => finish(earlier));
   // The earlier draft is kept in the library, but the opened book stays active.
   await settle(() =>
@@ -352,7 +406,7 @@ it("keeps a book opened during startup when the earlier draft finishes loading",
       .mocked(saveDraft)
       .mock.calls.some(([w]) => w.project.id === earlier.project.id),
   ).toBe(false);
-  expect(testId("preview")).toBe(shown);
+  expect(testId("text")).toBe(shown);
 });
 
 it("clears creation progress when another book is opened", async () => {
@@ -365,15 +419,14 @@ it("clears creation progress when another book is opened", async () => {
     hooks.progress(progress);
     return { inserted: 0, requests: 0 };
   });
-  await render("studio", false);
+  await render("design");
   await click("stub-account");
   await click("stub-connect");
   await click("stub-run");
   await settle(() => expect(testId("progress")).toBe(progress));
-  await click("stub-library");
+  await click("stub-shelf");
   await click("stub-open");
-  await settle(() => expect(button("stub-studio")).toBeDefined());
-  await click("stub-studio");
+  await settle(() => expect(testId("text")).toBe("灯塔亮了。"));
   expect(testId("progress")).toBe("");
 });
 
@@ -382,7 +435,7 @@ it("keeps the book request limit when a creation run asks for more", async () =>
   const limit = workspace.project.production.requestLimit;
   vi.mocked(loadDraft).mockResolvedValue(workspace);
   vi.mocked(runCreation).mockResolvedValue({ inserted: 0, requests: 0 });
-  await render("studio", false);
+  await render("design");
   await click("stub-account");
   await click("stub-connect");
   await click("stub-run");
@@ -394,12 +447,9 @@ it("keeps the book request limit when a creation run asks for more", async () =>
 
 it("starts when browser storage is unavailable", async () => {
   vi.mocked(loadDraft).mockResolvedValue(undefined);
-  container = document.createElement("div");
-  document.body.append(container);
-  root = createRoot(container);
   vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
     throw new DOMException("Storage is disabled", "SecurityError");
   });
-  await act(async () => root!.render(<App />));
+  await start();
   expect(button("stub-open")).toBeDefined();
 });

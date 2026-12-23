@@ -14,20 +14,21 @@ vi.mock("../src/core/project", async (original) => ({
 
 vi.mock("../src/core/library", () => ({
   saveLibraryBook: vi.fn().mockResolvedValue(undefined),
+  loadShelf: vi.fn().mockResolvedValue([]),
 }));
 
 afterEach(() => vi.restoreAllMocks());
 
-// The view and inspector controls, found by their accessible names.
+// The controls that change the view alone, found by their accessible names.
 const controls = {
-  original: "原文对照",
-  showInspector: "显示设置",
-  closeInspector: "关闭设置",
+  original: "对照原文",
+  hideChapters: "收起侧栏",
+  showChapters: "展开侧栏",
 };
 
-it("keeps chapter word counts when only the view or inspector changes", async () => {
-  localStorage.setItem("bookloom-surface", "studio");
-  localStorage.setItem("bookloom-creation-editor", "true");
+it("keeps chapter word counts when only the view changes", async () => {
+  localStorage.setItem("bookloom-surface", "book");
+  localStorage.setItem("bookloom-mode", "text");
   // Chapters differ in length so each count can be matched to its chapter.
   const text = Array.from(
     { length: 30 },
@@ -63,8 +64,8 @@ it("keeps chapter word counts when only the view or inspector changes", async ()
     )!;
   // Each chapter's entry in the chapter list, found by its title.
   const chapterEntry = (title: string) =>
-    [...container.querySelectorAll("button")].find(
-      (node) => node.querySelector("strong")?.textContent === title,
+    [...container.querySelectorAll("nav button")].find(
+      (node) => node.querySelector("span")?.textContent === title,
     );
   const expectCounts = () => {
     for (const chapter of chapters)
@@ -78,15 +79,16 @@ it("keeps chapter word counts when only the view or inspector changes", async ()
     expect(count).toHaveBeenCalled();
     count.mockClear();
     await act(async () => button(controls.original).click());
-    await act(async () => button(controls.showInspector)?.click());
-    await act(async () => button(controls.closeInspector).click());
     expect(count).not.toHaveBeenCalled();
+    expectCounts();
+    await act(async () => button(controls.hideChapters).click());
+    await act(async () => button(controls.showChapters).click());
     expectCounts();
   } finally {
     await act(async () => root.unmount());
     container.remove();
     localStorage.removeItem("bookloom-surface");
-    localStorage.removeItem("bookloom-creation-editor");
+    localStorage.removeItem("bookloom-mode");
     localStorage.removeItem("bookloom-active-book");
     if (scrollTo)
       Object.defineProperty(HTMLElement.prototype, "scrollTo", scrollTo);

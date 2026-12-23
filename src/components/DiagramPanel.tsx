@@ -61,7 +61,7 @@ function BookGraphEdge({ id, data, selected }: EdgeProps<BookEdge>) {
         id={id}
         path={g.path}
         style={{
-          stroke: selected ? "var(--accent)" : "var(--diagram-accent)",
+          stroke: selected ? "var(--accent-bg-color)" : "var(--diagram-accent)",
           strokeWidth: selected ? 3 : 2,
           strokeDasharray: g.basis ? undefined : "7 5",
         }}
@@ -287,7 +287,7 @@ export default function DiagramPanel({
       {!d ? (
         <div className="analysis-empty">
           <p>新建地图或人物关系图。</p>
-          <p className="muted">从已确认设定选择名称和连线依据。</p>
+          <p className="muted">名称和连线都从已确认的设定里选。</p>
         </div>
       ) : (
         <>
@@ -411,7 +411,7 @@ export default function DiagramPanel({
                       )
                     }
                   >
-                    清空图中旧依据
+                    清空旧的原文引用
                   </button>
                 </div>
               )}
@@ -535,9 +535,9 @@ export default function DiagramPanel({
                   </select>
                 </label>
                 <label className="field-label">
-                  依据
+                  出处
                   <select
-                    aria-label="连线依据"
+                    aria-label="连线出处"
                     value={edgeFact}
                     onChange={(e) => {
                       setEdgeFact(e.target.value);
@@ -548,7 +548,7 @@ export default function DiagramPanel({
                       );
                     }}
                   >
-                    <option value="">无原文依据（虚线）</option>
+                    <option value="">原文没有写（虚线）</option>
                     {connectionFacts.map((f) => (
                       <option key={f.id} value={f.id}>
                         {f.value.slice(0, 60)}
@@ -617,7 +617,7 @@ export default function DiagramPanel({
                       “{e.quote}”
                     </button>
                   ))}
-                  {edge && !edge.basis && <p className="muted">无原文依据</p>}
+                  {edge && !edge.basis && <p className="muted">原文没有写到</p>}
                   <button
                     className="quiet-button"
                     onClick={() =>

@@ -1,8 +1,5 @@
 import { expect, type Page } from "@playwright/test";
-import JSZip from "jszip";
 import { readFile } from "node:fs/promises";
-import type { Project } from "../../../src/core/model";
-import { downloadedEpub } from "./state";
 import { openSettings } from "./plans";
 
 export const openDiagrams = (page: Page) => openSettings(page, "diagrams");
@@ -44,7 +41,7 @@ export async function addEdge(
     await page.locator("summary").filter({ hasText: "添加连线" }).click();
   await from.selectOption(edge.source);
   await page.getByLabel("连线终点").selectOption(edge.target);
-  await page.getByLabel("连线依据").selectOption(edge.factId || "");
+  await page.getByLabel("连线出处").selectOption(edge.factId || "");
   if (edge.label) await page.getByLabel("连线文字").fill(edge.label);
   await page.getByLabel("连线方向").selectOption(edge.direction || "none");
   await page.getByRole("button", { name: "添加连线", exact: true }).click();
@@ -112,51 +109,8 @@ export const mapNotice = (page: Page) =>
   page.getByText("示意图，不代表实际方位", { exact: true });
 
 export const clearStaleBasis = (page: Page) =>
-  page.getByRole("button", { name: "清空图中旧依据", exact: true }).click();
+  page.getByRole("button", { name: "清空旧的原文引用", exact: true }).click();
 
-// Replaces the text of a paragraph in the editor's text view.
-export async function editParagraph(page: Page, index: number, text: string) {
-  await page.getByRole("button", { name: "正文编辑", exact: true }).click();
-  const box = page.getByRole("textbox", {
-    name: `第 ${index + 1} 段`,
-    exact: true,
-  });
-  await box.fill(text);
-  // The edit is kept when the paragraph loses focus.
-  await box.blur();
-}
-
-export const openPreview = (page: Page) =>
-  page.getByRole("button", { name: "阅读预览", exact: true }).click();
-
-// Saves the project file and reads it back.
-export async function saveProjectFile(page: Page) {
-  const download = page.waitForEvent("download");
-  await page.getByRole("button", { name: "保存项目", exact: true }).click();
-  const zip = await JSZip.loadAsync(
-    await readFile((await (await download).path())!),
-  );
-  const project = JSON.parse(
-    await zip.file("project.json")!.async("string"),
-  ) as Project;
-  return { project, zip };
-}
-
-// Exports chapters from the first through `last` and reads the EPUB.
-export async function exportEpub(page: Page, last: number) {
-  await page.getByRole("button", { name: "导出 EPUB", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "导出 EPUB", exact: true });
-  await dialog.getByRole("radio", { name: "指定章节" }).check();
-  await dialog
-    .getByRole("combobox", { name: "结束章节" })
-    .selectOption(String(last));
-  const accept = dialog.getByRole("checkbox");
-  if (await accept.isVisible()) await accept.check();
-  const download = page.waitForEvent("download");
-  await dialog.getByRole("button", { name: "导出 EPUB", exact: true }).click();
-  return downloadedEpub(await download);
-}
-
-// Everything the editor's main area shows.
+// Everything the window's main area shows.
 export const workspaceText = async (page: Page) =>
   (await page.getByRole("main").textContent()) || "";

@@ -10,7 +10,10 @@ declare module "foliate-js/epubcfi.js" {
 }
 
 declare module "foliate-js/overlayer.js" {
-  type Draw = (rects: DOMRectList, options?: Record<string, unknown>) => SVGElement;
+  type Draw = (
+    rects: DOMRectList,
+    options?: Record<string, unknown>,
+  ) => SVGElement;
   export class Overlayer {
     static highlight: Draw;
     static underline: Draw;
@@ -54,8 +57,13 @@ interface FoliateBook {
   sections: FoliateSection[];
   dir?: string;
   getCover?(): Promise<Blob | null>;
-  resolveHref(href: string): { index: number; anchor: (doc: Document) => unknown } | null;
-  resolveCFI?(cfi: string): { index: number; anchor: (doc: Document) => Range | null };
+  resolveHref(
+    href: string,
+  ): { index: number; anchor: (doc: Document) => unknown } | null;
+  resolveCFI?(cfi: string): {
+    index: number;
+    anchor: (doc: Document) => Range | null;
+  };
   destroy?(): void;
 }
 interface FoliateRelocate {
@@ -81,7 +89,10 @@ interface FoliateView extends HTMLElement {
   lastLocation?: FoliateRelocate;
   open(book: FoliateBook | File): Promise<void>;
   close(): void;
-  init(options: { lastLocation?: string; showTextStart?: boolean }): Promise<void>;
+  init(options: {
+    lastLocation?: string;
+    showTextStart?: boolean;
+  }): Promise<void>;
   goTo(target: string | number): Promise<unknown>;
   goToFraction(fraction: number): Promise<void>;
   next(): Promise<void>;
@@ -89,16 +100,29 @@ interface FoliateView extends HTMLElement {
   goLeft(): Promise<void>;
   goRight(): Promise<void>;
   getCFI(index: number, range?: Range): string;
-  resolveCFI(cfi: string): { index: number; anchor: (doc: Document) => Range | null };
-  addAnnotation(annotation: { value: string } & Record<string, unknown>, remove?: boolean): Promise<unknown>;
+  resolveCFI(cfi: string): {
+    index: number;
+    anchor: (doc: Document) => Range | null;
+  };
+  addAnnotation(
+    annotation: { value: string } & Record<string, unknown>,
+    remove?: boolean,
+  ): Promise<unknown>;
   deleteAnnotation(annotation: { value: string }): Promise<unknown>;
-  search(options: { query: string; matchCase?: boolean; matchWholeWords?: boolean }): AsyncGenerator<
+  search(options: {
+    query: string;
+    matchCase?: boolean;
+    matchWholeWords?: boolean;
+  }): AsyncGenerator<
     | "done"
     | { progress: number }
     | {
         index: number;
         label: string;
-        subitems: { cfi: string; excerpt: { pre: string; match: string; post: string } }[];
+        subitems: {
+          cfi: string;
+          excerpt: { pre: string; match: string; post: string };
+        }[];
       }
   >;
   clearSearch(): void;

@@ -18,6 +18,6 @@ export default defineConfig({
   clearScreen: false,
   server: { port: 1420, strictPort: true },
   envPrefix: ["VITE_", "TAURI_ENV_"],
-  build: { target: ["es2022", "chrome105", "safari15"] },
+  build: { target: ["es2022", "chrome111", "safari16.4"] },
   test: { environment: "jsdom", include: ["tests/**/*.test.{ts,tsx}"] },
 });

@@ -13,13 +13,15 @@ import {
   atChapter,
   backToLibrary,
   bookmarkedHere,
+  chapterShown,
+  chaptersInView,
+  onPage,
   changeReaderSettings,
   closeFootnote,
   contentsGroups,
   controlsShown,
   deleteHighlight,
   drawnHighlights,
-  editInStudio,
   editNote,
   exportNotes,
   focusReading,
@@ -44,12 +46,12 @@ import {
   sidebarAuthor,
   sidebarCover,
   sidebarShown,
-  startReading,
-  toShelf,
   toggleBookmark,
+  toggleSidebar,
   turnPage,
 } from "./support/reader";
 import { draft, library, savedDraft } from "./support/state";
+import { fitsWindow, openSidebar, showMode } from "./support/window";
 import { chooseTemplate, typeParagraph } from "./support/workflow";
 
 const longText = [
@@ -92,7 +94,11 @@ async function settledPlace(page: Page) {
       { intervals: [500] },
     )
     .toBe(true);
-  return JSON.parse(last) as { chapterId: string; fraction: number };
+  return JSON.parse(last) as {
+    chapterId: string;
+    cfi: string;
+    fraction: number;
+  };
 }
 const chapterOf = async (page: Page, id: string) =>
   (await draft(page))!.chapters.find((c) => c.id === id)?.title;
@@ -122,6 +128,7 @@ test("an imported EPUB is shown as published: its stylesheet, images, cover, aut
   expect(
     await frame.locator("p.lead").evaluate((p) => getComputedStyle(p).color),
   ).toBe(styledEpubColors.lead);
+  await openSidebar(page);
   await expect(sidebarAuthor(page, book.author)).toBeVisible();
   await expect(sidebarCover(page, book.title)).toBeVisible();
   // The volume holds its chapters in the contents.
@@ -316,10 +323,11 @@ test("a highlight made on the published EPUB is found again after Bookloom style
   await expect
     .poll(async () => (await stateOf(page)).annotations[0]?.edition)
     .toBe("source");
-  // Another template makes the reader show the book Bookloom makes.
-  await editInStudio(page);
+  // Another template makes the pages those of the book Bookloom makes.
   await chooseTemplate(page, "modern");
-  await startReading(page);
+  await savedDraft(page, (p) => p.templateId === "modern");
+  await showMode(page, "read");
+  await readerReady(page);
   await expect
     .poll(async () => (await stateOf(page)).annotations)
     .toEqual([expect.objectContaining({ edition: "made", quote })]);
@@ -332,10 +340,9 @@ test("an edit immediately followed by switching books appears in the reader", as
   await importBook(page, "第一本.txt", novelText);
   await backToLibrary(page);
   await importBook(page, "第二本.txt", novelText, false);
-  await editInStudio(page);
   // The edit is still in its field when the shelf opens.
   await typeParagraph(page, 0, "立即切换也必须保留的正文。");
-  await toShelf(page);
+  await backToLibrary(page);
   await openFromShelf(page, "第一本");
   await readerReady(page);
   await backToLibrary(page);
@@ -366,21 +373,17 @@ test("removing the active book does not bring it back on reload", async ({
   expect(await shelfTitles(page)).toEqual([]);
 });
 
-test("a narrow window reads one page at a time without horizontal overflow", async ({
+test("a narrow window hands the page back after a chapter is chosen and does not overflow", async ({
   page,
 }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
+  await page.setViewportSize({ width: 720, height: 600 });
   await importBook(page, "潮汐来信.txt", longText);
   const book = await opened(page);
   await openContents(page, book.chapters[1].title);
   // Choosing a chapter hands the narrow window back to the text.
   expect(await sidebarShown(page)).toBe(false);
   await atChapter(page, book.chapters[1].title);
-  expect(
-    await page.evaluate(
-      () => document.documentElement.scrollWidth <= innerWidth,
-    ),
-  ).toBe(true);
+  expect(await fitsWindow(page)).toBe(true);
 });
 
 test("paging back from a chapter reached through the contents shows the chapter before it", async ({
@@ -397,4 +400,130 @@ test("paging back from a chapter reached through the contents shows the chapter 
   await atChapter(page, book.chapters[1].title);
   // It lands on that chapter's last page, not its first.
   expect(await readerFraction(page)).toBeGreaterThan(secondStart);
+});
+
+test("bookmarks stay on their page each time the book is opened again", async ({
+  page,
+}) => {
+  await importBook(page, "海岸.txt", longText);
+  const book = await opened(page);
+  await openContents(page, book.chapters[1].title);
+  await atChapter(page, book.chapters[1].title);
+  const start = await readerFraction(page);
+  for (let i = 0; i < 2; i++) await turnPage(page, "forward");
+  await expect.poll(() => readerFraction(page)).toBeGreaterThan(start);
+  await settledPlace(page);
+  await toggleBookmark(page);
+  await expect.poll(async () => (await stateOf(page)).bookmarks.length).toBe(1);
+  const { bookmarks } = await stateOf(page);
+  for (let i = 0; i < 2; i++) {
+    await page.reload();
+    await readerReady(page);
+    await expect.poll(() => bookmarkedHere(page)).toBe(true);
+    expect((await stateOf(page)).bookmarks).toEqual(bookmarks);
+  }
+});
+
+// Chapters of growing length, so that some start in the right-hand column of a
+// spread that still shows the end of the chapter before.
+const acrossSpreads = [9, 12, 15, 18, 21]
+  .flatMap((length, i) => [
+    `第${"一二三四五"[i]}章 灯火`,
+    ...Array.from(
+      { length },
+      (_, k) =>
+        `　　第${i + 1}夜的第${k + 1}盏灯亮了。${"海风越过旧码头，带来潮水的气味。".repeat(4)}`,
+    ),
+  ])
+  .join("\n");
+// The pages settle a moment after they are laid out again.
+const reflowed = (page: Page) => page.waitForTimeout(700);
+
+test("resizing the pages keeps the place where one chapter ends and the next begins on the same spread", async ({
+  page,
+}) => {
+  test.setTimeout(60_000);
+  await importBook(page, "跨页.txt", acrossSpreads);
+  const book = await opened(page);
+  let shared = 0;
+  for (const chapter of book.chapters.slice(1)) {
+    await openContents(page, chapter.title);
+    await atChapter(page, chapter.title);
+    const place = await settledPlace(page);
+    expect(place.chapterId).toBe(chapter.id);
+    for (const reflow of [
+      () => toggleSidebar(page),
+      () => page.setViewportSize({ width: 1240, height: 920 }),
+      () => page.setViewportSize({ width: 1440, height: 920 }),
+      () => toggleSidebar(page),
+    ]) {
+      await reflow();
+      await reflowed(page);
+      if ((await chaptersInView(page)) > 1) shared++;
+      expect((await stateOf(page)).location).toMatchObject({
+        chapterId: chapter.id,
+        cfi: place.cfi,
+      });
+      expect(await onPage(page, chapter.title)).toBe(true);
+    }
+  }
+  expect(shared).toBeGreaterThan(0);
+});
+
+test("switching from reading to layout or pictures keeps the chapter and line on a spread shared by two chapters", async ({
+  page,
+}) => {
+  test.setTimeout(60_000);
+  // Reading shows two columns here, and the pages beside an inspector one.
+  await page.setViewportSize({ width: 920, height: 640 });
+  await importBook(page, "跨页.txt", acrossSpreads);
+  const book = await opened(page);
+  let shared = 0;
+  for (const [i, chapter] of book.chapters.entries()) {
+    // The first chapter is where the book opens, beside its contents page.
+    if (i) await openContents(page, chapter.title);
+    if (await sidebarShown(page)) await toggleSidebar(page);
+    await reflowed(page);
+    await atChapter(page, chapter.title);
+    const place = await settledPlace(page);
+    if ((await chaptersInView(page)) > 1) shared++;
+    for (const mode of ["pictures", "design"] as const) {
+      await showMode(page, mode);
+      await reflowed(page);
+      expect(await onPage(page, chapter.title), `${mode} ${i + 1}`).toBe(true);
+      await expect(chapterShown(page)).toHaveText(chapter.title);
+      await showMode(page, "read");
+      await reflowed(page);
+      expect(await onPage(page, chapter.title), `read ${i + 1}`).toBe(true);
+      expect((await stateOf(page)).location).toMatchObject({
+        chapterId: chapter.id,
+        cfi: place.cfi,
+      });
+    }
+  }
+  expect(shared).toBeGreaterThan(0);
+});
+
+test("a book that opens beside its contents page keeps its first line when switching to layout or pictures", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 920, height: 640 });
+  for (const [i, mode] of (["pictures", "design"] as const).entries()) {
+    if (i) await backToLibrary(page);
+    await importBook(
+      page,
+      `开卷${i + 1}.txt`,
+      [1, 2, 3, 4, 5]
+        .map(
+          (n) =>
+            `第${n}章 灯火\n　　第${n}夜的灯亮了。${"海风越过旧码头。".repeat(6)}`,
+        )
+        .join("\n"),
+    );
+    await reflowed(page);
+    expect(await chaptersInView(page)).toBe(2);
+    await showMode(page, mode);
+    await reflowed(page);
+    expect(await onPage(page, "第1夜的灯亮了"), mode).toBe(true);
+  }
 });

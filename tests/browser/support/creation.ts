@@ -1,8 +1,9 @@
 import { expect, type Page } from "@playwright/test";
 import { bookShown, previewFrames } from "../reader-helpers";
 import { calls } from "./desktop";
+import { choice, openInspector, openMenu } from "./window";
 
-// Opens a TXT or EPUB novel from the start screen; the reader shows it.
+// Opens a TXT or EPUB novel from the shelf; its pages are shown.
 export async function importNovel(
   page: Page,
   name: string,
@@ -17,7 +18,7 @@ export async function importNovel(
   await bookShown(page);
 }
 
-// Opens a saved .bookloom project from the start screen.
+// Opens a saved .bookloom project from the shelf.
 export async function openProjectFile(page: Page, bytes: Uint8Array) {
   await page.goto("/");
   await page.getByLabel("选择项目文件", { exact: true }).setInputFiles({
@@ -28,42 +29,13 @@ export async function openProjectFile(page: Page, bytes: Uint8Array) {
   await bookShown(page);
 }
 
-export const openCreation = (page: Page) =>
-  page.getByRole("button", { name: "创作", exact: true }).click();
-
-const menu = (page: Page) => page.getByLabel("更多操作", { exact: true });
-async function creationMenu(page: Page, item: string) {
-  await menu(page).click();
-  await page.getByRole("button", { name: item, exact: true }).click();
-}
-
-// The full editor behind 创作, for book details, undo and novel settings.
-export async function openEditor(page: Page) {
-  await creationMenu(page, "编辑");
-  await expect(editorUndo(page)).toBeAttached();
-}
-// Back from the editor to the 创作 view.
-export const leaveEditor = (page: Page) => openCreation(page);
-
-const editorUndo = (page: Page) =>
-  page.getByRole("button", { name: "撤销上一步", exact: true });
-export const undo = (page: Page) => editorUndo(page).click();
-
-export async function setAuthor(page: Page, author: string) {
-  await page.getByRole("button", { name: "书籍", exact: true }).click();
-  await page.getByLabel("作者", { exact: true }).fill(author);
-}
-
-// Connects the ChatGPT account from whichever view is open.
+// Connects the ChatGPT account from the open book.
 export async function connectAccount(page: Page) {
   const before = (await calls(page, "codex_connect")).length;
-  const inCreation = await menu(page).isVisible();
-  if (inCreation) await menu(page).click();
-  await page.getByRole("button", { name: "账户与模型", exact: true }).click();
+  await openMenu(page, "账户与模型");
   const dialog = page.getByRole("dialog", { name: "账户与模型" });
   await dialog
-    .getByRole("button", { name: /连接 ChatGPT|刷新连接/ })
-    .first()
+    .getByRole("button", { name: /^(连接 ChatGPT|刷新连接)$/ })
     .click();
   await expect
     .poll(async () => (await calls(page, "codex_connect")).length)
@@ -71,49 +43,31 @@ export async function connectAccount(page: Page) {
   await expect(dialog.getByRole("status")).toBeVisible();
   await dialog.getByRole("button", { name: "关闭", exact: true }).click();
   await expect(dialog).toHaveCount(0);
-  if (inCreation) await menu(page).click();
 }
 
-export const creationTab = (page: Page, tab: "layout" | "illustrations") =>
-  page
-    .getByRole("tab", { name: tab === "layout" ? "排版" : "插图", exact: true })
-    .click();
-
-export const chooseChapter = (page: Page, title: string) =>
-  page
-    .getByRole("navigation", { name: "创作章节" })
-    .getByRole("button", { name: title, exact: true })
-    .click();
+export async function setRequestLimit(page: Page, limit: number) {
+  await openInspector(page, "create");
+  await page.getByText("模型与请求上限", { exact: true }).click();
+  await page.getByLabel("本书请求上限", { exact: true }).fill(String(limit));
+}
 
 // Runs one-step illustration for the current chapter and waits until the run
 // has ended. The scope control stays disabled while it runs.
 export async function generateIllustrations(page: Page) {
-  const scope = page.getByLabel("插图范围");
-  await creationTab(page, "illustrations");
+  const scope = choice(page, "插图范围", "本章");
+  await openInspector(page, "create");
   await expect(scope).toBeEnabled();
   await page.getByRole("button", { name: "生成插图", exact: true }).click();
   await expect(scope).toBeEnabled({ timeout: 20_000 });
 }
 
 // The images the run kept out of the book, each with the check's findings.
-export async function pendingImages(page: Page) {
-  const section = page.locator("details").filter({
-    has: page.getByAltText("待处理插图"),
-  });
-  await section.locator("summary").click();
-  return section;
-}
+export const pendingImages = (page: Page) =>
+  page.locator("section").filter({ has: page.getByAltText("待处理插图") });
 
-// A figure image in the 创作 preview's loaded pages that has actually decoded.
-export const previewShowsImage = (page: Page) =>
-  framesShowImage(page, previewFrames(page));
-export const readerShowsImage = (page: Page) =>
-  framesShowImage(page, page.locator("foliate-view iframe"));
-async function framesShowImage(
-  page: Page,
-  frames: ReturnType<Page["locator"]>,
-) {
-  for (const frame of await frames.all())
+// Whether a figure image in the loaded pages has actually decoded.
+export async function pagesShowImage(page: Page) {
+  for (const frame of await previewFrames(page).all())
     if (
       await frame
         .contentFrame()
@@ -126,6 +80,3 @@ async function framesShowImage(
       return true;
   return false;
 }
-
-export const openReader = (page: Page) =>
-  page.getByRole("button", { name: "阅读", exact: true }).click();

@@ -18,7 +18,8 @@ async function stored<T>(page: Page, key: string): Promise<T | undefined> {
         open.onerror = () => reject(open.error);
         open.onsuccess = () => {
           const db = open.result;
-          if (!db.objectStoreNames.contains("keyval")) return resolve(undefined);
+          if (!db.objectStoreNames.contains("keyval"))
+            return resolve(undefined);
           const request = db
             .transaction("keyval")
             .objectStore("keyval")
@@ -67,8 +68,8 @@ export const library = (page: Page) =>
   ).then((books) => books || []);
 
 // Saves a download and reads it as an EPUB.
-export async function downloadedEpub(
-  download: { path(): Promise<string | null> },
-) {
+export async function downloadedEpub(download: {
+  path(): Promise<string | null>;
+}) {
   return readEpub(await readFile((await download.path())!));
 }

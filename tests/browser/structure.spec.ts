@@ -6,12 +6,7 @@ import {
 } from "../../src/core/structure-review";
 import { calls, desktop, type ModelCall } from "./support/desktop";
 import { savedDraft } from "./support/state";
-import {
-  connectAccount,
-  importNovel,
-  openCreation,
-  openEditor,
-} from "./support/creation";
+import { connectAccount, importNovel } from "./support/creation";
 import {
   applyStructure,
   checkStructure,
@@ -59,8 +54,6 @@ test("possible headings are checked by the model and applied after confirmation"
   const imported = await savedDraft(page);
   const candidates = pendingCandidates(imported);
   expect(candidates.map((c) => c.text)).toContain(heading);
-  await openCreation(page);
-  await openEditor(page);
   await connectAccount(page);
 
   await openStructureCheck(page);

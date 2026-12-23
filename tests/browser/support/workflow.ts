@@ -4,20 +4,15 @@ import JSZip from "jszip";
 import type { Project, TemplateId } from "../../../src/core/model";
 import { templates } from "../../../src/core/templates";
 import { previewFrames, previewPage } from "../reader-helpers";
+import { appReady } from "./reader";
 import { downloadedEpub, savedDraft } from "./state";
+import { choose, openInspector, openMenu, showMode } from "./window";
 
-// The editor (制作) workspace: chapters, paragraphs, settings panel, export
-// and project files. Every name the workflow tests rely on is looked up here.
+// Working on a book: its text, style, pictures, details, export and project
+// files. Every name the workflow tests rely on is looked up here.
 
 const button = (page: Page, name: string) =>
   page.getByRole("button", { name, exact: true });
-
-// Makes the editor open instead of the reader.
-export const useEditor = (page: Page) =>
-  page.addInitScript(() => {
-    localStorage.setItem("bookloom-surface", "studio");
-    localStorage.setItem("bookloom-creation-editor", "true");
-  });
 
 export async function chooseNovelFile(
   page: Page,
@@ -36,34 +31,22 @@ export async function chooseNovelFile(
     });
 }
 
-// Imports a TXT novel into the editor and waits until its draft is saved and
-// the preview shows the first chapter. Returns the saved project.
+// Imports a TXT novel and waits until its draft is saved and its pages show the
+// first chapter. Returns the saved project.
 export async function importNovel(page: Page, name: string, text: string) {
   await page.goto("/");
-  await expect(button(page, "导入小说")).toBeEnabled();
+  await appReady(page);
   await chooseNovelFile(page, name, text);
   const project = await savedDraft(page, (p) => p.source.name === name);
   await previewPage(page, project.chapters[0].title);
   return project;
 }
 
-type View = "reading" | "editing" | "original" | "analysis";
-const viewNames: Record<View, string> = {
-  reading: "阅读预览",
-  editing: "正文编辑",
-  original: "原文对照",
-  analysis: "小说设定",
-};
-export async function showView(page: Page, view: View) {
-  const tab = button(page, viewNames[view]);
-  if ((await tab.getAttribute("aria-pressed")) !== "true") await tab.click();
-}
-
 const paragraph = (page: Page, index: number) =>
   page.getByRole("textbox", { name: `第 ${index + 1} 段`, exact: true });
 // Types into a paragraph of the open chapter without leaving the field.
 export async function typeParagraph(page: Page, index: number, text: string) {
-  await showView(page, "editing");
+  await showMode(page, "text");
   await paragraph(page, index).fill(text);
 }
 // Edits a paragraph and leaves the field, which records the edit.
@@ -72,7 +55,7 @@ export async function editParagraph(page: Page, index: number, text: string) {
   await paragraph(page, index).blur();
 }
 export async function paragraphShown(page: Page, index: number) {
-  await showView(page, "editing");
+  await showMode(page, "text");
   return paragraph(page, index).inputValue();
 }
 
@@ -89,38 +72,47 @@ export const listedChapters = (page: Page) =>
   page
     .getByRole("navigation", { name: "书籍章节" })
     .getByRole("button")
-    .locator("strong")
+    .locator("span:first-child")
     .allTextContents();
 
-export const undo = (page: Page) => button(page, "撤销上一步").click();
-
-type Panel = "design" | "media" | "book" | "history";
-const panelNames: Record<Panel, string> = {
-  design: "排版",
-  media: "插图",
-  book: "书籍",
-  history: "记录",
-};
-export async function openPanel(page: Page, panel: Panel) {
-  const show = button(page, "显示设置");
-  if (await show.isVisible()) await show.click();
-  await button(page, panelNames[panel]).click();
+// Reading has no undo; the other modes do.
+export async function undo(page: Page) {
+  if (!(await button(page, "撤销上一步").isVisible()))
+    await showMode(page, "text");
+  await button(page, "撤销上一步").click();
 }
 
 export async function chooseTemplate(page: Page, id: TemplateId) {
-  await openPanel(page, "design");
+  await openInspector(page, "style");
   await page
     .getByRole("group", { name: "阅读模板" })
-    .getByRole("button", { name: templates.find((t) => t.id === id)!.name })
+    .getByRole("button", {
+      name: templates.find((t) => t.id === id)!.name,
+      exact: true,
+    })
     .click();
 }
 
-export async function setBookTitle(page: Page, title: string) {
-  await openPanel(page, "book");
-  const field = page.getByRole("textbox", { name: "书名", exact: true });
-  await field.fill(title);
-  await field.blur();
+// Opens the book's details, does something there and closes them again.
+async function inBookInfo<T>(page: Page, action: () => Promise<T>) {
+  await openMenu(page, "书籍信息");
+  const result = await action();
+  const dialog = page.getByRole("dialog", { name: "书籍信息" });
+  await dialog.getByRole("button", { name: "关闭", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  return result;
 }
+async function fillDetail(page: Page, label: string, value: string) {
+  await inBookInfo(page, async () => {
+    const field = page.getByRole("textbox", { name: label, exact: true });
+    await field.fill(value);
+    await field.blur();
+  });
+}
+export const setBookTitle = (page: Page, title: string) =>
+  fillDetail(page, "书名", title);
+export const setAuthor = (page: Page, author: string) =>
+  fillDetail(page, "作者", author);
 
 // Exports through the export dialog, the whole book or chapters
 // `from`..`to` (indexes), accepting any export notices. Returns the EPUB.
@@ -128,10 +120,10 @@ export async function exportEpub(
   page: Page,
   range?: { from?: number; to: number },
 ) {
-  await button(page, "导出 EPUB").click();
+  await openMenu(page, "导出 EPUB…");
   const dialog = page.getByRole("dialog", { name: "导出 EPUB" });
   if (range) {
-    await dialog.getByRole("radio", { name: "指定章节" }).check();
+    await choose(page, "导出范围", "指定章节");
     await dialog
       .getByRole("combobox", { name: "起始章节" })
       .selectOption(String(range.from ?? 0));
@@ -153,77 +145,66 @@ async function zipOf(download: Download, path: string) {
 // Saves the project file; returns its path, archive and manifest.
 export async function saveProject(page: Page, path: string) {
   const download = page.waitForEvent("download");
-  await button(page, "保存项目").click();
+  await openMenu(page, "保存项目…");
   const zip = await zipOf(await download, path);
   const project = JSON.parse(
     await zip.file("project.json")!.async("string"),
   ) as Project;
   return { path, zip, project };
 }
-// Opens a project file in place of the current draft without saving it.
 export async function openProject(page: Page, path: string) {
-  await button(page, "打开项目").click();
-  await page
-    .getByRole("dialog")
-    .getByRole("button", { name: "不保存，直接打开" })
-    .click();
-  await page.getByLabel("选择项目文件").setInputFiles(path);
+  await page.getByLabel("选择项目文件", { exact: true }).setInputFiles(path);
 }
 
-// Exports one archived source version from the book panel.
+// Exports one archived source version from the book's details.
 export async function exportSourceVersion(page: Page, name: string) {
-  await openPanel(page, "book");
   const download = page.waitForEvent("download");
-  await button(page, `导出来源版本 ${name}`).click();
+  await inBookInfo(page, () => button(page, `导出来源版本 ${name}`).click());
   return readFile((await (await download).path())!, "utf8");
 }
 
 export type StyleChoice = {
-  name?: string;
   paper?: string;
   headingAlign?: "center" | "start";
   ornament?: string;
 };
-async function fillStyle(page: Page, choice: StyleChoice) {
-  const dialog = page.getByRole("dialog");
-  if (choice.name !== undefined)
-    await dialog.getByLabel("风格包名称").fill(choice.name);
-  if (choice.paper)
-    await dialog.getByLabel("风格包纸色颜色").fill(choice.paper);
-  if (choice.headingAlign)
-    await dialog.getByLabel("风格包章名对齐").selectOption(choice.headingAlign);
-  if (choice.ornament !== undefined)
-    await dialog.getByLabel("风格包章首装饰").fill(choice.ornament);
-  return dialog;
+// Changes parts of the book's style beside its pages.
+export async function adjustStyle(page: Page, change: StyleChoice) {
+  await openInspector(page, "style");
+  if (change.paper) await page.getByLabel("纸张颜色").fill(change.paper);
+  if (change.headingAlign)
+    await choose(
+      page,
+      "章名对齐",
+      change.headingAlign === "center" ? "居中" : "靠左",
+    );
+  if (change.ornament)
+    await page
+      .getByRole("group", { name: "章首装饰" })
+      .getByRole("button", { name: change.ornament, exact: true })
+      .click();
 }
-// Adjusts the book pages as a style and applies it.
-export async function adjustStyle(page: Page, choice: StyleChoice = {}) {
-  await openPanel(page, "design");
-  await button(page, "调整书页").click();
-  const dialog = await fillStyle(page, choice);
-  await dialog.getByRole("button", { name: "套用风格", exact: true }).click();
-}
-// Saves the current style as a style file; returns its archive.
-export async function saveStyle(page: Page, path: string) {
-  await openPanel(page, "design");
-  await button(page, "保存风格包").click();
+// Saves the current style as a style file, under the suggested name when none
+// is given; returns its archive.
+export async function saveStyle(page: Page, path: string, name?: string) {
+  await openInspector(page, "style");
+  await button(page, "保存…").click();
+  const dialog = page.getByRole("dialog", { name: "保存风格包" });
+  if (name) await dialog.getByLabel("风格包名称").fill(name);
   const download = page.waitForEvent("download");
-  await page
-    .getByRole("dialog")
-    .getByRole("button", { name: "保存风格包", exact: true })
-    .click();
+  await dialog.getByRole("button", { name: "保存", exact: true }).click();
   return zipOf(await download, path);
 }
-// Opens a style file, previews it and applies it.
+// Opens a style file and uses it.
 export async function applyStyleFile(page: Page, path: string) {
-  await openPanel(page, "design");
+  await openInspector(page, "style");
   await page.getByLabel("选择风格包文件").setInputFiles(path);
   await page
-    .getByRole("dialog")
-    .getByRole("button", { name: "套用风格", exact: true })
+    .getByRole("dialog", { name: "导入风格包" })
+    .getByRole("button", { name: "使用这个风格", exact: true })
     .click();
 }
-// The computed alignment of chapter headings in the loaded preview pages.
+// The computed alignment of chapter headings in the loaded pages.
 export async function previewHeadingAlign(page: Page) {
   const values: string[] = [];
   for (const frame of await previewFrames(page).all())
@@ -245,7 +226,7 @@ export async function importIllustration(
   name: string,
   bytes: Uint8Array,
 ) {
-  await openPanel(page, "media");
+  await openInspector(page, "files");
   await button(page, "导入插图").click();
   await page.getByLabel("选择图片文件").setInputFiles({
     name,
@@ -263,7 +244,7 @@ export async function describeIllustration(
     alt: string;
   },
 ) {
-  await openPanel(page, "media");
+  await openInspector(page, "files");
   await page
     .getByLabel(`图片剧情范围 ${ids.asset}`)
     .selectOption(review.knowledge);
@@ -272,11 +253,11 @@ export async function describeIllustration(
 }
 // Confirms the chapter's only illustration for use.
 export async function confirmIllustration(page: Page) {
-  await openPanel(page, "media");
+  await openInspector(page, "files");
   await button(page, "确认使用图片").click();
 }
 
-// The loaded width of the preview image with this description, 0 until it loads.
+// The loaded width of the page image with this description, 0 until it loads.
 export async function previewImageWidth(page: Page, alt: string) {
   for (const frame of await previewFrames(page).all()) {
     const widths = await frame
@@ -290,7 +271,7 @@ export async function previewImageWidth(page: Page, alt: string) {
   }
   return 0;
 }
-// Figure captions on the loaded preview pages.
+// Figure captions on the loaded pages.
 export const previewCaptions = async (page: Page) => {
   const texts: string[] = [];
   for (const frame of await previewFrames(page).all())

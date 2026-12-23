@@ -1,13 +1,22 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
-import Creation from "../src/components/Creation";
+import type { App } from "../src/app/useApp";
+import { CreatePictures } from "../src/book/PicturesInspector";
 import { importNovel } from "../src/core/import";
 import type { CreationRecord } from "../src/core/creation-schema";
+import type { Project } from "../src/core/model";
 import type { ContentPosition, ImageAsset } from "../src/core/media-schema";
-import type { CodexConnection } from "../src/platform/codex";
 import type { CreationOptions } from "../src/platform/creation";
 
+const connected = {
+  connection: {
+    accountType: "chatgpt",
+    models: [{ id: "main", name: "Main", isDefault: true, efforts: [] }],
+  },
+  running: false,
+  progress: "",
+};
 // The redo action of each waiting candidate, found by its visible label.
 const redoButtons = (container: HTMLElement) =>
   [...container.querySelectorAll("button")].filter(
@@ -76,37 +85,14 @@ it("检查未完成的候选图片点击重新生成时继续检查，不请求�
   document.body.append(container);
   const root = createRoot(container);
   const onRun = vi.fn<(options: CreationOptions) => void>();
-  const noop = () => undefined;
-  localStorage.setItem("bookloom-creation-tab", "illustrations");
   try {
     await act(async () =>
       root.render(
-        <Creation
+        <CreatePictures
+          app={{ ...connected, createIllustrations: onRun } as unknown as App}
           workspace={w}
           chapterId={chapter.id}
-          onChapter={noop}
-          connection={
-            {
-              accountType: "chatgpt",
-              models: [
-                { id: "main", name: "Main", isDefault: true, efforts: [] },
-              ],
-            } as unknown as CodexConnection
-          }
-          running={false}
-          progress=""
-          onRun={onRun}
-          onRequestLimit={noop}
-          onLayout={noop}
-          onLayoutUse={noop}
-          onPause={noop}
-          onAccount={noop}
-          onLibrary={noop}
-          onRead={noop}
-          onEdit={noop}
-          onSave={noop}
-          onExport={noop}
-          onRetry={noop}
+          picked=""
         />,
       ),
     );
@@ -156,40 +142,23 @@ it("本书请求用完后，提高上限会写入本书并继续被停下的那�
   const container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);
-  const onRun = vi.fn(),
-    onRequestLimit = vi.fn();
-  const noop = () => undefined;
-  localStorage.setItem("bookloom-creation-tab", "illustrations");
+  const onRun = vi.fn();
+  const applyProject = vi.fn<(change: (p: Project) => Project) => void>();
   try {
     await act(async () =>
       root.render(
-        <Creation
+        <CreatePictures
+          app={
+            {
+              ...connected,
+              stoppedRun: stopped,
+              createIllustrations: onRun,
+              applyProject,
+            } as unknown as App
+          }
           workspace={w}
           chapterId={chapter.id}
-          onChapter={noop}
-          connection={
-            {
-              accountType: "chatgpt",
-              models: [
-                { id: "main", name: "Main", isDefault: true, efforts: [] },
-              ],
-            } as unknown as CodexConnection
-          }
-          running={false}
-          progress=""
-          stoppedRun={stopped}
-          onRun={onRun}
-          onRequestLimit={onRequestLimit}
-          onLayout={noop}
-          onLayoutUse={noop}
-          onPause={noop}
-          onAccount={noop}
-          onLibrary={noop}
-          onRead={noop}
-          onEdit={noop}
-          onSave={noop}
-          onExport={noop}
-          onRetry={noop}
+          picked=""
         />,
       ),
     );
@@ -197,10 +166,12 @@ it("本书请求用完后，提高上限会写入本书并继续被停下的那�
       (b) => b.textContent === "提高上限并继续",
     )!;
     await act(async () => raise.click());
-    const [limit] = onRequestLimit.mock.calls[0];
-    expect(limit).toBeGreaterThan(w.project.creation.records.length);
+    const [change] = applyProject.mock.calls[0];
+    expect(change(w.project).production.requestLimit).toBeGreaterThan(
+      w.project.creation.records.length,
+    );
     expect(onRun).toHaveBeenCalledWith(stopped);
-    expect(onRequestLimit.mock.invocationCallOrder[0]).toBeLessThan(
+    expect(applyProject.mock.invocationCallOrder[0]).toBeLessThan(
       onRun.mock.invocationCallOrder[0],
     );
   } finally {

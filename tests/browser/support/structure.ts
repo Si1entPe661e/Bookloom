@@ -1,10 +1,12 @@
 import { expect, type Page } from "@playwright/test";
 import { calls } from "./desktop";
+import { showMode } from "./window";
 
 const dialog = (page: Page) =>
   page.getByRole("dialog", { name: "检查章节结构" });
 
 export async function openStructureCheck(page: Page) {
+  await showMode(page, "text");
   await page.getByRole("button", { name: "检查章节结构", exact: true }).click();
   await expect(dialog(page)).toBeVisible();
 }

@@ -30,6 +30,7 @@ export default function ParagraphEditor({
       <span className="paragraph-number">{index + 1}</span>
       <textarea
         ref={ref}
+        rows={1}
         value={text}
         aria-label={`第 ${index + 1} 段`}
         disabled={disabled}

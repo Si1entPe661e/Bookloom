@@ -1,0 +1,250 @@
+.shelf-search {
+  width: clamp(200px, 34vw, 380px);
+}
+.header-title:has(.search-entry) {
+  overflow: visible;
+  font-weight: 400;
+}
+.shelf-main {
+  flex: 1;
+  min-height: 0;
+  padding: 14px 36px 48px;
+  overflow-y: auto;
+}
+.shelf-main > h1 {
+  margin-bottom: 22px;
+  font-size: 25px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+}
+.shelf-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 34px 28px;
+}
+.shelf-book {
+  position: relative;
+  min-width: 0;
+}
+.shelf-open {
+  display: block;
+  width: 100%;
+  border-radius: 9px;
+}
+.shelf-open:focus-visible {
+  outline-offset: 6px;
+}
+.shelf-facts {
+  display: grid;
+  gap: 1px;
+  padding: 11px 28px 0 2px;
+}
+.shelf-facts > strong {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.shelf-facts > small {
+  overflow: hidden;
+  color: var(--dim-color);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.shelf-progress {
+  height: 4px;
+  margin-top: 8px;
+  border-radius: 99px;
+  background: color-mix(in srgb, currentColor 13%, transparent);
+  overflow: hidden;
+}
+.shelf-progress > i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent-bg-color);
+}
+.shelf-book > .menu {
+  position: absolute;
+  right: 0;
+  bottom: auto;
+  opacity: 0;
+  transition: opacity 150ms var(--ease);
+}
+.shelf-grid .shelf-book > .menu {
+  top: calc(100% - 51px);
+}
+.shelf-book:hover > .menu,
+.shelf-book > .menu:focus-within {
+  opacity: 1;
+}
+.shelf-book .menu-popover {
+  min-width: 150px;
+}
+
+/* A book without a cover gets a cloth binding with a title label, as
+   thread-bound novels have. */
+.cover {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 5 / 7;
+  border-radius: 5px;
+  background: #3d5863;
+  box-shadow: var(--cover-shadow);
+  overflow: hidden;
+  transition:
+    transform 200ms var(--ease),
+    box-shadow 200ms var(--ease);
+}
+.shelf-grid .shelf-open:hover .cover {
+  transform: translateY(-3px);
+}
+.cover > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.cover:not(:has(img))::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 7%;
+  background: linear-gradient(
+    to right,
+    rgb(0 0 0 / 16%),
+    rgb(255 255 255 / 5%) 78%,
+    rgb(0 0 0 / 18%)
+  );
+}
+.tone-1 {
+  background: #55654f;
+}
+.tone-2 {
+  background: #7a4f48;
+}
+.tone-3 {
+  background: #4b506e;
+}
+.tone-4 {
+  background: #6b5a45;
+}
+.cover-label {
+  position: absolute;
+  top: 9%;
+  right: 11%;
+  min-width: 27%;
+  max-height: 68%;
+  padding: 9% 4.5%;
+  border: 1px solid rgb(0 0 0 / 18%);
+  border-radius: 2px;
+  background: #f4ecda;
+  color: #2b2520;
+  box-shadow:
+    inset 0 0 0 2px #f4ecda,
+    inset 0 0 0 3px rgb(60 44 24 / 28%);
+  font:
+    500 19px/1.35 "LXGW WenKai GB Screen",
+    serif;
+  letter-spacing: 0.08em;
+  text-align: center;
+  writing-mode: vertical-rl;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+.cover-author {
+  position: absolute;
+  right: 11%;
+  bottom: 6%;
+  left: 14%;
+  overflow: hidden;
+  color: rgb(255 255 255 / 72%);
+  font-size: 11px;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cover-small {
+  flex: none;
+  width: 38px;
+  border-radius: 3px;
+}
+.cover-small .cover-label {
+  min-width: 14px;
+  padding: 3px 1px;
+  font-size: 8px;
+  letter-spacing: 0;
+  box-shadow: none;
+}
+
+.shelf-list {
+  max-width: 860px;
+}
+.shelf-list .shelf-book + .shelf-book {
+  border-top: 1px solid var(--line-color);
+}
+.shelf-list .shelf-open {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 10px 48px 10px 10px;
+}
+.shelf-list .shelf-open:hover {
+  background: color-mix(in srgb, currentColor 5%, transparent);
+}
+.shelf-list .cover {
+  flex: none;
+  width: 44px;
+  border-radius: 3px;
+}
+.shelf-list .cover-label {
+  min-width: 15px;
+  padding: 3px 1px;
+  font-size: 8px;
+  letter-spacing: 0;
+  box-shadow: none;
+}
+.shelf-list .cover-author {
+  display: none;
+}
+.shelf-list .shelf-facts {
+  flex: 1;
+  grid-template-columns: minmax(0, 1fr) 140px;
+  align-items: center;
+  padding: 0;
+}
+.shelf-list .shelf-facts > strong,
+.shelf-list .shelf-facts > small:nth-child(2) {
+  grid-column: 1;
+}
+.shelf-list .shelf-facts > :nth-child(3) {
+  grid-area: 1 / 2 / 3;
+  margin: 0;
+  text-align: right;
+}
+.shelf-list .shelf-book > .menu {
+  top: calc(50% - 13px);
+  right: 10px;
+}
+.about {
+  justify-items: center;
+  align-items: center;
+  gap: 4px;
+  padding-bottom: 28px;
+  text-align: center;
+}
+.about > h3 {
+  margin-top: 8px;
+  font-size: 22px;
+  font-weight: 800;
+}
+.about-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+  margin: 10px 0;
+}

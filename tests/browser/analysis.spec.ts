@@ -3,7 +3,7 @@ import type { Project } from "../../src/core/model";
 import { imageTaskCurrent, statesAt } from "../../src/core/visuals";
 import { after, laterClauses, leaks } from "../support/book";
 import { calls, desktop, type ModelScript } from "./support/desktop";
-import { draft, savedDraft } from "./support/state";
+import { draft, library, savedDraft } from "./support/state";
 import * as ui from "./support/analysis";
 
 const source =
@@ -30,13 +30,6 @@ const facts: ModelScript = (call, arg) => {
 const subject = "林舟";
 const block = (p: Project, chapter: number, i: number) =>
   p.chapters[chapter].blocks[i];
-
-test.beforeEach(async ({ page }) => {
-  await page.addInitScript(() => {
-    localStorage.setItem("bookloom-surface", "studio");
-    localStorage.setItem("bookloom-creation-editor", "true");
-  });
-});
 
 async function analysed(page: Page, every = false, to = 0) {
   await desktop(page, facts, { subject, every });
@@ -168,13 +161,14 @@ test("an unknown cancellation stays recorded, keeps raw errors private and is ne
   const p = await ui.openNovel(page, "雨舟.txt", source);
   await ui.connectAccount(page);
   await ui.openSettings(page);
-  expect(await ui.trySwitchBook(page)).toBe(true);
   await ui.analyse(page, block(p, 0, 0).id);
   await expect
     .poll(async () => (await calls(page, "codex_analyse")).length)
     .toBe(1);
   // The running request keeps the book open.
-  expect(await ui.trySwitchBook(page)).toBe(false);
+  await ui.trySwitchBook(page);
+  expect((await library(page)).map((b) => b.id)).toEqual([p.id]);
+  expect((await draft(page))!.id).toBe(p.id);
   await ui.cancelProduction(page);
   const saved = await savedDraft(page, (d) =>
     d.production.tasks.some((t) => t.status === "unknown"),

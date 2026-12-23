@@ -1,0 +1,116 @@
+/* The window: a sidebar, the content and an inspector, each under its own
+   header bar. */
+.app {
+  height: 100%;
+}
+.window {
+  position: relative;
+  display: flex;
+  height: 100%;
+  background: var(--window-bg-color);
+  color: var(--window-fg-color);
+}
+.pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.content {
+  flex: 1;
+}
+.sidebar {
+  flex: none;
+  width: var(--sidebar-width);
+  background: var(--sidebar-bg-color);
+}
+.inspector {
+  flex: none;
+  width: var(--inspector-width);
+  background: var(--window-bg-color);
+  border-left: 1px solid var(--line-color);
+}
+/* The window's own buttons sit over the left end of the first header bar. */
+[data-window-buttons]
+  .window
+  > :is(.sidebar, .content:first-child)
+  > .header-bar {
+  padding-left: 82px;
+}
+.sidebar > .header-bar {
+  grid-template-columns: auto 1fr auto;
+}
+.sidebar-scrim {
+  position: absolute;
+  z-index: 20;
+  inset: 0;
+  background: var(--scrim-color);
+  animation: fade 200ms var(--ease);
+}
+@keyframes fade {
+  from {
+    opacity: 0;
+  }
+}
+.sidebar-scrim + .sidebar {
+  position: absolute;
+  z-index: 21;
+  inset: 0 auto 0 0;
+  box-shadow: var(--dialog-shadow);
+  animation: slide 200ms var(--ease);
+}
+@keyframes slide {
+  from {
+    transform: translateX(-100%);
+  }
+}
+.sidebar-list {
+  flex: 1;
+  min-height: 0;
+  padding: 2px 8px 20px;
+  overflow-y: auto;
+}
+.sidebar-search {
+  flex: none;
+  margin: 0 12px 8px;
+}
+.sidebar-empty {
+  display: grid;
+  justify-items: center;
+  gap: 14px;
+  padding: 36px 16px;
+  color: var(--dim-color);
+  text-align: center;
+}
+.sidebar-empty .secondary-button {
+  color: var(--window-fg-color);
+}
+.list-heading {
+  padding: 14px 11px 4px;
+  color: var(--dim-color);
+  font-size: 12px;
+  font-weight: 600;
+}
+.sidebar > .nav-list {
+  padding: 4px 8px;
+}
+.sidebar-foot {
+  margin-top: auto;
+  padding: 10px 12px 14px;
+}
+.update-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 36px;
+  padding: 0 14px;
+  border-radius: 99px;
+  background: color-mix(in srgb, var(--accent-bg-color) 16%, transparent);
+  color: var(--accent-color);
+  font-weight: 600;
+}
+.update-button:hover {
+  background: color-mix(in srgb, var(--accent-bg-color) 24%, transparent);
+}

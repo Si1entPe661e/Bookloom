@@ -3,14 +3,15 @@ import { LoaderCircle } from "lucide-react";
 import type { Project } from "../core/model";
 import { layoutPlanSchema, type LayoutChoices } from "../core/layout-schema";
 import { activeLayout, moodLabels } from "../core/layout";
+import { Row, Section, SwitchRow } from "../ui/controls";
 
-const parts: [keyof LayoutChoices, string][] = [
+const parts = [
   ["titlePage", "扉页"],
   ["intro", "内容简介"],
   ["volumePages", "卷首页"],
   ["twoLineHeadings", "章节标题分两行"],
   ["endMark", "书末加「完」"],
-];
+] as const;
 
 export function LayoutControls({
   project,
@@ -48,134 +49,147 @@ export function LayoutControls({
   return (
     <>
       {layout && (
-        <div className="layout-current">
-          <p>{layout.plan.summary}</p>
+        <Section title="当前排版">
+          <p className="layout-summary">{layout.plan.summary}</p>
           {layout.notes.map((note) => (
-            <small key={note}>{note}</small>
+            <p className="section-note" key={note}>
+              {note}
+            </p>
           ))}
-        </div>
+          <button
+            type="button"
+            className="quiet-button"
+            disabled={running}
+            onClick={() => onUse(null)}
+          >
+            恢复默认排版
+          </button>
+        </Section>
       )}
-      <label>
-        风格
-        <select
-          disabled={running}
-          value={choices.mood}
-          onChange={(e) =>
-            setChoices({
-              ...choices,
-              mood: e.target.value as LayoutChoices["mood"],
-            })
-          }
-        >
-          {Object.entries(moodLabels).map(([value, label]) => (
-            <option key={value} value={value}>
-              {label}
-            </option>
-          ))}
-        </select>
-      </label>
-      <fieldset className="layout-parts" disabled={running}>
-        <legend>版式</legend>
-        {parts.map(([key, label]) => (
-          <label key={key}>
-            {label}
-            <input
-              className="settings-switch"
-              type="checkbox"
-              role="switch"
-              checked={choices[key] as boolean}
+      <Section title={layout ? "修改" : undefined}>
+        <fieldset disabled={running}>
+          <Row label="风格">
+            <select
+              aria-label="风格"
+              value={choices.mood}
               onChange={(e) =>
-                setChoices({ ...choices, [key]: e.target.checked })
+                setChoices({
+                  ...choices,
+                  mood: e.target.value as LayoutChoices["mood"],
+                })
+              }
+            >
+              {Object.entries(moodLabels).map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </Row>
+          {parts.map(([key, label]) => (
+            <SwitchRow
+              key={key}
+              label={label}
+              checked={choices[key]}
+              onChange={(checked) => setChoices({ ...choices, [key]: checked })}
+            />
+          ))}
+          <label className="field-label">
+            其他要求
+            <textarea
+              rows={3}
+              maxLength={1000}
+              placeholder="例如：卷首页用深色底，章名用深红色"
+              value={choices.description}
+              onChange={(e) =>
+                setChoices({ ...choices, description: e.target.value })
               }
             />
           </label>
-        ))}
-      </fieldset>
-      <label>
-        其他要求
-        <textarea
-          disabled={running}
-          rows={3}
-          maxLength={1000}
-          placeholder="例如：卷首页用深色底，章名用深红色"
-          value={choices.description}
-          onChange={(e) =>
-            setChoices({ ...choices, description: e.target.value })
-          }
-        />
-      </label>
-      {connected ? (
-        <button
-          className="primary-button creation-primary"
-          disabled={running || unknown}
-          onClick={() => onLayout(choices, !!layout)}
-        >
-          {running ? <LoaderCircle size={16} className="spinner" /> : null}
-          {running ? "排版中" : layout ? "修改排版" : "开始排版"}
-        </button>
-      ) : (
-        <button className="primary-button creation-primary" onClick={onAccount}>
-          连接 ChatGPT
-        </button>
-      )}
-      {running && (
-        <button className="quiet-button creation-pause" onClick={onPause}>
-          取消
-        </button>
-      )}
-      {progress && (
-        <p className="creation-progress" role="status">
-          {progress}
-        </p>
-      )}
-      {unknown && (
-        <div className="creation-unknown">
-          <p>上次请求中断，可能已计入订阅用量。</p>
-          <button className="quiet-button" disabled={running} onClick={onRetry}>
-            已确认，可以重试
-          </button>
+        </fieldset>
+        <div className="inspector-action">
+          {!connected ? (
+            <button
+              type="button"
+              className="primary-button"
+              onClick={onAccount}
+            >
+              连接 ChatGPT
+            </button>
+          ) : running ? (
+            <button
+              type="button"
+              className="secondary-button"
+              onClick={onPause}
+            >
+              <LoaderCircle size={16} className="spinner" />
+              取消
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="primary-button"
+              disabled={unknown}
+              onClick={() => onLayout(choices, !!layout)}
+            >
+              {layout ? "修改排版" : "开始排版"}
+            </button>
+          )}
         </div>
-      )}
-      {layout && (
-        <button
-          className="quiet-button layout-reset"
-          disabled={running}
-          onClick={() => onUse(null)}
-        >
-          恢复默认排版
-        </button>
-      )}
+        {progress && (
+          <p className="section-note" role="status">
+            {progress}
+          </p>
+        )}
+        {unknown && (
+          <div className="request-limit">
+            <p>上次请求中断，可能已计入订阅用量。</p>
+            <button
+              type="button"
+              className="secondary-button"
+              disabled={running}
+              onClick={onRetry}
+            >
+              已确认，可以重试
+            </button>
+          </div>
+        )}
+      </Section>
       {versions.length > 1 && (
-        <details className="layout-versions">
-          <summary>历史版本 · {versions.length}</summary>
-          {versions
-            .slice()
-            .reverse()
-            .map((r) => {
-              const plan = layoutPlanSchema.parse(r.result);
-              const current = r.id === layout?.record.id;
-              return (
-                <div key={r.id}>
-                  <p>{plan.summary}</p>
-                  <small>
-                    {new Date(r.createdAt).toLocaleString("zh-CN", {
-                      month: "numeric",
-                      day: "numeric",
-                      hour: "2-digit",
-                      minute: "2-digit",
-                    })}
-                  </small>
-                  <button
-                    className="quiet-button"
-                    disabled={running || current}
-                    onClick={() => onUse(r.id)}
-                  >
-                    {current ? "使用中" : "使用"}
-                  </button>
-                </div>
-              );
-            })}
-        </details>
+        <section className="section">
+          <details className="expander layout-versions">
+            <summary>以前的排版 {versions.length}</summary>
+            {versions
+              .slice()
+              .reverse()
+              .map((r) => {
+                const current = r.id === layout?.record.id;
+                return (
+                  <div className="row" key={r.id}>
+                    <span>
+                      {layoutPlanSchema.parse(r.result).summary}
+                      <small>
+                        {new Date(r.createdAt).toLocaleString("zh-CN", {
+                          month: "numeric",
+                          day: "numeric",
+                          hour: "2-digit",
+                          minute: "2-digit",
+                        })}
+                      </small>
+                    </span>
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      disabled={running || current}
+                      onClick={() => onUse(r.id)}
+                    >
+                      {current ? "使用中" : "使用"}
+                    </button>
+                  </div>
+                );
+              })}
+          </details>
+        </section>
       )}
     </>
   );
