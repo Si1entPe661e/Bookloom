@@ -1,6 +1,6 @@
 # 阅读器与本地书架
 
-更新：2026-10-15。
+更新：2026-10-15。界面部分已由 2026-12-22 的重写取代，见[界面与自动更新](23-interface-and-updates.md)；本文保留当时的做法与检查记录。
 
 用户要求以 [Readest](https://github.com/readest/readest) 为主要设计和交互参考，完成 Bookloom 的阅读前端。Readest 已浅克隆到 `sample_projects/Readest/`，参考版本为 `78f136ad5cd59ee5197e35a00fe1505433c07362`。该目录沿用参考项目的忽略规则，不随 Bookloom 提交。
 
