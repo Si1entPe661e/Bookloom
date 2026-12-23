@@ -1,6 +1,7 @@
 mod codex;
 #[cfg(any(target_os = "macos", test))]
 mod termination;
+mod update;
 
 #[tauri::command]
 async fn codex_connect(
@@ -80,6 +81,64 @@ async fn codex_cancel_analysis(
     codex::cancel_analysis(&state, request_id).await
 }
 
+#[tauri::command]
+fn update_state(updater: tauri::State<'_, update::Updater>) -> update::State {
+    updater.state()
+}
+#[tauri::command]
+async fn check_update(updater: tauri::State<'_, update::Updater>) -> Result<(), String> {
+    updater.check().await;
+    Ok(())
+}
+#[tauri::command]
+fn install_update(app: tauri::AppHandle) -> Result<(), String> {
+    update::install(&app)
+}
+#[tauri::command]
+fn open_release(app: tauri::AppHandle) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+    app.opener()
+        .open_url(update::PAGE, None::<&str>)
+        .map_err(|_| "无法打开浏览器，请检查默认浏览器后重试。".into())
+}
+
+/// The menu bar. The page answers the items that carry an id.
+#[cfg(target_os = "macos")]
+fn menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
+    use tauri::menu::{MenuBuilder, PredefinedMenuItem as Item, SubmenuBuilder};
+    let main = SubmenuBuilder::new(app, "Bookloom")
+        .text("about", "关于 Bookloom")
+        .text("check-update", "检查更新…")
+        .separator()
+        .item(&Item::services(app, Some("服务"))?)
+        .separator()
+        .item(&Item::hide(app, Some("隐藏 Bookloom"))?)
+        .item(&Item::hide_others(app, Some("隐藏其他"))?)
+        .item(&Item::show_all(app, Some("全部显示"))?)
+        .separator()
+        .item(&Item::quit(app, Some("退出 Bookloom"))?)
+        .build()?;
+    let edit = SubmenuBuilder::new(app, "编辑")
+        .item(&Item::undo(app, Some("撤销"))?)
+        .item(&Item::redo(app, Some("重做"))?)
+        .separator()
+        .item(&Item::cut(app, Some("剪切"))?)
+        .item(&Item::copy(app, Some("拷贝"))?)
+        .item(&Item::paste(app, Some("粘贴"))?)
+        .item(&Item::select_all(app, Some("全选"))?)
+        .build()?;
+    let window = SubmenuBuilder::new(app, "窗口")
+        .item(&Item::minimize(app, Some("最小化"))?)
+        .item(&Item::maximize(app, Some("缩放"))?)
+        .item(&Item::fullscreen(app, Some("进入或退出全屏"))?)
+        .separator()
+        .item(&Item::close_window(app, Some("关闭窗口"))?)
+        .build()?;
+    MenuBuilder::new(app)
+        .items(&[&main, &edit, &window])
+        .build()
+}
+
 // One expansion serves the app and the tests; a second one would embed the
 // macOS Info.plist twice.
 fn context<R: tauri::Runtime>() -> tauri::Context<R> {
@@ -100,20 +159,38 @@ pub fn run() {
             codex_cancel_login,
             codex_analyse,
             codex_generate,
-            codex_cancel_analysis
-        ]);
-    #[cfg(target_os = "macos")]
-    let builder = builder
-        .manage(termination::Termination::new(termination::allow))
+            codex_cancel_analysis,
+            update_state,
+            check_update,
+            install_update,
+            open_release
+        ])
         .setup(|app| {
+            use tauri::Manager;
+            app.manage(update::Updater::new(app.handle())?);
+            update::start(app.handle());
+            #[cfg(target_os = "macos")]
             termination::install(app.handle());
             Ok(())
         });
-    let app = builder.build(context()).expect("Unable to start Bookloom");
     #[cfg(target_os = "macos")]
-    app.run(termination::on_run_event);
-    #[cfg(not(target_os = "macos"))]
-    app.run(|_, _| {});
+    let builder = builder
+        .menu(menu)
+        .on_menu_event(|app, event| {
+            use tauri::Emitter;
+            let _ = app.emit("menu", event.id().as_ref());
+        })
+        .manage(termination::Termination::new(termination::allow));
+    let app = builder.build(context()).expect("Unable to start Bookloom");
+    app.run(|app, event| {
+        // A version that is ready is there the next time Bookloom opens.
+        if matches!(event, tauri::RunEvent::Exit) {
+            use tauri::Manager;
+            app.state::<update::Updater>().swap();
+        }
+        #[cfg(target_os = "macos")]
+        termination::on_run_event(app, event);
+    });
 }
 
 #[cfg(test)]

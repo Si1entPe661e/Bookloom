@@ -1,0 +1,55 @@
+# Checks every push to main. When the version in package.json has no release
+# yet, builds its disk image and publishes it; installed copies then update.
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency: release
+
+jobs:
+  release:
+    runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+      - run: npm run check
+      - run: cargo test --lib --locked
+        working-directory: src-tauri
+
+      - name: Version
+        id: version
+        run: |
+          v=$(node -p "require('./package.json').version")
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          if gh release view "v$v" > /dev/null 2>&1; then echo "fresh=false"; else echo "fresh=true"; fi >> "$GITHUB_OUTPUT"
+
+      - name: Package
+        if: steps.version.outputs.fresh == 'true'
+        run: npm run package
+
+      - name: Publish
+        if: steps.version.outputs.fresh == 'true'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          awk -v v="$VERSION" '/^## /{on=($2==v); next} on' CHANGELOG.md > notes.md
+          grep -q '^- ' notes.md
+          printf '\n第一次安装请看[安装说明](https://github.com/%s#安装)。\n' "$GITHUB_REPOSITORY" >> notes.md
+          gh release create "v$VERSION" "release/Bookloom-$VERSION.dmg" --target "$GITHUB_SHA" --title "Bookloom $VERSION" --notes-file notes.md

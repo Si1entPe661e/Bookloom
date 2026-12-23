@@ -15,6 +15,7 @@
     "tauri": "tauri",
     "desktop:dev": "tauri dev",
     "desktop:build": "tauri build",
+    "package": "node scripts/package.mjs",
     "check": "npm run test && npm run build",
     "fixtures": "node scripts/epub-fixtures.mjs",
     "validate:epub": "node scripts/check-epub.mjs",
