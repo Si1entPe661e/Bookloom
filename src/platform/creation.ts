@@ -356,7 +356,7 @@ export async function runCreation(
           current().project.creation.records.find((r) => r.id === record.id)!,
         )
       )
-        throw new Error("原文已改变，结果已保留，请重新制作。");
+        throw new Error("正文已修改，结果已保留，请重新生成。");
       return current().project.creation.records.find(
         (r) => r.id === record.id,
       )!;
@@ -850,7 +850,7 @@ export async function runCreation(
       !result.issues.length;
     const w = current();
     if (!creationRecordCurrent(w.project, critic))
-      throw new Error("原文已改变，候选图片已保存，请重新制作。");
+      throw new Error("正文已修改，图片已放入「待处理图片」，请重新生成。");
     const currentAsset = w.project.assets.find((a) => a.id === asset.id);
     if (!currentAsset || currentAsset.sha256 !== asset.sha256)
       throw new Error("图片已改变，请重新检查。");
