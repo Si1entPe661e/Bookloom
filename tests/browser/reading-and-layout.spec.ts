@@ -188,6 +188,39 @@ test("a chapter chosen while the pages are being made again is where they open",
   );
 });
 
+test("pages made again out of sight leave an open menu and the field being typed in alone", async ({
+  page,
+}) => {
+  await importBook(page, "海岸.txt", novel);
+  const { chapters } = await savedDraft(page);
+  await openContents(page, chapters[1].title);
+  await atChapter(page, chapters[1].title);
+  await turnPage(page, "forward");
+  await openInspector(page, "style");
+  const presets = ["朱红", "旧书"];
+  const uses = [
+    () => page.getByRole("button", { name: "更多操作", exact: true }).click(),
+    () => page.getByLabel("正文颜色").focus(),
+  ];
+  for (const [i, use] of uses.entries()) {
+    await markView(page);
+    const next = await holdNextCopy(page);
+    await page.getByRole("button", { name: presets[i], exact: true }).click();
+    await expect.poll(next.opening).toBe(true);
+    await use();
+    const focused = await page.evaluateHandle(() => document.activeElement);
+    await next.release();
+    await expect(view(page)).toHaveCount(1);
+    await expect(view(page)).not.toHaveAttribute("data-e2e-open");
+    expect(
+      await focused.evaluate(
+        (el) => el!.isConnected && el === document.activeElement,
+      ),
+    ).toBe(true);
+    await page.keyboard.press("Escape");
+  }
+});
+
 // Pairs of header controls that cover each other or leave the window.
 const crowded = (page: Page) =>
   page.evaluate(() => {
