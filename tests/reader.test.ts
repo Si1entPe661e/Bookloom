@@ -175,6 +175,33 @@ describe("reader settings and saved reading", () => {
     writeReadingState("book", state);
     expect(readReadingState("book")).toEqual(state);
   });
+
+  it("does not take current places for earlier paragraph addresses", () => {
+    const place = {
+      cfi: "epubcfi(/6/4!/4/12)",
+      edition: "made",
+      fraction: 0.5,
+      quote: "灯塔第十二级台阶上",
+      chapterId: "c1",
+    } as const;
+    const state = {
+      location: place,
+      progress: 0.5,
+      finished: false,
+      lastRead: "",
+      bookmarks: [
+        {
+          ...place,
+          id: "m1",
+          label: "第一章",
+          createdAt: "2026-10-01T00:00:00.000Z",
+        },
+      ],
+      annotations: [],
+    };
+    writeReadingState("book", state);
+    expect(readReadingState("book")).toEqual(state);
+  });
 });
 
 describe("reader settings applied to book pages", () => {

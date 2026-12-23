@@ -333,15 +333,23 @@ export function readReadingState(id: string): ReadingState {
     bookmarks: [],
     annotations: [],
   });
-  // Earlier records keep their paragraph addresses until the reader converts them.
+  // Earlier records keep their paragraph addresses until the reader converts
+  // them. A current place also passes the earlier schema, which would drop its
+  // CFI, so places that have one are left out.
+  const earlier = (value: unknown) =>
+    value && typeof value === "object" && "cfi" in value ? undefined : value;
   const legacy: LegacyReading = {
     location:
-      field(legacyLocationSchema.optional(), record.location, undefined) ??
-      previous.location,
+      field(
+        legacyLocationSchema.optional(),
+        earlier(record.location),
+        undefined,
+      ) ?? previous.location,
     bookmarks: [
       ...previous.bookmarks,
-      ...items(legacyBookmarkSchema, record.bookmarks).filter(
-        (b) => !bookmarkSchema.safeParse(b).success,
+      ...items(
+        legacyBookmarkSchema,
+        Array.isArray(record.bookmarks) ? record.bookmarks.map(earlier) : [],
       ),
     ],
     annotations: [
