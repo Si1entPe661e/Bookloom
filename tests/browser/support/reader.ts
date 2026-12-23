@@ -148,6 +148,39 @@ export async function holdFile(page: Page, ahead: number) {
   };
 }
 
+// Keeps the next copy of the book from showing its place until it is released,
+// as on a slow computer. The copy on screen can be used in the meantime.
+export async function holdNextCopy(page: Page) {
+  await page.evaluate(() => {
+    type Move = (this: Element, target: never) => Promise<unknown>;
+    type Moves = Record<"init" | "goTo", Move>;
+    const copies = customElements.get("foliate-view")!
+      .prototype as unknown as Moves;
+    const shown = document.querySelector("foliate-view");
+    let open = () => {};
+    let opening = false;
+    const gate = new Promise<void>((resolve) => (open = resolve));
+    for (const name of ["init", "goTo"] as const) {
+      const move = copies[name];
+      copies[name] = async function (target) {
+        if (this !== shown) {
+          opening = true;
+          await gate;
+        }
+        return move.call(this, target);
+      };
+    }
+    Object.assign(window, { nextCopy: { opening: () => opening, open } });
+  });
+  type Held = { nextCopy: { opening: () => boolean; open: () => void } };
+  return {
+    opening: () =>
+      page.evaluate(() => (window as unknown as Held).nextCopy.opening()),
+    release: () =>
+      page.evaluate(() => (window as unknown as Held).nextCopy.open()),
+  };
+}
+
 // Selects text inside a book page the way a pointer drag ends.
 export async function selectText(frame: FrameLocator, text: string) {
   await frame.locator("body").evaluate((body, text) => {
@@ -254,11 +287,8 @@ export async function nextChapter(page: Page) {
 }
 
 const showContents = (page: Page) => openSidebar(page, "目录");
-// Opens a contents entry, unfolding volumes until it is listed; `find` looks it
-// up through the contents filter, as in a long book.
-export async function openContents(page: Page, label: string, find = false) {
-  await showContents(page);
-  if (find) await page.getByLabel("筛选目录").fill(label);
+// A contents entry, with the volumes above it unfolded.
+async function contentsEntry(page: Page, label: string) {
   const entry = contents(page)
     .getByRole("button", { name: label, exact: true })
     .first();
@@ -266,8 +296,29 @@ export async function openContents(page: Page, label: string, find = false) {
   await expect(contents(page).getByRole("button").first()).toBeVisible();
   while (!(await entry.isVisible()) && (await folded.count()))
     await folded.first().click();
-  await entry.click();
+  return entry;
+}
+// Opens a contents entry; `find` looks it up through the contents filter, as in
+// a long book.
+export async function openContents(page: Page, label: string, find = false) {
+  await showContents(page);
+  if (find) await page.getByLabel("筛选目录").fill(label);
+  await (await contentsEntry(page, label)).click();
   if (find) await page.getByLabel("筛选目录").fill("");
+}
+// Chooses a contents entry in the instant the next copy of the book replaces the
+// one on screen, while the entries listed are still those of the old copy.
+export async function openContentsAtNextCopy(page: Page, label: string) {
+  await showContents(page);
+  const entry = await contentsEntry(page, label);
+  await entry.evaluate((entry: HTMLElement) => {
+    const shown = document.querySelector("foliate-view")!;
+    new MutationObserver((_, observer) => {
+      if (shown.isConnected) return;
+      observer.disconnect();
+      entry.click();
+    }).observe(shown.parentElement!, { childList: true });
+  });
 }
 // The labels of the contents entries shown, in order.
 export async function contentsLabels(page: Page) {

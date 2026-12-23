@@ -3,6 +3,8 @@ import { currentPreset, stylePresets } from "../../src/core/presets";
 import { frameWith, importBook } from "./reader-helpers";
 import {
   atChapter,
+  chapterShown,
+  holdNextCopy,
   openContents,
   readerFraction,
   readerReady,
@@ -160,6 +162,30 @@ test("style changes show on the open pages, can be undone, and stay for reading 
     chapterId: place.chapterId,
     quote: place.quote,
   });
+});
+
+test("a chapter chosen while the pages are being made again is where they open", async ({
+  page,
+}) => {
+  await importBook(page, "海岸.txt", novel);
+  const { chapters } = await savedDraft(page);
+  await openInspector(page, "style");
+  await expect(chapterShown(page)).toHaveText(chapters[0].title);
+  await markView(page);
+  const next = await holdNextCopy(page);
+  const ornate = stylePresets.find((p) => p.name === "朱红")!;
+  await page.getByRole("button", { name: ornate.name, exact: true }).click();
+  await expect.poll(next.opening).toBe(true);
+  await openContents(page, chapters[2].title);
+  await expect(chapterShown(page)).toHaveText(chapters[2].title);
+  await next.release();
+  // The new copy has taken the place of the marked one.
+  await expect(view(page)).toHaveCount(1);
+  await expect(view(page)).not.toHaveAttribute("data-e2e-open");
+  await expect(chapterShown(page)).toHaveText(chapters[2].title);
+  expect((await look(page, opening(2))).heading).toBe(
+    rgb(ornate.design.accent),
+  );
 });
 
 // Pairs of header controls that cover each other or leave the window.

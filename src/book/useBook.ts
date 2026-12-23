@@ -149,7 +149,11 @@ export function useBook({
   const [edition, setEdition] = useState(() =>
     readerEdition(project, workspace.assetBytes),
   );
-  const [toc, setToc] = useState<FoliateTOCItem[]>([]);
+  // The contents listed, and the copy of the book they belong to.
+  const [{ toc, copy }, setContents] = useState<{
+    toc: FoliateTOCItem[];
+    copy?: Shown;
+  }>({ toc: [] });
   const [meta, setMeta] = useState({
     title: project.title,
     author: project.author,
@@ -173,6 +177,8 @@ export function useBook({
   const footnoteBox = useRef<HTMLDivElement>(null);
   const shown = useRef<Shown | undefined>(undefined);
   const place = useRef<ReadingPosition | undefined>(undefined);
+  // The last jump or page turn, done once the pages have arrived there.
+  const moving = useRef<Promise<unknown>>(Promise.resolve());
   // The chapter a jump was made to. It can share a page with the one before.
   const target = useRef("");
   const lastDetail = useRef<FoliateRelocate | undefined>(undefined);
@@ -324,6 +330,11 @@ export function useBook({
     return () => clearTimeout(timer);
   }, [status]);
 
+  const move = (to: (view: FoliateView) => Promise<unknown>) => {
+    const view = shown.current?.view;
+    if (view) moving.current = to(view).catch(() => {});
+  };
+
   const chapterAt = (chapters: (string | undefined)[], index: number) =>
     chapters[index] ||
     // A page between chapters, such as the contents, belongs to the next one.
@@ -442,6 +453,7 @@ export function useBook({
       };
       const locate = <T extends ReadingPosition>(item: T, exact = false) =>
         reanchor(edition, book, documents, item, exact, chapters);
+      let at = place.current;
       const saved = latest.current.state;
       const converted = saved.legacy
         ? await convertLegacy(
@@ -489,12 +501,11 @@ export function useBook({
 
       // The page on screen, unless another chapter was chosen elsewhere.
       const { chapterId, mode } = latest.current;
-      const was = place.current;
       const start =
         !before || mode === "read"
           ? location
-          : was && (!was.chapterId || was.chapterId === chapterId)
-            ? await locate(was)
+          : at && (!at.chapterId || at.chapterId === chapterId)
+            ? await locate(at)
             : undefined;
       if (disposed) return;
       if (start?.cfi) await view.init({ lastLocation: start.cfi });
@@ -503,6 +514,21 @@ export function useBook({
         target.current = chapterId;
         if (index > 0) await view.goTo(index);
         else await view.init({ showTextStart: true });
+      }
+      // The copy on screen could be used all this time; go where it is now.
+      for (;;) {
+        const last = moving.current;
+        await last;
+        if (disposed) return;
+        if (last !== moving.current) continue;
+        const now = place.current;
+        if (!now || now.cfi === at?.cfi) break;
+        at = now;
+        const { cfi } = await locate(now);
+        if (disposed) return;
+        await view.goTo(
+          cfi || Math.max(0, chapterSection(project, chapters, now.chapterId)),
+        );
       }
       if (disposed) return;
       const previous = shown.current;
@@ -519,7 +545,7 @@ export function useBook({
       previous?.view.close();
       previous?.view.remove();
       setEdition(edition);
-      setToc(book.toc || []);
+      setContents({ toc: book.toc || [], copy: shown.current });
       setMeta({
         title: metadataText(book.metadata?.title) || project.title,
         author: metadataText(book.metadata?.author) || project.author,
@@ -591,7 +617,7 @@ export function useBook({
     if (mode === "read") {
       const saved = latest.current.state.location;
       if (saved?.cfi && saved.cfi !== place.current?.cfi)
-        void current.view.goTo(saved.cfi).catch(() => {});
+        move((view) => view.goTo(saved.cfi));
       else if (!saved && lastDetail.current) arrive(lastDetail.current);
     } else if (showsPages(mode)) {
       const at = lastDetail.current?.section?.current ?? 0;
@@ -603,7 +629,7 @@ export function useBook({
       if (index < 0 || index === at) return;
       if (chapterAt(current.chapters, at) === chapterId) return;
       target.current = chapterId;
-      void current.view.goTo(index).catch(() => {});
+      move((view) => view.goTo(index));
     }
     // Moving within the book is handled by the view itself.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -744,8 +770,8 @@ export function useBook({
       const clicked = Date.now();
       setTimeout(() => {
         if (annotationClicked.current >= clicked) return;
-        if (x < box.width * 0.3) void shown.current?.view.goLeft();
-        else if (x > box.width * 0.7) void shown.current?.view.goRight();
+        if (x < box.width * 0.3) turn.left();
+        else if (x > box.width * 0.7) turn.right();
       }, 0);
     });
     doc.addEventListener("wheel", onWheel, { passive: true });
@@ -755,8 +781,8 @@ export function useBook({
     const now = Date.now();
     if (now - lastWheel.current < 350 || Math.abs(event.deltaY) < 8) return;
     lastWheel.current = now;
-    const view = shown.current?.view;
-    void (event.deltaY > 0 ? view?.next() : view?.prev());
+    if (event.deltaY > 0) turn.next();
+    else turn.prev();
   }
   function readSelection(doc: Document) {
     if (latest.current.mode !== "read") return;
@@ -806,9 +832,20 @@ export function useBook({
 
   const chapterNow = () =>
     chapterAt(shown.current?.chapters || [], location?.section?.current ?? 0);
-  function go(to: string | number) {
+  function go(to: string) {
     clearSelection();
-    void shown.current?.view.goTo(to);
+    move((view) => view.goTo(inShownCopy(to)));
+  }
+  // Another copy may have replaced the one whose contents are still listed, with
+  // other names for the chapters' files.
+  function inShownCopy(to: string) {
+    const now = shown.current;
+    if (!now || !copy || now === copy || to.startsWith("epubcfi(")) return to;
+    const chapter = copy.chapters[copy.book.resolveHref(to)?.index ?? -1];
+    const index = chapter
+      ? chapterSection(latest.current.workspace.project, now.chapters, chapter)
+      : -1;
+    return index < 0 ? to : index;
   }
   function goChapter(direction: -1 | 1) {
     const next = flatToc[tocIndex + direction];
@@ -919,10 +956,10 @@ export function useBook({
   }, [query, opened, edition]);
 
   const turn = {
-    next: () => void shown.current?.view.next(),
-    prev: () => void shown.current?.view.prev(),
-    left: () => void shown.current?.view.goLeft(),
-    right: () => void shown.current?.view.goRight(),
+    next: () => move((view) => view.next()),
+    prev: () => move((view) => view.prev()),
+    left: () => move((view) => view.goLeft()),
+    right: () => move((view) => view.goRight()),
   };
   return {
     project,
@@ -978,7 +1015,7 @@ export function useBook({
     go,
     goChapter,
     goToFraction: (fraction: number) =>
-      void shown.current?.view.goToFraction(fraction),
+      move((view) => view.goToFraction(fraction)),
     turn,
     onWheel,
     keyHandler,

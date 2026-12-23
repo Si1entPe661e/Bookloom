@@ -3,8 +3,12 @@ import { frameWith, styledEpub } from "./reader-helpers";
 import { calls, desktop, type ModelCall } from "./support/desktop";
 import { savedDraft } from "./support/state";
 import { connectAccount, importNovel } from "./support/creation";
-import { openContents } from "./support/reader";
-import { fitsWindow, showMode } from "./support/window";
+import {
+  chapterShown,
+  openContents,
+  openContentsAtNextCopy,
+} from "./support/reader";
+import { fitsWindow, openInspector, showMode } from "./support/window";
 import {
   headingParts,
   pagesRight,
@@ -87,6 +91,7 @@ test("the model's layout plan shapes the EPUB preview, can be revised, and can b
   await expect
     .poll(() => headingParts(page, chapter.title))
     .toEqual(words(chapter.title));
+  await expect(chapterShown(page)).toHaveText(chapter.title);
   // The volume page comes before it.
   await previousPage(page);
   await expect
@@ -126,6 +131,23 @@ test("the model's layout plan shapes the EPUB preview, can be revised, and can b
   expect(await layouts(page)).toHaveLength(2);
   // Replacing the preview while it is still opening must not break the page.
   expect(errors).toEqual([]);
+});
+
+test("a chapter chosen just as a new layout appears opens that chapter, whatever its file is called now", async ({
+  page,
+}) => {
+  await desktop(page, model);
+  await importNovel(page, "雨舟.txt", novel);
+  await connectAccount(page);
+  const { chapters } = await savedDraft(page);
+  const last = chapters.at(-1)!;
+  await openInspector(page, "smart");
+  // The layout adds pages, which gives the chapters' files other names.
+  await openContentsAtNextCopy(page, last.title);
+  await requestLayout(page, "章名用深红色");
+  await savedDraft(page, (p) => !!p.layout.active);
+  await expect(chapterShown(page)).toHaveText(last.title);
+  await expect.poll(() => headingParts(page, last.title)).toHaveLength(2);
 });
 
 test("排版 and 插图 show the same pages as reading, with the book's own styles and the reading size", async ({
