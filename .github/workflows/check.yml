@@ -23,6 +23,12 @@ jobs:
       - run: npm run check
       - run: npx playwright install chromium
       - run: npm run test:e2e
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: browser-tests-${{ matrix.os }}
+          path: test-results
+          if-no-files-found: ignore
       - run: npm run desktop:build -- --no-bundle
       - uses: actions/setup-java@v4
         if: runner.os == 'macOS'
