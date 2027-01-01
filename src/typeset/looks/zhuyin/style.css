@@ -1,0 +1,84 @@
+h1 {
+  color: var(--ink);
+}
+.chapter-head {
+  margin: 2.6em 0 2.4em;
+  text-align: center;
+}
+.seal {
+  margin: 0 0 1em;
+  text-align: center;
+  text-indent: 0;
+  line-height: 1;
+}
+.seal span {
+  display: inline-block;
+  min-width: 1.1em;
+  padding: 0.42em 0.4em;
+  background-color: var(--accent);
+  color: var(--paper);
+  font-size: 0.95em;
+  border-radius: 3px;
+  text-align: center;
+}
+.chapter-name {
+  font-size: 1.6em;
+  letter-spacing: 0.06em;
+}
+.page-front .chapter-name {
+  font-size: 1.25em;
+  letter-spacing: 0.2em;
+}
+.frame {
+  padding: 2.6em 1em;
+  border-top: 3px double var(--accent);
+  border-bottom: 3px double var(--accent);
+}
+.volume .frame {
+  margin: 30% 8% 2.5em;
+}
+.volume-label {
+  margin: 0 0 1.1em;
+  text-align: center;
+  line-height: 1;
+}
+.volume-label span {
+  display: inline-block;
+  padding: 0.45em 0.7em;
+  background-color: var(--accent);
+  color: var(--paper);
+  font-size: 0.85em;
+  letter-spacing: 0.15em;
+  border-radius: 3px;
+}
+.volume-name {
+  font-size: 2em;
+  letter-spacing: 0.1em;
+}
+.volume p {
+  text-align: center;
+  text-indent: 0;
+}
+.title .frame {
+  margin: 28% 6% 0;
+  padding: 3.4em 1em;
+}
+.book-name {
+  font-size: 2.4em;
+  letter-spacing: 0.12em;
+}
+.book-author {
+  margin-top: 2em;
+  text-indent: 0;
+  text-align: center;
+  line-height: 1;
+}
+.book-author span {
+  display: inline-block;
+  padding: 0.5em 0.6em;
+  border: 1px solid var(--accent);
+  color: var(--accent);
+  font-size: 0.9em;
+  letter-spacing: 0.12em;
+  border-radius: 3px;
+}

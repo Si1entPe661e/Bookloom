@@ -1,16 +1,54 @@
-// Small choices kept between launches. The app works the same without them.
-export function readPreference(key: string) {
+import { createStore } from "./store";
+
+// Choices about the app itself, kept on this computer.
+export type Appearance = "system" | "light" | "dark";
+interface Preferences {
+  appearance: Appearance;
+  // Empty: the model Codex uses by default.
+  model: string;
+  effort: string;
+  codexPath: string;
+}
+const KEY = "bookloom-preferences";
+const initial: Preferences = {
+  appearance: "system",
+  model: "",
+  effort: "medium",
+  codexPath: "",
+};
+function read(): Preferences {
   try {
-    return localStorage.getItem(key);
+    const stored = JSON.parse(localStorage.getItem(KEY) || "{}") as Record<
+      string,
+      unknown
+    >;
+    return Object.fromEntries(
+      Object.entries(initial).map(([key, value]) => [
+        key,
+        typeof stored[key] === "string" ? stored[key] : value,
+      ]),
+    ) as unknown as Preferences;
   } catch {
-    return null;
+    return initial;
   }
 }
-export function writePreference(key: string, value: string | null) {
+export const preferences = createStore<Preferences>(read());
+preferences.subscribe(() => {
   try {
-    if (value === null) localStorage.removeItem(key);
-    else localStorage.setItem(key, value);
+    localStorage.setItem(KEY, JSON.stringify(preferences.get()));
   } catch {
-    /* The current view stays as it is. */
+    /* The choice still holds until the app closes. */
   }
-}
+});
+
+const system = matchMedia("(prefers-color-scheme: dark)");
+export const theme = createStore<{ dark: boolean }>({ dark: false });
+const update = () => {
+  const { appearance } = preferences.get();
+  const dark = appearance === "system" ? system.matches : appearance === "dark";
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  theme.set({ dark });
+};
+system.addEventListener("change", update);
+preferences.subscribe(update);
+update();

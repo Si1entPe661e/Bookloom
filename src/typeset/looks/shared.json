@@ -1,0 +1,22 @@
+{
+  "sections": [
+    {
+      "name": "front",
+      "when": { "position": "first", "title": "^(正文|卷首|内容简介|内容介绍|内容提要|作品简介|作品相关|简介|序|前言|引子|制作说明|书籍介绍)$" },
+      "heading": "内容简介"
+    },
+    {
+      "name": "after",
+      "when": { "title": "(感言|后记|作者的话|请假|致读者|新书)" }
+    }
+  ],
+  "pages": [{ "file": "title.html", "at": "start", "name": "扉页" }],
+  "rules": [
+    { "id": "repeated", "when": { "shorter": 60, "at": "first" }, "do": { "omit": true } },
+    {
+      "id": "repeated-front",
+      "when": { "shorter": 60, "section": "front" },
+      "do": { "omit": true }
+    }
+  ]
+}

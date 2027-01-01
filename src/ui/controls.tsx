@@ -1,204 +1,205 @@
+import { Slider as BaseSlider } from "@base-ui/react/slider";
+import { Switch as BaseSwitch } from "@base-ui/react/switch";
+import { Tooltip } from "@base-ui/react/tooltip";
+import { ChevronsUpDown } from "lucide-react";
 import {
   useId,
   type ButtonHTMLAttributes,
   type CSSProperties,
-  type InputHTMLAttributes,
+  type ReactElement,
   type ReactNode,
+  type Ref,
 } from "react";
 
-export function IconButton({
-  label,
-  hint,
+const mac = navigator.userAgent.includes("Mac");
+export const keys = (key: string) => (mac ? `⌘${key}` : `Ctrl+${key}`);
+
+type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
+  ref?: Ref<HTMLButtonElement>;
+};
+export function Button({
+  tone,
+  small,
   className = "",
-  children,
-  ...rest
-}: {
-  label: string;
-  hint?: string;
-} & ButtonHTMLAttributes<HTMLButtonElement>) {
+  ...props
+}: ButtonProps & {
+  tone?: "primary" | "danger" | "plain";
+  small?: boolean;
+}) {
   return (
     <button
       type="button"
-      className={`icon-button ${className}`}
-      aria-label={label}
-      title={hint || label}
-      {...rest}
-    >
-      {children}
-    </button>
+      className={`button ${tone || ""} ${small ? "small" : ""} ${className}`}
+      {...props}
+    />
   );
 }
 
-// One choice out of a few, always all visible.
-export function ToggleGroup<T extends string>({
+export function Hint({
+  text,
+  children,
+}: {
+  text: string;
+  children: ReactElement;
+}) {
+  return (
+    <Tooltip.Root>
+      <Tooltip.Trigger render={children} />
+      <Tooltip.Portal>
+        <Tooltip.Positioner sideOffset={7} style={{ zIndex: 90 }}>
+          <Tooltip.Popup className="tooltip">{text}</Tooltip.Popup>
+        </Tooltip.Positioner>
+      </Tooltip.Portal>
+    </Tooltip.Root>
+  );
+}
+export function IconButton({
+  label,
+  shortcut,
+  small,
+  className = "",
+  ...props
+}: ButtonProps & { label: string; shortcut?: string; small?: boolean }) {
+  return (
+    <Hint text={shortcut ? `${label}  ${shortcut}` : label}>
+      <button
+        type="button"
+        aria-label={label}
+        className={`icon-button ${small ? "small" : ""} ${className}`}
+        {...props}
+      />
+    </Hint>
+  );
+}
+
+export function Segmented<T extends string>({
   label,
   value,
   options,
   onChange,
-  disabled = false,
-  className = "",
+  wide,
 }: {
   label: string;
   value: T;
-  options: readonly {
-    value: T;
-    label: string;
-    icon?: ReactNode;
-    // Shows the icon alone; the label stays its accessible name.
-    iconOnly?: boolean;
-  }[];
+  options: readonly { value: T; label: ReactNode }[];
   onChange: (value: T) => void;
-  disabled?: boolean;
-  className?: string;
+  wide?: boolean;
 }) {
+  const index = Math.max(
+    0,
+    options.findIndex((option) => option.value === value),
+  );
+  const move = (step: number) =>
+    onChange(options[(index + step + options.length) % options.length].value);
   return (
     <div
-      className={`toggle-group ${className}`}
       role="radiogroup"
       aria-label={label}
+      className={`segmented ${wide ? "wide" : ""}`}
+      style={{ "--count": options.length, "--index": index } as CSSProperties}
+      // A click leaves the keyboard with the page, as it does on macOS.
+      onMouseDown={(event) => event.preventDefault()}
       onKeyDown={(event) => {
-        const step = {
-          ArrowRight: 1,
-          ArrowDown: 1,
-          ArrowLeft: -1,
-          ArrowUp: -1,
-        }[event.key];
-        if (!step || disabled) return;
+        const step =
+          event.key === "ArrowRight" || event.key === "ArrowDown"
+            ? 1
+            : event.key === "ArrowLeft" || event.key === "ArrowUp"
+              ? -1
+              : 0;
+        if (!step) return;
         event.preventDefault();
         event.stopPropagation();
-        const index = options.findIndex((option) => option.value === value);
-        const next = (index + step + options.length) % options.length;
-        onChange(options[next].value);
-        (
-          event.currentTarget.children[next] as HTMLElement | undefined
-        )?.focus();
+        move(step);
+        const buttons = event.currentTarget.querySelectorAll("button");
+        buttons[(index + step + options.length) % options.length].focus();
       }}
     >
+      <span className="marker" aria-hidden="true" />
       {options.map((option) => (
         <button
           key={option.value}
           type="button"
           role="radio"
           aria-checked={option.value === value}
-          aria-label={option.iconOnly ? option.label : undefined}
-          title={option.iconOnly ? option.label : undefined}
           tabIndex={option.value === value ? 0 : -1}
-          disabled={disabled}
-          onClick={() => {
-            if (option.value !== value) onChange(option.value);
-          }}
+          onClick={() => onChange(option.value)}
         >
-          {option.icon}
-          {!option.iconOnly && <span>{option.label}</span>}
+          {option.label}
         </button>
       ))}
     </div>
   );
 }
 
-export function Range({
+export function SliderRow({
+  label,
   value,
   min,
   max,
-  style,
-  ...rest
-}: {
-  value: number;
-  min: number;
-  max: number;
-} & Omit<
-  InputHTMLAttributes<HTMLInputElement>,
-  "value" | "min" | "max" | "type"
->) {
-  return (
-    <input
-      type="range"
-      className="scale"
-      value={value}
-      min={min}
-      max={max}
-      style={
-        {
-          ...style,
-          "--fill": `${((value - min) / (max - min)) * 100}%`,
-        } as CSSProperties
-      }
-      {...rest}
-    />
-  );
-}
-
-export function SliderRow({
-  label,
-  name = label,
-  value,
-  shown,
+  step,
+  show = String,
   onChange,
-  ...rest
+  onCommit,
 }: {
   label: string;
-  // The accessible name when the visible label is too short on its own.
-  name?: string;
   value: number;
-  shown: string;
   min: number;
   max: number;
   step: number;
-  disabled?: boolean;
+  show?: (value: number) => string;
   onChange: (value: number) => void;
+  onCommit?: (value: number) => void;
 }) {
   return (
-    <label className="slider-row">
-      <span>{label}</span>
-      <output>{shown}</output>
-      <Range
-        aria-label={name}
-        aria-valuetext={shown}
-        value={value}
-        onChange={(event) => onChange(Number(event.target.value))}
-        {...rest}
-      />
-    </label>
+    <BaseSlider.Root
+      className="row"
+      value={value}
+      min={min}
+      max={max}
+      step={step}
+      onValueChange={(next) => onChange(next as number)}
+      onValueCommitted={(next) => onCommit?.(next as number)}
+    >
+      <BaseSlider.Label>{label}</BaseSlider.Label>
+      <BaseSlider.Control className="slider">
+        <BaseSlider.Track className="slider-track">
+          <BaseSlider.Indicator className="slider-fill" />
+          <BaseSlider.Thumb className="slider-thumb" />
+        </BaseSlider.Track>
+      </BaseSlider.Control>
+      <output>{show(value)}</output>
+    </BaseSlider.Root>
   );
 }
-
 export function SwitchRow({
   label,
-  detail,
   checked,
-  disabled,
   onChange,
 }: {
   label: string;
-  detail?: string;
   checked: boolean;
-  disabled?: boolean;
   onChange: (checked: boolean) => void;
 }) {
+  const id = useId();
   return (
-    <label className="row switch-row">
-      <span>
-        {label}
-        {detail && <small>{detail}</small>}
-      </span>
-      <input
-        type="checkbox"
-        role="switch"
+    <div className="row">
+      <label htmlFor={id}>{label}</label>
+      <BaseSwitch.Root
+        id={id}
         className="switch"
-        aria-label={label}
         checked={checked}
-        disabled={disabled}
-        onChange={(event) => onChange(event.target.checked)}
-      />
-    </label>
+        onCheckedChange={onChange}
+      >
+        <BaseSwitch.Thumb className="switch-thumb" />
+      </BaseSwitch.Root>
+    </div>
   );
 }
-
 export function Row({
   label,
   children,
 }: {
-  label: string;
+  label: ReactNode;
   children: ReactNode;
 }) {
   return (
@@ -208,44 +209,56 @@ export function Row({
     </div>
   );
 }
-
-export function Section({
-  title,
-  action,
-  children,
+export function SelectRow({
+  label,
+  value,
+  options,
+  onChange,
 }: {
-  title?: string;
-  action?: ReactNode;
-  children: ReactNode;
-}) {
-  const id = useId();
-  return (
-    <section className="section" aria-labelledby={title ? id : undefined}>
-      {title && (
-        <header>
-          <h2 id={id}>{title}</h2>
-          {action}
-        </header>
-      )}
-      {children}
-    </section>
-  );
-}
-
-export function StatusPage({
-  icon,
-  title,
-  children,
-}: {
-  icon?: ReactNode;
-  title: string;
-  children?: ReactNode;
+  label: string;
+  value: string;
+  options: { value: string; label: string }[];
+  onChange: (value: string) => void;
 }) {
   return (
-    <div className="status-page">
-      {icon}
-      <h1>{title}</h1>
-      {children}
-    </div>
+    <Row label={label}>
+      <span className="select">
+        <select
+          aria-label={label}
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+        >
+          {options.map((option) => (
+            <option key={option.value} value={option.value}>
+              {option.label}
+            </option>
+          ))}
+        </select>
+        <ChevronsUpDown size={14} />
+      </span>
+    </Row>
   );
 }
+export function Swatch({
+  label,
+  value,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <Hint text={label}>
+      <span className="swatch" style={{ "--color": value } as CSSProperties}>
+        <input
+          type="color"
+          aria-label={label}
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+        />
+      </span>
+    </Hint>
+  );
+}
+export const Spinner = () => <span className="spinner" aria-hidden="true" />;

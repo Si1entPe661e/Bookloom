@@ -1,0 +1,203 @@
+.studio {
+  display: flex;
+  background: var(--bg);
+}
+.desk {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  padding-top: var(--bar);
+}
+.desk-room {
+  position: relative;
+  display: grid;
+  flex: 1;
+  place-items: center;
+  min-height: 0;
+}
+.sheet {
+  position: relative;
+  border-radius: 3px;
+  box-shadow:
+    0 0 0 0.5px rgb(0 0 0 / 12%),
+    0 2px 6px rgb(0 0 0 / 6%),
+    0 14px 40px rgb(0 0 0 / 13%);
+}
+.sheet > iframe {
+  display: block;
+  border: 0;
+  transform-origin: 0 0;
+  pointer-events: none;
+}
+.sheet[data-two]::after {
+  content: "";
+  position: absolute;
+  inset: 0 50% 0 auto;
+  width: 36px;
+  background: linear-gradient(90deg, transparent, rgb(0 0 0 / 7%));
+  pointer-events: none;
+}
+.sheet[data-two]::before {
+  content: "";
+  position: absolute;
+  z-index: 1;
+  inset: 0 auto 0 50%;
+  width: 36px;
+  background: linear-gradient(270deg, transparent, rgb(0 0 0 / 5%));
+  pointer-events: none;
+}
+.glass {
+  position: absolute;
+  z-index: 2;
+  inset: 0;
+}
+.outline {
+  position: absolute;
+  z-index: 1;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+  pointer-events: none;
+}
+.outline.picked {
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
+  box-shadow: 0 0 0 1.5px var(--accent);
+}
+.pick-bar {
+  position: absolute;
+  z-index: 6;
+}
+.selection-note.wide {
+  width: 420px;
+}
+.figure-tools {
+  display: grid;
+  gap: 6px;
+  padding: 4px;
+}
+.figure-tools > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.pager {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 52px;
+}
+.pager-title {
+  max-width: 420px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: var(--radius-m);
+}
+.pager-title:hover {
+  background: var(--fill);
+}
+.pager-title > span {
+  margin-left: 10px;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.side {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  width: 344px;
+  margin: calc(var(--bar) + 2px) var(--inset) var(--inset) 0;
+  border-radius: var(--radius-xl);
+  background: var(--surface);
+  box-shadow: var(--shadow-2);
+  overflow: hidden;
+}
+.side > .segmented {
+  flex: none;
+  margin: 12px 14px 8px;
+}
+.looks {
+  display: flex;
+  flex: none;
+  gap: 10px;
+  padding: 6px 14px 14px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.looks::-webkit-scrollbar {
+  display: none;
+}
+.looks > button {
+  flex: none;
+  width: 74px;
+  color: var(--text-2);
+  font-size: var(--text-s);
+}
+.looks > button:disabled {
+  opacity: 0.5;
+}
+.look {
+  display: grid;
+  place-items: center;
+  height: 104px;
+  margin-bottom: 6px;
+  border-radius: 7px;
+  box-shadow:
+    0 0 0 0.5px rgb(0 0 0 / 16%),
+    0 1px 4px rgb(0 0 0 / 9%);
+  font-size: 22px;
+  overflow: hidden;
+  transition: transform var(--quick) var(--ease-out);
+}
+.looks > button:hover .look {
+  transform: translateY(-2px);
+}
+.look > img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  animation: fade var(--calm);
+}
+.looks > button[aria-checked="true"] {
+  color: var(--accent);
+  font-weight: 600;
+}
+.looks > button[aria-checked="true"] .look {
+  box-shadow:
+    0 0 0 2px var(--surface),
+    0 0 0 4px var(--accent);
+}
+.log {
+  flex: 1;
+  padding: 4px 18px 8px;
+  border-top: 1px solid var(--line);
+}
+.log > article {
+  padding: 14px 0 6px;
+  animation: arrive var(--calm) var(--ease);
+}
+.log h3 {
+  line-height: 1.55;
+}
+.log p {
+  margin-top: 6px;
+  color: var(--text-2);
+  line-height: 1.7;
+  white-space: pre-wrap;
+}
+.log .button {
+  margin: 6px 0 0 -10px;
+  color: var(--accent);
+}
+.live {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.swatches {
+  display: flex;
+  gap: 10px;
+}

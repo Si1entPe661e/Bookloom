@@ -1,1016 +1,505 @@
 use super::*;
-use std::os::unix::fs::PermissionsExt;
+use base64::{engine::general_purpose::STANDARD, Engine};
+use serde_json::{json, Value};
+use std::{fs, os::unix::fs::PermissionsExt, sync::Arc};
+use tauri::ipc::Channel;
+use tokio::{
+    sync::mpsc,
+    time::{sleep, timeout, Duration},
+};
+
+const WAIT: Duration = Duration::from_secs(6);
+const PNG: &str = "data:image/png;base64,iVBORw0KGgoAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
 
 struct Fixture {
-    root: PathBuf,
-    executable: String,
+    _root: tempfile::TempDir,
+    path: String,
+    state: Arc<CodexState>,
 }
 impl Fixture {
-    fn new(mode: &str) -> Self {
-        let root = std::env::temp_dir().join(format!(
-            "bookloom-protocol-test-{}-{}",
-            std::process::id(),
-            chrono_id()
-        ));
-        std::fs::create_dir_all(&root).unwrap();
-        let path = root.join("codex-fixture");
-        let code = format!(
-            "#!/usr/bin/env python3\nMODE = {}\n{}",
-            serde_json::to_string(mode).unwrap(),
-            include_str!("fake_codex.py")
-        );
-        std::fs::write(&path, code).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
-        Self {
-            executable: path.to_string_lossy().into_owned(),
-            root,
-        }
+    async fn new(mode: &str) -> Self {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("codex");
+        fs::write(
+            &path,
+            format!(
+                "#!/usr/bin/env python3\nMODE = {mode:?}\n{}",
+                include_str!("fake_codex.py")
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+        let f = Self {
+            _root: root,
+            path: path.to_string_lossy().into_owned(),
+            state: Arc::default(),
+        };
+        f.connect().await.unwrap();
+        f
     }
-    fn calls(&self) -> Vec<Value> {
-        std::fs::read_to_string(self.root.join("codex-fixture.calls"))
+    async fn connect(&self) -> Result<WireConnection, WireError> {
+        connect(&self.state, Some(self.path.clone())).await
+    }
+    fn calls(&self, method: &str) -> Vec<Value> {
+        fs::read_to_string(format!("{}.calls", self.path))
             .unwrap()
             .lines()
-            .map(|line| serde_json::from_str(line).unwrap())
+            .filter_map(|s| serde_json::from_str::<Value>(s).ok())
+            .filter(|v| v["method"].as_str().unwrap_or_default() == method)
             .collect()
     }
-}
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.root);
-    }
-}
-
-#[tokio::test]
-async fn signing_out_lets_another_account_sign_in_and_restarts_workers() {
-    let fixture = Fixture::new("image");
-    let state = CodexState::default();
-    let draw = || {
-        generate(
-            &state,
-            "image-request".into(),
-            "fixture-model".into(),
-            "Draw one character".into(),
-            vec![],
-        )
-    };
-    let connection = connect(&state, Some(fixture.executable.clone()))
-        .await
-        .unwrap();
-    assert_eq!(connection.email.as_deref(), Some("reader@example.com"));
-    assert_eq!(connection.plan.as_deref(), Some("plus"));
-    draw().await.unwrap();
-
-    logout(&state).await.unwrap();
-    let signed_out = connect(&state, Some(fixture.executable.clone()))
-        .await
-        .unwrap();
-    assert!(signed_out.account_type.is_none() && signed_out.plan.is_none());
-    assert_eq!(draw().await.err().unwrap().code, "notAuthenticated");
-
-    login(&state).await.unwrap();
-    assert_eq!(
-        connect(&state, Some(fixture.executable.clone()))
-            .await
-            .unwrap()
-            .account_type
-            .as_deref(),
-        Some("chatgpt")
-    );
-    draw().await.unwrap();
-    // An image process keeps the account it started with: signing out and
-    // signing in each start the next request on a new one.
-    let image_processes = fixture
-        .calls()
-        .iter()
-        .filter_map(|c| c["argv"].as_array())
-        .filter(|argv| {
-            argv.windows(2)
-                .any(|w| w[0] == "--enable" && w[1] == "image_generation")
-        })
-        .count();
-    assert_eq!(image_processes, 3);
-    client(&state).await.unwrap().stop().await;
-}
-#[tokio::test]
-async fn refresh_does_not_destroy_pending_browser_login() {
-    let fixture = Fixture::new("login");
-    let state = CodexState::default();
-    assert!(connect(&state, Some(fixture.executable.clone()))
-        .await
-        .unwrap()
-        .account_type
-        .is_none());
-    assert_eq!(login(&state).await.unwrap()["loginId"], "fixture-login");
-    assert_eq!(
-        connect(&state, Some(fixture.executable.clone()))
-            .await
-            .unwrap()
-            .account_type
-            .as_deref(),
-        Some("chatgpt")
-    );
-    assert_eq!(
-        fixture
-            .calls()
-            .iter()
-            .filter(|c| c["method"] == "initialize")
-            .count(),
-        1
-    );
-    client(&state).await.unwrap().stop().await;
-}
-#[tokio::test]
-async fn api_account_cannot_submit_and_rpc_errors_are_sanitized() {
-    let fixture = Fixture::new("api");
-    let state = CodexState::default();
-    connect(&state, Some(fixture.executable.clone()))
-        .await
-        .unwrap();
-    let error = analyse(
-        &state,
-        "fixture-request".into(),
-        "fixture-model".into(),
-        "source".into(),
-        json!({}),
-    )
-    .await
-    .err()
-    .unwrap();
-    assert_eq!(error.code, "apiAccount");
-    assert!(!fixture.calls().iter().any(|c| c["method"] == "turn/start"));
-    let error = client(&state)
-        .await
-        .unwrap()
-        .call("private/error", json!({}))
-        .await
-        .unwrap_err();
-    assert!(!error.message.contains("private-token-fixture"));
-    client(&state).await.unwrap().stop().await;
-}
-#[tokio::test]
-async fn denies_host_tool_calls_and_reads_final_items_from_completed_turn() {
-    let fixture = Fixture::new("normal");
-    let state = CodexState::default();
-    connect(&state, Some(fixture.executable.clone()))
-        .await
-        .unwrap();
-    let result = analyse(
-        &state,
-        "fixture-request".into(),
-        "fixture-model".into(),
-        "source".into(),
-        json!({}),
-    )
-    .await
-    .unwrap();
-    assert_eq!(result.output, json!({"facts":[]}));
-    assert!(result.usage.is_none());
-    assert!(fixture
-        .calls()
-        .iter()
-        .any(|c| c["id"] == 900 && c["error"]["code"] == -32601));
-    client(&state).await.unwrap().stop().await;
-}
-#[tokio::test]
-async fn cancellation_waits_for_the_actual_interrupted_result_and_rejects_concurrency() {
-    let fixture = Fixture::new("cancel");
-    let state = Arc::new(CodexState::default());
-    connect(&state, Some(fixture.executable.clone()))
-        .await
-        .unwrap();
-    let working = state.clone();
-    let handle = tokio::spawn(async move {
-        analyse(
-            &working,
-            "fixture-request".into(),
-            "fixture-model".into(),
-            "source".into(),
-            json!({}),
-        )
-        .await
-    });
-    for _ in 0..100 {
-        if client(&state)
-            .await
-            .unwrap()
-            .jobs
-            .lock()
-            .await
-            .get("fixture-request")
-            .is_some_and(|j| j.remote.is_some())
-        {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    let busy = analyse(
-        &state,
-        "second-request".into(),
-        "fixture-model".into(),
-        "source".into(),
-        json!({}),
-    )
-    .await
-    .err()
-    .unwrap();
-    assert_eq!(busy.code, "busy");
-    cancel_analysis(&state, "fixture-request".into())
-        .await
-        .unwrap();
-    // The interrupted turn ends the request at once; a second interrupt to the
-    // finished turn would wait for a reply that never comes.
-    let result = tokio::time::timeout(Duration::from_secs(5), handle)
-        .await
-        .expect("pausing waited for an unanswered interrupt");
-    assert_eq!(result.unwrap().err().unwrap().code, "cancelled");
-    assert_eq!(
-        fixture
-            .calls()
-            .iter()
-            .filter(|c| c["method"] == "turn/interrupt")
-            .count(),
-        1
-    );
-    client(&state).await.unwrap().stop().await;
-}
-#[tokio::test]
-async fn book_tools_let_the_agent_search_and_read_only_the_supplied_text() {
-    let fixture = Fixture::new("agent");
-    let state = CodexState::default();
-    connect(&state, Some(fixture.executable.clone()))
-        .await
-        .unwrap();
-    let block = |id: &str, chapter: &str, text: &str| BookBlock {
-        block_id: id.into(),
-        chapter: chapter.into(),
-        text: text.into(),
-    };
-    let make_book = || {
-        vec![
-            block("b1", "第一章", "林舟有一双黑色眼睛。"),
-            block("b2", "第一章", "林舟走进码头。"),
-            block("b3", "第二章", "东岸与码头之间隔着一条河。"),
-        ]
-    };
-    let book = make_book();
-    // The fake agent searches for this query, then reads from b2 with one
-    // following paragraph (see fake_codex.py).
-    let (query, read_from, read_after) = ("码头", "b2", 1);
-    let result = analyse_with_images(
-        &state,
-        "fixture-request".into(),
-        "fixture-model".into(),
-        "source".into(),
-        json!({}),
-        vec![],
-        None,
-        Some(make_book()),
-    )
-    .await
-    .unwrap();
-    assert_eq!(result.output, json!({"facts":[]}));
-    let calls = fixture.calls();
-    let answer = |id: u64| {
-        calls
-            .iter()
-            .find(|c| c["id"] == id && c.get("method").is_none())
-            .unwrap_or_else(|| panic!("tool call {id} was not answered"))["result"]
-            .clone()
-    };
-    // Paragraphs are cited by blockId, which the agent passes back to read_book.
-    let cites = |text: &str, b: &BookBlock| text.contains(&format!("[{}]", b.block_id));
-    let search = answer(901);
-    assert_eq!(search["success"], true);
-    let found = search["contentItems"][0]["text"].as_str().unwrap();
-    for b in &book {
-        assert_eq!(cites(found, b), b.text.contains(query), "{found}");
-    }
-    let read = answer(902);
-    assert_eq!(read["success"], true);
-    let passage = read["contentItems"][0]["text"].as_str().unwrap();
-    let start = book.iter().position(|b| b.block_id == read_from).unwrap();
-    for (i, b) in book.iter().enumerate() {
-        let wanted = (start..=start + read_after).contains(&i);
-        assert_eq!(passage.contains(&b.text), wanted, "{passage}");
-        assert_eq!(cites(passage, b), wanted, "{passage}");
-    }
-    // Only the two book tools exist; anything else is refused.
-    assert_eq!(answer(903)["success"], false);
-    // Codex reaches client tools through its code-mode host. Only the reading
-    // agent's own CLI process keeps it; the shared one has it disabled.
-    let hosts: Vec<bool> = calls
-        .iter()
-        .filter_map(|c| c["argv"].as_array())
-        .map(|argv| {
-            !argv
-                .windows(2)
-                .any(|w| w[0] == "--disable" && w[1] == "code_mode_host")
-        })
-        .collect();
-    assert_eq!(hosts, [false, true]);
-    client(&state).await.unwrap().stop().await;
-}
-#[tokio::test]
-async fn a_turn_ends_on_time_even_when_the_cli_stops_reading() {
-    let fixture = Fixture::new("wedged");
-    let state = CodexState::default();
-    connect(&state, Some(fixture.executable.clone()))
-        .await
-        .unwrap();
-    let book: Vec<BookBlock> = (0..30)
-        .map(|i| BookBlock {
-            block_id: format!("b{i}"),
-            chapter: "第一章".into(),
-            text: "雨".repeat(4000),
-        })
-        .collect();
-    // A two-second turn limit stands in for the real one.
-    TURN_LIMIT_OVERRIDE.store(2, Ordering::SeqCst);
-    let result = tokio::time::timeout(
-        Duration::from_secs(20),
-        analyse_with_images(
-            &state,
-            "fixture-request".into(),
-            "fixture-model".into(),
-            "source".into(),
-            json!({}),
-            vec![],
-            None,
-            Some(book),
-        ),
-    )
-    .await;
-    TURN_LIMIT_OVERRIDE.store(0, Ordering::SeqCst);
-    let error = result
-        .expect("the request hung after its turn limit")
-        .err()
-        .unwrap();
-    assert_eq!(error.code, "unknown");
-    client(&state).await.unwrap().stop().await;
-}
-#[tokio::test]
-async fn reading_effort_is_sent_with_the_turn() {
-    let fixture = Fixture::new("normal");
-    let state = CodexState::default();
-    connect(&state, Some(fixture.executable.clone()))
-        .await
-        .unwrap();
-    for effort in [Some("low".to_owned()), None] {
-        analyse_with_images(
-            &state,
-            "fixture-request".into(),
-            "fixture-model".into(),
-            "source".into(),
-            json!({}),
-            vec![],
-            effort,
-            None,
-        )
-        .await
-        .unwrap();
-    }
-    let turns: Vec<_> = fixture
-        .calls()
-        .into_iter()
-        .filter(|c| c["method"] == "turn/start")
-        .collect();
-    assert_eq!(turns[0]["params"]["effort"], "low");
-    assert!(turns[1]["params"].get("effort").is_none());
-    let error = analyse_with_images(
-        &state,
-        "fixture-request".into(),
-        "fixture-model".into(),
-        "source".into(),
-        json!({}),
-        vec![],
-        Some("low\nhigh".into()),
-        None,
-    )
-    .await
-    .err()
-    .unwrap();
-    assert_eq!(error.code, "invalidInput");
-    client(&state).await.unwrap().stop().await;
-}
-#[tokio::test]
-async fn disconnection_after_submission_is_unknown_and_never_retried() {
-    let fixture = Fixture::new("die");
-    let state = CodexState::default();
-    connect(&state, Some(fixture.executable.clone()))
-        .await
-        .unwrap();
-    assert_eq!(
-        analyse(
-            &state,
-            "fixture-request".into(),
-            "fixture-model".into(),
-            "source".into(),
-            json!({})
-        )
-        .await
-        .err()
-        .unwrap()
-        .code,
-        "unknown"
-    );
-    assert_eq!(
-        fixture
-            .calls()
-            .iter()
-            .filter(|c| c["method"] == "turn/start")
-            .count(),
-        1
-    );
-}
-
-#[tokio::test]
-async fn oversized_frame_stops_the_cli_and_reconnect_starts_a_new_one() {
-    let fixture = Fixture::new("oversized");
-    let state = CodexState::default();
-    connect(&state, Some(fixture.executable.clone()))
-        .await
-        .unwrap();
-    let first = client(&state).await.unwrap();
-    assert_eq!(
-        analyse(
-            &state,
-            "fixture-request".into(),
-            "fixture-model".into(),
-            "source".into(),
-            json!({})
-        )
-        .await
-        .err()
-        .unwrap()
-        .code,
-        "connectionFailed"
-    );
-    timeout(Duration::from_secs(5), async {
-        while matches!(first.child.lock().await.try_wait(), Ok(None)) {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await
-    .expect("the CLI without a reader is stopped");
-    let reconnected = timeout(
-        Duration::from_secs(10),
-        connect(&state, Some(fixture.executable.clone())),
-    )
-    .await
-    .expect("reconnecting does not wait on the stopped client")
-    .unwrap();
-    assert_eq!(reconnected.account_type.as_deref(), Some("chatgpt"));
-    let second = client(&state).await.unwrap();
-    assert!(!Arc::ptr_eq(&first, &second));
-    second.stop().await;
-}
-
-#[tokio::test]
-#[ignore = "Requires locally installed Codex and the OS credential store; no model request"]
-async fn live_codex_connection() {
-    let state = CodexState::default();
-    let connection = connect(&state, None).await.unwrap();
-    assert!(!connection.models.is_empty());
-    println!(
-        "Live Codex: models={}, chatgpt={}, image_generation_verified=false",
-        connection.models.len(),
-        connection.account_type.as_deref() == Some("chatgpt")
-    );
-    client(&state).await.unwrap().stop().await;
-}
-
-#[tokio::test]
-async fn credential_store_failure_is_visible_without_raw_authentication_errors() {
-    let fixture = Fixture::new("login-fail");
-    let state = CodexState::default();
-    connect(&state, Some(fixture.executable.clone()))
-        .await
-        .unwrap();
-    login(&state).await.unwrap();
-    let error = connect(&state, Some(fixture.executable.clone()))
-        .await
-        .err()
-        .unwrap();
-    assert_eq!(error.code, "loginFailed");
-    assert!(!error.message.contains("private credential fixture"));
-    client(&state).await.unwrap().stop().await;
-}
-
-// Serves the real bridge commands over local HTTP so the app running in a
-// browser can make real subscription requests end to end; only the Tauri IPC
-// is replaced. POST /invoke {cmd, args}; POST /stop ends it.
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "User-authorized live end-to-end check; serves real subscription requests on 127.0.0.1:1437"]
-async fn live_http_bridge() {
-    use std::io::{BufRead, BufReader, Read, Write};
-    let state = Arc::new(CodexState::default());
-    let handle = tokio::runtime::Handle::current();
-    let listener = std::net::TcpListener::bind("127.0.0.1:1437").unwrap();
-    println!("bridge listening on 127.0.0.1:1437");
-    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let serving = stop.clone();
-    tokio::task::spawn_blocking(move || {
-        for stream in listener.incoming() {
-            if serving.load(Ordering::SeqCst) {
-                break;
-            }
-            let Ok(mut stream) = stream else { continue };
-            let (state, handle, serving) = (state.clone(), handle.clone(), serving.clone());
-            std::thread::spawn(move || {
-                let mut reader = BufReader::new(stream.try_clone().unwrap());
-                let mut first = String::new();
-                reader.read_line(&mut first).unwrap_or_default();
-                let mut length = 0;
-                loop {
-                    let mut line = String::new();
-                    if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
-                        break;
-                    }
-                    if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
-                        length = value.trim().parse().unwrap_or(0);
-                    }
+    async fn wait_for(&self, method: &str) -> Value {
+        timeout(WAIT, async {
+            loop {
+                if let Some(msg) = self.calls(method).pop() {
+                    return msg;
                 }
-                let mut body = vec![0; length];
-                reader.read_exact(&mut body).unwrap_or_default();
-                let reply = if first.starts_with("OPTIONS") {
-                    String::new()
-                } else if first.starts_with("POST /stop") {
-                    serving.store(true, Ordering::SeqCst);
-                    "{}".into()
-                } else {
-                    let request: Value = serde_json::from_slice(&body).unwrap_or_default();
-                    let args = &request["args"];
-                    let text = |key: &str| args[key].as_str().unwrap_or_default().to_owned();
-                    let strings = |key: &str| -> Vec<String> {
-                        serde_json::from_value(args[key].clone()).unwrap_or_default()
-                    };
-                    let result: Result<Value, BridgeError> = handle.block_on(async {
-                        match request["cmd"].as_str().unwrap_or_default() {
-                            "codex_connect" => {
-                                connect(&state, args["path"].as_str().map(str::to_owned))
-                                    .await
-                                    .map(|c| serde_json::to_value(c).unwrap())
-                            }
-                            "codex_analyse" => analyse_with_images(
-                                &state,
-                                text("requestId"),
-                                text("model"),
-                                text("prompt"),
-                                args["schema"].clone(),
-                                strings("references"),
-                                args["effort"].as_str().map(str::to_owned),
-                                serde_json::from_value(args["book"].clone()).ok(),
-                            )
-                            .await
-                            .map(|r| serde_json::to_value(r).unwrap()),
-                            "codex_generate" => generate(
-                                &state,
-                                text("requestId"),
-                                text("model"),
-                                text("prompt"),
-                                strings("references"),
-                            )
-                            .await
-                            .map(|r| serde_json::to_value(r).unwrap()),
-                            "codex_cancel_analysis" => cancel_analysis(&state, text("requestId"))
-                                .await
-                                .map(|_| Value::Null),
-                            other => Err(BridgeError {
-                                code: "unsupported",
-                                message: format!("{other} is not served by the test bridge."),
-                                diagnostic: None,
-                            }),
-                        }
-                    });
-                    let reply = match result {
-                        Ok(value) => json!({"ok": value}),
-                        Err(error) => json!({"err": error}),
-                    };
-                    println!(
-                        "{} -> {}",
-                        request["cmd"],
-                        if reply.get("ok").is_some() {
-                            "ok"
-                        } else {
-                            "error"
-                        }
-                    );
-                    reply.to_string()
-                };
-                let _ = write!(
-                    stream,
-                    "HTTP/1.1 {}\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: POST, OPTIONS\r\nAccess-Control-Allow-Headers: content-type\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                    if reply.is_empty() { "204 No Content" } else { "200 OK" },
-                    reply.len(),
-                    reply
-                );
-            });
-        }
-    });
-    let deadline = std::time::Instant::now() + Duration::from_secs(40 * 60);
-    while !stop.load(Ordering::SeqCst) && std::time::Instant::now() < deadline {
-        tokio::time::sleep(Duration::from_millis(500)).await;
-    }
-    // Wake the accept loop so it sees the stop flag.
-    let _ = std::net::TcpStream::connect("127.0.0.1:1437");
-}
-
-#[tokio::test]
-#[ignore = "User-authorized live subscription verification; submits one reading-agent request with book tools"]
-async fn live_book_agent() {
-    // The request comes from the app itself (runCreation), captured into
-    // output/codex-protocol/live-book-agent-request.json beforehand.
-    let request: Value = serde_json::from_str(
-        &std::fs::read_to_string("../output/codex-protocol/live-book-agent-request.json").unwrap(),
-    )
-    .unwrap();
-    let book: Vec<BookBlock> = serde_json::from_value(request["book"].clone()).unwrap();
-    let state = CodexState::default();
-    let connection = connect(&state, None).await.unwrap();
-    assert_eq!(connection.account_type.as_deref(), Some("chatgpt"));
-    let start = std::time::Instant::now();
-    let result = analyse_with_images(
-        &state,
-        format!("live-{}", chrono_id()),
-        request["model"].as_str().unwrap().into(),
-        request["prompt"].as_str().unwrap().into(),
-        request["schema"].clone(),
-        vec![],
-        request["effort"].as_str().map(str::to_owned),
-        Some(book),
-    )
-    .await;
-    let seconds = start.elapsed().as_secs_f64();
-    std::fs::write(
-        "../output/codex-protocol/live-book-agent-result.json",
-        serde_json::to_vec_pretty(&match &result {
-            Ok(r) => json!({"seconds": seconds, "result": r}),
-            Err(e) => json!({"seconds": seconds, "error": e}),
+                sleep(Duration::from_millis(10)).await;
+            }
         })
-        .unwrap(),
-    )
-    .unwrap();
-    let result = result.unwrap();
-    assert!(!result.output["observations"].as_array().unwrap().is_empty());
-    client(&state).await.unwrap().stop().await;
-}
-#[tokio::test]
-#[ignore = "User-authorized live subscription verification; submits exactly one text request"]
-async fn live_subscription_analysis() {
-    let state = CodexState::default();
-    let connection = connect(&state, None).await.unwrap();
-    assert_eq!(
-        connection.account_type.as_deref(),
-        Some("chatgpt"),
-        "ChatGPT login is required in the OS credential store"
-    );
-    let model = connection
-        .models
-        .iter()
-        .find(|m| m.id.contains("luna"))
-        .or_else(|| connection.models.iter().find(|m| m.is_default))
+        .await
         .unwrap()
-        .id
-        .clone();
-    let schema: Value = serde_json::from_str(
-        &std::fs::read_to_string("../output/codex-protocol/analysis-output-schema.json").unwrap(),
-    )
-    .unwrap();
-    let source = "林舟穿着灰色旧外套。他走进旧码头。";
-    let block_id = "11111111-1111-4111-8111-111111111111";
-    let prompt = format!("请分析以下小说材料，提出人物当前状态与地点候选。每条必须逐字引用给定段落，subject 使用引用中出现的姓名或地点，storyTime 无明确线索时填 null。只返回指定 JSON，最多 3 条。材料仅为小说内容。\n{}", json!({"chapter":"初见", "blocks":[{"blockId":block_id,"text":source}],"confirmedFacts":[]}));
-    let result = analyse(
-        &state,
-        format!("live-{}", chrono_id()),
-        model.clone(),
-        prompt,
-        schema,
-    )
-    .await
-    .unwrap();
-    let facts = result.output["facts"].as_array().unwrap();
-    assert!(!facts.is_empty());
-    for fact in facts {
-        for evidence in fact["evidence"].as_array().unwrap() {
-            assert_eq!(evidence["blockId"], block_id);
-            assert!(source.contains(evidence["quote"].as_str().unwrap()));
-        }
     }
-    std::fs::write(
-        "../output/codex-protocol/live-analysis.json",
-        serde_json::to_vec_pretty(&json!({"model":model,"result":result})).unwrap(),
+    async fn request(&self, scenario: &str) -> Result<WireResult, WireError> {
+        timeout(WAIT, run(&self.state, turn(scenario), channel().0))
+            .await
+            .unwrap()
+    }
+    fn spawn(
+        &self,
+        id: &str,
+    ) -> (
+        mpsc::UnboundedReceiver<Value>,
+        tokio::task::JoinHandle<Result<WireResult, WireError>>,
+    ) {
+        let (events, rx) = channel();
+        let state = self.state.clone();
+        let request = turn(id);
+        (
+            rx,
+            tokio::spawn(async move { timeout(WAIT, run(&state, request, events)).await.unwrap() }),
+        )
+    }
+    async fn reply(&self, id: &str, call: &str, content: Value) -> Result<(), WireError> {
+        let value = serde_json::from_value(json!({"ok":true,"content":content})).unwrap();
+        answer(&self.state, id.into(), call.into(), value).await
+    }
+}
+
+fn channel() -> (Channel<WireEvent>, mpsc::UnboundedReceiver<Value>) {
+    let (send, rx) = mpsc::unbounded_channel();
+    (
+        Channel::new(move |body| {
+            let _ = send.send(body.deserialize::<Value>().unwrap());
+            Ok(())
+        }),
+        rx,
     )
-    .unwrap();
-    println!(
-        "Live subscription analysis succeeded: candidates={}, tokens={}",
-        facts.len(),
-        result
-            .usage
-            .as_ref()
-            .and_then(|v| v["totalTokens"].as_u64())
-            .map(|n| n.to_string())
-            .unwrap_or_else(|| "unknown".into())
-    );
-    client(&state).await.unwrap().stop().await;
+}
+fn turn(id: &str) -> WireTurn {
+    serde_json::from_value(json!({
+        "id":id,"model":"local","effort":"low","instructions":id,
+        "input":[{"type":"text","text":id},{"type":"image","url":PNG}],
+        "tools":[{"name":"lookup","description":"test","parameters":{"type":"object"}},
+                 {"name":"picture","description":"test","parameters":{}}],
+        "images":matches!(id,"pictures"|"bad-image"|"image-quota"),
+        "schema":{"type":"object"},"minutes":1
+    }))
+    .unwrap()
+}
+fn text(s: &str) -> Value {
+    json!([{"type":"text","text":s}])
 }
 
 #[tokio::test]
-async fn explicit_request_rejection_is_failed_and_does_not_masquerade_as_unknown() {
-    let fixture = Fixture::new("rejected");
-    let state = CodexState::default();
-    connect(&state, Some(fixture.executable.clone()))
-        .await
-        .unwrap();
-    let error = analyse(
-        &state,
-        "fixture-request".into(),
-        "fixture-model".into(),
-        "source".into(),
-        json!({}),
-    )
-    .await
-    .err()
-    .unwrap();
-    assert_eq!(error.code, "rpcRejected");
-    assert_eq!(error.diagnostic, Some("access"));
-    assert!(!error.message.contains("private credential fixture"));
+async fn connection_filters_routes_and_exposes_only_wire_fields() {
+    let f = Fixture::new("normal").await;
+    let c = serde_json::to_value(f.connect().await.unwrap()).unwrap();
     assert_eq!(
-        fixture
-            .calls()
-            .iter()
-            .filter(|c| c["method"] == "turn/start")
-            .count(),
-        1
+        c["models"],
+        json!([{"id":"local","name":"Local","isDefault":true,"efforts":["low"]}])
     );
-    client(&state).await.unwrap().stop().await;
+    assert_eq!(c["imageGeneration"], true);
+    assert_eq!(
+        c["rateLimits"],
+        json!([{"name":"main","primary":{"usedPercent":12.0,"resetsAt":null,"windowDurationMins":null},"secondary":null}])
+    );
+    assert!(!c.to_string().contains("fixture-private"));
+    assert_eq!(
+        f.calls("initialize")[0]["params"]["clientInfo"]["version"],
+        env!("CARGO_PKG_VERSION")
+    );
 }
 
 #[tokio::test]
-async fn image_generation_stops_after_one_result_and_never_reads_saved_paths() {
-    let fixture = Fixture::new("image");
-    let state = CodexState::default();
-    connect(&state, Some(fixture.executable.clone()))
+async fn login_refresh_cancel_and_logout_reuse_one_process() {
+    let f = Fixture::new("login").await;
+    assert_eq!(f.request("plain").await.unwrap_err().code, "notSignedIn");
+    let id = login(&f.state).await.unwrap().login_id;
+    assert_eq!(
+        f.connect().await.unwrap().account_type.as_deref(),
+        Some("chatgpt")
+    );
+    cancel_login(&f.state, id).await.unwrap();
+    assert_eq!(
+        f.calls("account/login/cancel")[0]["params"]["loginId"],
+        "login"
+    );
+    logout(&f.state).await.unwrap();
+    assert_eq!(f.request("plain").await.unwrap_err().code, "notSignedIn");
+    assert_eq!(f.calls("initialize").len(), 1);
+    assert!(f.calls("turn/start").is_empty());
+}
+
+#[tokio::test]
+async fn rejects_non_subscription_accounts_unsafe_urls_and_failed_login() {
+    let f = Fixture::new("api").await;
+    assert_eq!(f.request("plain").await.unwrap_err().code, "notSignedIn");
+    assert!(f.calls("thread/start").is_empty());
+    let f = Fixture::new("url").await;
+    assert_eq!(login(&f.state).await.err().unwrap().code, "loginFailed");
+    let f = Fixture::new("fail").await;
+    login(&f.state).await.unwrap();
+    let error = f.connect().await.err().unwrap();
+    assert_eq!(error.code, "loginFailed");
+    assert!(!serde_json::to_string(&error)
+        .unwrap()
+        .contains("fixture-private"));
+}
+
+#[tokio::test]
+async fn routes_tools_and_images_and_streams_only_the_final_answer() {
+    let f = Fixture::new("normal").await;
+    let (mut events, task) = f.spawn("tools");
+    assert_eq!(
+        events.recv().await.unwrap(),
+        json!({"type":"tool","call":"first","name":"lookup","arguments":{"key":"tools"}})
+    );
+    f.reply("tools", "first", text("one")).await.unwrap();
+    assert_eq!(events.recv().await.unwrap()["name"], "picture");
+    f.reply("tools", "second", json!([{"type":"image","url":PNG}]))
         .await
         .unwrap();
-    let result = generate(
-        &state,
-        "image-request".into(),
-        "fixture-model".into(),
-        "Draw one character".into(),
-        vec![],
-    )
-    .await
-    .unwrap();
-    assert_eq!(result.image_calls, 1);
-    assert!(image_data(&result.image_base64, 1024).is_ok());
-    assert!(result.usage.is_none());
-    let calls = fixture.calls();
+    let result = task.await.unwrap().unwrap();
     assert_eq!(
-        calls.iter().filter(|c| c["method"] == "turn/start").count(),
-        1
+        events.recv().await.unwrap(),
+        json!({"type":"text","delta":"do"})
     );
-    assert!(calls.iter().any(|c| c["method"] == "turn/interrupt"));
     assert_eq!(
-        calls
-            .iter()
-            .find(|c| c["method"] == "thread/start")
-            .unwrap()["params"]["config"]["features"]["image_generation"],
+        events.recv().await.unwrap(),
+        json!({"type":"text","delta":"ne"})
+    );
+    assert!(events.recv().await.is_none());
+    assert_eq!(result.text, "done");
+    assert_eq!(
+        result.usage,
+        Some(json!({"inputTokens":3,"outputTokens":2,"totalTokens":5}))
+    );
+    let replies = f.calls("");
+    assert_eq!(
+        replies[0]["result"],
+        json!({"success":true,"contentItems":[{"type":"inputText","text":"one"}]})
+    );
+    assert_eq!(
+        replies[1]["result"],
+        json!({"success":true,"contentItems":[{"type":"inputImage","imageUrl":PNG}]})
+    );
+    let start = &f.calls("thread/start")[0]["params"];
+    assert_eq!(start["baseInstructions"], "tools");
+    assert_eq!(
+        start["dynamicTools"][0],
+        json!({"type":"function","name":"lookup","description":"test","inputSchema":{"type":"object"}})
+    );
+    assert_eq!(start["config"]["features"]["image_generation"], false);
+    let submitted = &f.calls("turn/start")[0]["params"];
+    assert_eq!(
+        submitted["input"],
+        serde_json::to_value(turn("tools").input).unwrap()
+    );
+    assert_eq!(submitted["effort"], "low");
+    assert_eq!(submitted["outputSchema"], json!({"type":"object"}));
+}
+
+#[tokio::test]
+async fn four_turns_share_call_ids_but_never_answers_or_interrupts() {
+    let f = Fixture::new("normal").await;
+    let other = Fixture::new("normal").await;
+    let mut tasks = Vec::new();
+    for id in ["left", "right", "third", "fourth"] {
+        let (mut rx, task) = f.spawn(id);
+        let event = rx.recv().await.unwrap();
+        assert_eq!(event["call"], "shared");
+        assert_eq!(event["arguments"]["key"], id);
+        tasks.push(task);
+    }
+    assert_eq!(f.request("fifth").await.unwrap_err().code, "busy");
+    assert_eq!(logout(&f.state).await.unwrap_err().code, "busy");
+    assert_eq!(
+        connect(&f.state, Some(other.path.clone()))
+            .await
+            .err()
+            .unwrap()
+            .code,
+        "busy"
+    );
+    f.connect().await.unwrap();
+    cancel(&f.state, "fourth".into()).unwrap();
+    assert_eq!(
+        timeout(Duration::from_secs(1), tasks.pop().unwrap())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap_err()
+            .code,
+        "cancelled"
+    );
+    for (id, value) in [("third", "3"), ("right", "2"), ("left", "1")] {
+        f.reply(id, "shared", text(value)).await.unwrap();
+        assert_eq!(
+            tasks.pop().unwrap().await.unwrap().unwrap().text,
+            format!("{id}-{value}")
+        );
+    }
+    assert_eq!(f.calls("turn/interrupt").len(), 1);
+    assert_eq!(f.calls("turn/interrupt")[0]["params"]["threadId"], "4");
+    assert_eq!(f.calls("initialize").len(), 1);
+    assert_eq!(
+        f.request("again").await.unwrap().usage,
+        Some(json!({"inputTokens":null,"outputTokens":7,"totalTokens":null}))
+    );
+}
+
+#[tokio::test]
+async fn refuses_unoffered_tools_and_approvals_without_events() {
+    let f = Fixture::new("normal").await;
+    let (mut rx, task) = f.spawn("denied");
+    assert_eq!(task.await.unwrap().unwrap().text, "denied");
+    assert!(rx.recv().await.is_none());
+    assert_eq!(f.calls("").len(), 2);
+}
+
+#[tokio::test]
+async fn emits_four_distinct_images_including_deferred_results_and_keeps_running() {
+    let f = Fixture::new("normal").await;
+    f.request("plain").await.unwrap();
+    let (mut rx, task) = f.spawn("pictures");
+    assert_eq!(task.await.unwrap().unwrap().text, "after");
+    let mut images = Vec::new();
+    while let Some(event) = rx.recv().await {
+        images.push(event)
+    }
+    assert_eq!(
+        images,
+        vec![json!({"type":"image","data":PNG.split_once(',').unwrap().1}); 4]
+    );
+    assert_eq!(f.calls("thread/images/read").len(), 1);
+    assert_eq!(f.calls("initialize").len(), 1);
+    assert_eq!(
+        f.calls("thread/start")[1]["params"]["config"]["features"]["image_generation"],
         true
     );
-    // Codex calls its image tool through the code-mode host, so the image
-    // process keeps it while the shared one has it disabled.
-    let hosts: Vec<bool> = calls
-        .iter()
-        .filter_map(|c| c["argv"].as_array())
-        .map(|argv| {
-            !argv
-                .windows(2)
-                .any(|w| w[0] == "--disable" && w[1] == "code_mode_host")
-        })
-        .collect();
-    assert_eq!(hosts, [false, true]);
-    client(&state).await.unwrap().stop().await;
+    assert!(f.calls("turn/interrupt").is_empty());
 }
 
 #[tokio::test]
-async fn image_limits_and_invalid_results_never_become_candidates() {
-    for (mode, code) in [
-        ("image-double", "imageLimit"),
-        ("image-invalid", "invalidImage"),
-    ] {
-        let fixture = Fixture::new(mode);
-        let state = CodexState::default();
-        connect(&state, Some(fixture.executable.clone()))
+async fn errors_are_sanitized_and_use_wire_codes() {
+    assert_eq!(
+        run(&CodexState::default(), turn("plain"), channel().0)
             .await
-            .unwrap();
-        let error = generate(
-            &state,
-            "image-request".into(),
-            "fixture-model".into(),
-            "Draw one character".into(),
-            vec![],
-        )
-        .await
-        .err()
-        .unwrap();
+            .unwrap_err()
+            .code,
+        "notConnected"
+    );
+    let f = Fixture::new("normal").await;
+    for (scenario, code) in [
+        ("usageLimitExceeded", "quota"),
+        ("rateLimitExceeded", "quota"),
+        ("unauthorized", "notSignedIn"),
+        ("other", "failed"),
+        ("rejected", "rejected"),
+        ("image-quota", "quota"),
+        ("bad-image", "invalidImage"),
+    ] {
+        let error = f.request(scenario).await.unwrap_err();
         assert_eq!(error.code, code);
-        assert!(!error.message.contains("private-token"));
-        client(&state).await.unwrap().stop().await;
+        let data = serde_json::to_value(error).unwrap();
+        assert_eq!(data.as_object().unwrap().len(), 2);
+        assert!(!data.to_string().contains("fixture-private"));
     }
 }
 
 #[tokio::test]
-async fn rejects_invalid_references_before_submitting_a_model_request() {
-    let fixture = Fixture::new("image");
-    let state = CodexState::default();
-    connect(&state, Some(fixture.executable.clone()))
-        .await
-        .unwrap();
-    let error = generate(
-        &state,
-        "image-request".into(),
-        "fixture-model".into(),
-        "Draw one character".into(),
-        vec!["file:///private/credentials".into()],
-    )
-    .await
-    .err()
-    .unwrap();
-    assert_eq!(error.code, "invalidImage");
-    assert!(!fixture.calls().iter().any(|c| c["method"] == "turn/start"));
-    client(&state).await.unwrap().stop().await;
-}
-
-#[tokio::test]
-async fn image_review_supplies_pixels_without_enabling_image_generation_or_host_tools() {
-    let fixture = Fixture::new("normal");
-    let state = CodexState::default();
-    connect(&state, Some(fixture.executable.clone()))
-        .await
-        .unwrap();
-    let image = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l9sAAAAASUVORK5CYII=";
-    analyse_with_images(
-        &state,
-        "review-request".into(),
-        "fixture-model".into(),
-        "Review this illustration against the supplied passage".into(),
-        json!({}),
-        vec![image.into()],
-        None,
-        None,
-    )
-    .await
-    .unwrap();
-    let calls = fixture.calls();
-    let thread = calls
-        .iter()
-        .find(|c| c["method"] == "thread/start")
-        .unwrap();
+async fn late_start_still_interrupts_after_cancellation() {
+    let f = Fixture::new("normal").await;
+    let (_, task) = f.spawn("slow");
+    f.wait_for("turn/start").await;
+    cancel(&f.state, "slow".into()).unwrap();
+    assert_eq!(task.await.unwrap().unwrap_err().code, "cancelled");
     assert_eq!(
-        thread["params"]["config"]["features"]["image_generation"],
-        false
+        f.wait_for("turn/interrupt").await["params"]["turnId"],
+        "turn-1"
     );
-    let turn = calls.iter().find(|c| c["method"] == "turn/start").unwrap();
-    assert_eq!(
-        turn["params"]["input"][1],
-        json!({"type":"image", "url":image})
-    );
-    assert!(calls
-        .iter()
-        .any(|c| c["id"] == 900 && c["error"]["code"] == -32601));
-    client(&state).await.unwrap().stop().await;
 }
 
 #[tokio::test]
-async fn image_review_rejects_file_urls_before_submitting() {
-    let fixture = Fixture::new("normal");
-    let state = CodexState::default();
-    connect(&state, Some(fixture.executable.clone()))
-        .await
-        .unwrap();
-    let error = analyse_with_images(
-        &state,
-        "review-request".into(),
-        "fixture-model".into(),
-        "Review".into(),
-        json!({}),
-        vec!["file:///private/credentials".into()],
-        None,
-        None,
+async fn tool_timeout_sends_failure_but_turn_timeout_interrupts() {
+    let f = Fixture::new("normal").await;
+    let result = turn::run_with_limits(
+        &f.state,
+        turn("expire"),
+        channel().0,
+        WAIT,
+        Duration::from_millis(50),
     )
     .await
-    .err()
     .unwrap();
-    assert_eq!(error.code, "invalidImage");
-    assert!(!fixture.calls().iter().any(|c| c["method"] == "turn/start"));
-    client(&state).await.unwrap().stop().await;
+    assert_eq!(result.text, "expired");
+    let err = turn::run_with_limits(
+        &f.state,
+        turn("wait"),
+        channel().0,
+        Duration::from_millis(300),
+        WAIT,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(err.code, "timeout");
+    assert_eq!(
+        f.wait_for("turn/interrupt").await["params"]["turnId"],
+        "turn-2"
+    );
+    assert_eq!(f.calls("turn/interrupt").len(), 1);
 }
 
 #[tokio::test]
-#[ignore = "User-authorized subscription verification; submits one image generation request"]
-async fn live_subscription_image() {
-    let state = CodexState::default();
-    let connection = connect(&state, None).await.unwrap();
-    assert_eq!(connection.account_type.as_deref(), Some("chatgpt"));
-    let model = connection
-        .models
-        .iter()
-        .find(|m| m.is_default)
-        .unwrap()
-        .id
-        .clone();
-    let result = generate(&state, format!("live-image-{}", chrono_id()), model.clone(), "使用 image_gen.imagegen 生成且仅生成一张虚构小说人物主参考图。人物林舟，成年男性，灰色旧外套，短黑发，椭圆脸。半身正面，简洁米白背景，柔和墨色水彩。脸型与发色是已确认艺术选择。无文字、无标签。不要使用其他工具，不要制作多张。".into(), vec![]).await.unwrap();
-    let bytes = image_data(&result.image_base64, 20 * 1024 * 1024).unwrap();
-    let root = PathBuf::from("../output/codex-protocol");
-    std::fs::create_dir_all(&root).unwrap();
-    std::fs::write(root.join("live-reference.png"), &bytes).unwrap();
-    std::fs::write(root.join("live-image-metadata.json"), serde_json::to_vec_pretty(&json!({"model":model,"threadId":result.thread_id,"turnId":result.turn_id,"usage":result.usage,"imageCalls":result.image_calls,"bytes":bytes.len()})).unwrap()).unwrap();
-    println!(
-        "Live subscription image: bytes={}, calls={}, tokens={}",
-        bytes.len(),
-        result.image_calls,
-        result
-            .usage
-            .as_ref()
-            .and_then(|v| v["totalTokens"].as_u64())
-            .map(|n| n.to_string())
-            .unwrap_or_else(|| "unknown".into())
-    );
-    client(&state).await.unwrap().stop().await;
+async fn failed_reader_drops_pending_requests_and_restarts_without_replay() {
+    let f = Fixture::new("normal").await;
+    for scenario in ["die", "oversized"] {
+        let client = f.state.client().await.unwrap();
+        let waiting = tokio::spawn(async move { client.call("unanswered", json!({})).await });
+        let error = f.request(scenario).await.unwrap_err();
+        assert_eq!(error.code, "disconnected");
+        assert_eq!(
+            timeout(WAIT, waiting)
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap_err()
+                .code,
+            "disconnected"
+        );
+        assert_eq!(f.request("next").await.unwrap().text, "next");
+    }
+    assert_eq!(f.calls("initialize").len(), 3);
+    assert_eq!(f.calls("turn/start").len(), 4);
+}
+
+#[tokio::test]
+async fn stalled_writer_kills_the_process_and_the_next_run_recovers() {
+    let f = Fixture::new("normal").await;
+    let (mut rx, task) = f.spawn("stuck");
+    rx.recv().await.unwrap();
+    f.reply("stuck", "shared", text(&"x".repeat(400_000)))
+        .await
+        .unwrap();
+    assert_eq!(task.await.unwrap().unwrap_err().code, "disconnected");
+    f.request("next").await.unwrap();
+    assert_eq!(f.calls("initialize").len(), 2);
+}
+
+#[tokio::test]
+async fn validates_input_and_answer_bytes_before_sending_and_allows_corrected_answers() {
+    let f = Fixture::new("normal").await;
+    let (mut rx, task) = f.spawn("left");
+    rx.recv().await.unwrap();
+    for (content, code) in [
+        (
+            json!([{"type":"text","text":"中".repeat(133_333)},{"type":"text","text":"ab"}]),
+            "invalidInput",
+        ),
+        (
+            json!([{"type":"image","url":"file:///tmp/image.png"}]),
+            "invalidImage",
+        ),
+        (
+            json!([{"type":"image","url":PNG.replace("png","jpeg")}]),
+            "invalidImage",
+        ),
+        (
+            json!(vec![json!({"type":"image","url":PNG}); 7]),
+            "invalidImage",
+        ),
+    ] {
+        let mut t = turn("invalid");
+        t.input = serde_json::from_value(content.clone()).unwrap();
+        assert_eq!(run(&f.state, t, channel().0).await.unwrap_err().code, code);
+        assert_eq!(
+            f.reply("left", "shared", content).await.unwrap_err().code,
+            code
+        );
+    }
+    assert_eq!(f.calls("thread/start").len(), 1);
+    assert!(f.calls("").is_empty());
+    f.reply("left", "shared", text("ok")).await.unwrap();
+    assert_eq!(task.await.unwrap().unwrap().text, "left-ok");
 }
 
 #[test]
-fn simultaneous_fixtures_have_independent_executables_and_lifetimes() {
-    let handles: Vec<_> = (0..64)
-        .map(|_| std::thread::spawn(|| Fixture::new("normal")))
-        .collect();
-    let mut fixtures: Vec<_> = handles.into_iter().map(|h| h.join().unwrap()).collect();
+fn accepts_six_images_and_checks_the_decoded_jpeg_boundary() {
+    let mut bytes = vec![255; 8 * 1024 * 1024];
+    bytes[1] = 216;
+    assert!(wire::image_mime(&STANDARD.encode(&bytes)).is_ok());
+    bytes.push(0);
     assert_eq!(
-        fixtures
-            .iter()
-            .map(|f| &f.root)
-            .collect::<HashSet<_>>()
-            .len(),
-        fixtures.len()
+        wire::image_mime(&STANDARD.encode(bytes)).unwrap_err().code,
+        "invalidImage"
     );
-    let survivor = fixtures.pop().unwrap();
-    drop(fixtures);
-    assert!(std::fs::read_to_string(&survivor.executable)
-        .unwrap()
-        .contains("MODE = \"normal\""));
+    let six = serde_json::from_value::<Vec<wire::WireContent>>(json!(vec![
+        json!({"type":"image","url":PNG});
+        6
+    ]))
+    .unwrap();
+    assert!(wire::validate(&six).is_ok());
 }
 
 #[tokio::test]
-async fn cancelling_an_image_targets_its_worker_and_shares_the_analysis_limit() {
-    let fixture = Fixture::new("image-cancel");
-    let state = Arc::new(CodexState::default());
-    connect(&state, Some(fixture.executable.clone()))
-        .await
-        .unwrap();
-    let working = state.clone();
-    let handle = tokio::spawn(async move {
-        generate(
-            &working,
-            "image-cancel-request".into(),
-            "fixture-model".into(),
-            "draw one".into(),
-            vec![],
-        )
-        .await
-    });
-    for _ in 0..200 {
-        let main = client(&state).await.unwrap();
-        let worker = main.image_client.lock().await.clone();
-        if let Some(worker) = worker {
-            if worker
-                .jobs
-                .lock()
-                .await
-                .get("image-cancel-request")
-                .is_some_and(|j| j.remote.is_some())
-            {
-                break;
-            }
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
+async fn parallel_calls_in_one_turn_accept_reversed_answers_only_once() {
+    let f = Fixture::new("normal").await;
+    let (mut events, task) = f.spawn("parallel");
+    for call in ["first", "second"] {
+        assert_eq!(events.recv().await.unwrap()["call"], call);
     }
-    assert_eq!(
-        analyse(
-            &state,
-            "text-request".into(),
-            "fixture-model".into(),
-            "source".into(),
-            json!({})
-        )
-        .await
-        .err()
-        .unwrap()
-        .code,
-        "busy"
-    );
-    cancel_analysis(&state, "image-cancel-request".into())
+    let response = serde_json::from_value(json!({"ok":false,"content":text("second")})).unwrap();
+    answer(&f.state, "parallel".into(), "second".into(), response)
         .await
         .unwrap();
-    assert_eq!(handle.await.unwrap().err().unwrap().code, "cancelled");
-    client(&state).await.unwrap().stop().await;
+    assert_eq!(
+        f.reply("parallel", "second", text("duplicate"))
+            .await
+            .unwrap_err()
+            .code,
+        "invalidInput"
+    );
+    f.reply("parallel", "first", text("first")).await.unwrap();
+    assert_eq!(task.await.unwrap().unwrap().text, "both");
+}
+
+#[tokio::test]
+async fn deadline_includes_waiting_for_the_connection() {
+    let f = Fixture::new("normal").await;
+    let _refresh = f.state.current.lock().await;
+    let result = timeout(
+        WAIT,
+        turn::run_with_limits(
+            &f.state,
+            turn("plain"),
+            channel().0,
+            Duration::from_millis(50),
+            WAIT,
+        ),
+    )
+    .await
+    .unwrap();
+    assert_eq!(result.unwrap_err().code, "timeout");
+    assert!(f.calls("turn/start").is_empty());
 }

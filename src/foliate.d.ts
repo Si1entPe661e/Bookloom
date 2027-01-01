@@ -45,6 +45,10 @@ interface FoliateSection {
   cfi?: string;
   linear?: string;
   size: number;
+  load?(): Promise<string>;
+  loadContent?(): Promise<string>;
+  unload?(): void;
+  resolveHref?(href: string): string;
   createDocument(): Promise<Document>;
 }
 interface FoliateBook {
@@ -64,6 +68,9 @@ interface FoliateBook {
     index: number;
     anchor: (doc: Document) => Range | null;
   };
+  splitTOCHref?(href: string): string[];
+  getTOCFragment?(doc: Document, id: string): Element | null;
+  isExternal?(href: string): boolean;
   destroy?(): void;
 }
 interface FoliateRelocate {

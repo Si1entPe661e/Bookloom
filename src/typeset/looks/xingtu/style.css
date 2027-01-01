@@ -1,0 +1,61 @@
+h1,
+h2 {
+  text-align: left;
+  font-weight: 600;
+}
+.chapter-head {
+  margin: 2em 0 2.4em;
+}
+.chapter-number {
+  margin: 0 0 0.1em;
+  font-family: "Avenir Next", "Helvetica Neue", "Segoe UI", sans-serif;
+  font-size: 3em;
+  font-weight: 200;
+  line-height: 1.1;
+  color: var(--accent);
+}
+.chapter-name {
+  font-size: 1.45em;
+  color: var(--ink);
+}
+.orbit {
+  margin: 1em 0 0;
+  text-indent: 0;
+  line-height: 1;
+}
+.orbit img {
+  width: 12em;
+  height: auto;
+}
+.page-front .chapter-name {
+  font-size: 1.25em;
+}
+.volume-head {
+  margin: 40% 0 2em;
+}
+.volume-label {
+  margin: 1.6em 0 0.3em;
+  letter-spacing: 0.2em;
+  color: var(--muted);
+}
+.volume-name {
+  font-size: 2.2em;
+  color: var(--ink);
+}
+.volume p {
+  text-indent: 0;
+}
+.title {
+  margin-top: 38%;
+}
+.book-name {
+  margin-top: 0.7em;
+  font-size: 2.5em;
+  color: var(--ink);
+}
+.book-author {
+  margin-top: 1em;
+  text-indent: 0;
+  letter-spacing: 0.15em;
+  color: var(--muted);
+}

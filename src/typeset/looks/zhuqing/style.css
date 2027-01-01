@@ -1,0 +1,63 @@
+h1,
+h2 {
+  text-align: left;
+}
+.chapter-head {
+  margin: 2em 0 2.2em;
+}
+.bamboo {
+  margin: 0 0 0.8em;
+  text-indent: 0;
+  line-height: 1;
+}
+.bamboo img {
+  width: 1.9em;
+  height: auto;
+}
+.chapter-label {
+  margin: 0 0 0.3em;
+  font-family: var(--title-font);
+  font-size: 0.95em;
+  letter-spacing: 0.1em;
+  color: var(--muted);
+}
+.chapter-name {
+  font-size: 1.7em;
+  padding-bottom: 0.5em;
+  border-bottom: 1px solid var(--line);
+}
+.page-front .chapter-name {
+  font-size: 1.35em;
+}
+.volume-head {
+  margin: 34% 0 2em;
+}
+.volume .bamboo img,
+.title .bamboo img {
+  width: 3em;
+}
+.volume-label {
+  margin: 0 0 0.4em;
+  font-family: var(--title-font);
+  font-size: 1.1em;
+  color: var(--muted);
+}
+.volume-name {
+  font-size: 2.2em;
+}
+.volume p {
+  text-indent: 0;
+}
+.title {
+  margin-top: 34%;
+}
+.book-name {
+  font-size: 2.5em;
+}
+.book-author {
+  margin-top: 1.2em;
+  font-family: var(--title-font);
+  font-size: 1.05em;
+  text-indent: 0;
+  color: var(--muted);
+}

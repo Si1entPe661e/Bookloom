@@ -34,7 +34,10 @@ export async function saveFile(
   } else {
     const url = URL.createObjectURL(
       new Blob([new Uint8Array(bytes)], {
-        type: extension === "epub" ? "application/epub+zip" : "application/zip",
+        type:
+          { epub: "application/epub+zip", bookloom: "application/zip" }[
+            extension
+          ] || `image/${extension}`,
       }),
     );
     const link = document.createElement("a");

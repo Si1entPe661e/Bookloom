@@ -1,0 +1,99 @@
+/* One set of values for the whole app. A book page puts its own paper and ink
+   on the same names, so everything around it follows. */
+:root {
+  --font:
+    -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC",
+    "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI",
+    "Noto Sans SC Variable", sans-serif;
+  --text-xs: 11px;
+  --text-s: 12px;
+  --text-m: 13px;
+  --text-l: 15px;
+  --text-xl: 20px;
+  --text-xxl: 28px;
+
+  --radius-s: 6px;
+  --radius-m: 9px;
+  --radius-l: 14px;
+  --radius-xl: 20px;
+  --round: 999px;
+
+  --bar: 52px;
+  --inset: 10px;
+
+  --quick: 140ms;
+  --calm: 240ms;
+  --ease: cubic-bezier(0.32, 0.72, 0, 1);
+  --ease-out: cubic-bezier(0.25, 0.8, 0.35, 1);
+
+  color-scheme: light;
+  --bg: #f5f5f4;
+  --surface: #ffffff;
+  --raised: #ffffff;
+  --text: #1d1d1f;
+  --text-2: #68686d;
+  --text-3: #98989e;
+  --line: rgb(0 0 0 / 9%);
+  --fill: rgb(0 0 0 / 5%);
+  --fill-2: rgb(0 0 0 / 9%);
+  --accent: #35679d;
+  --accent-text: #ffffff;
+  --accent-soft: rgb(53 103 157 / 12%);
+  --danger: #c5372c;
+  --shadow-1: 0 0 0 0.5px rgb(0 0 0 / 8%), 0 1px 2px rgb(0 0 0 / 7%);
+  --shadow-2:
+    0 0 0 0.5px rgb(0 0 0 / 9%), 0 2px 6px rgb(0 0 0 / 6%),
+    0 10px 30px rgb(0 0 0 / 11%);
+  --shadow-3:
+    0 0 0 0.5px rgb(0 0 0 / 10%), 0 8px 20px rgb(0 0 0 / 10%),
+    0 24px 60px rgb(0 0 0 / 20%);
+  --shade: rgb(0 0 0 / 26%);
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #1b1b1d;
+  --surface: #252528;
+  --raised: #2e2e32;
+  --text: #ececee;
+  --text-2: #a2a2a9;
+  --text-3: #75757c;
+  --line: rgb(255 255 255 / 10%);
+  --fill: rgb(255 255 255 / 7%);
+  --fill-2: rgb(255 255 255 / 12%);
+  --accent: #7fb0e3;
+  --accent-text: #10202f;
+  --accent-soft: rgb(127 176 227 / 17%);
+  --danger: #ff7a6e;
+  --shadow-1: 0 0 0 0.5px rgb(255 255 255 / 9%), 0 1px 2px rgb(0 0 0 / 30%);
+  --shadow-2: 0 0 0 0.5px rgb(255 255 255 / 11%), 0 10px 30px rgb(0 0 0 / 38%);
+  --shadow-3: 0 0 0 0.5px rgb(255 255 255 / 13%), 0 24px 60px rgb(0 0 0 / 55%);
+  --shade: rgb(0 0 0 / 46%);
+}
+@supports (transition-timing-function: linear(0, 1)) {
+  :root {
+    /* A spring that settles without bouncing. */
+    --ease: linear(
+      0,
+      0.0085 1.2%,
+      0.0359 2.6%,
+      0.1379 5.7%,
+      0.4336 13.1%,
+      0.5605 16.9%,
+      0.6698 20.9%,
+      0.7588 25.1%,
+      0.8277 29.5%,
+      0.8815 34.4%,
+      0.9215 39.9%,
+      0.9502 46.3%,
+      0.97 54%,
+      0.9905 71.7%,
+      1
+    );
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --quick: 1ms;
+    --calm: 1ms;
+  }
+}

@@ -1,0 +1,67 @@
+.chapter-head {
+  margin: 2.8em 0 2.4em;
+  text-align: center;
+}
+.chapter-label {
+  margin: 0 0 0.6em;
+  font-family: var(--body-font);
+  font-size: 0.85em;
+  text-align: center;
+  letter-spacing: 0.3em;
+  color: var(--muted);
+}
+.chapter-name {
+  font-size: 1.7em;
+}
+.flourish {
+  margin: 1em 0 0;
+  text-align: center;
+  text-indent: 0;
+  line-height: 1;
+}
+.flourish img {
+  width: 8em;
+  height: auto;
+}
+.page-front .chapter-name {
+  font-size: 1.3em;
+  letter-spacing: 0.2em;
+}
+.volume-head {
+  margin: 32% 0 2.5em;
+  text-align: center;
+}
+.volume-label {
+  margin: 0;
+  text-align: center;
+  letter-spacing: 0.5em;
+  color: var(--muted);
+}
+.volume .flourish {
+  margin: 1.2em 0 1.6em;
+}
+.volume-name {
+  font-size: 2.2em;
+  letter-spacing: 0.1em;
+}
+.volume p {
+  text-align: center;
+  text-indent: 0;
+}
+.title {
+  margin-top: 32%;
+  text-align: center;
+}
+.book-name {
+  font-size: 2.5em;
+  letter-spacing: 0.12em;
+}
+.title .flourish {
+  margin: 1.6em 0;
+}
+.book-author {
+  text-align: center;
+  text-indent: 0;
+  letter-spacing: 0.25em;
+  color: var(--ink);
+}

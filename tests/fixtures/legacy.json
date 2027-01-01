@@ -1,0 +1,661 @@
+{
+ "project": {
+  "creation": {
+   "records": []
+  },
+  "layout": {
+   "choices": {
+    "mood": "auto",
+    "titlePage": true,
+    "intro": true,
+    "volumePages": true,
+    "twoLineHeadings": true,
+    "endMark": true,
+    "description": ""
+   },
+   "active": null
+  },
+  "schemaVersion": 11,
+  "id": "3e239daa-e6e6-4ffe-9dcf-3d10261e55c8",
+  "title": "潮汐来信",
+  "author": "林遥",
+  "language": "zh-CN",
+  "createdAt": "2026-12-31T23:51:37.258Z",
+  "updatedAt": "2026-12-31T23:51:37.258Z",
+  "source": {
+   "name": "潮汐来信.txt",
+   "format": "txt",
+   "encoding": "utf-8",
+   "sha256": "739001610003f143da787ecb857bfc0edf80893670613dfa3a81cf3e3b607405",
+   "byteLength": 2422
+  },
+  "sourceBaseline": [
+   {
+    "id": "29c30627-4bce-478b-ad67-9bdeec1a907d",
+    "title": "正文",
+    "originalTitle": "正文",
+    "volume": "",
+    "blocks": [
+     {
+      "id": "1025499a-a693-481e-9cab-1ead8db143b3",
+      "kind": "paragraph",
+      "text": "《潮汐来信》",
+      "sourceText": "《潮汐来信》",
+      "source": {
+       "path": "source/original",
+       "start": 0,
+       "end": 6
+      }
+     },
+     {
+      "id": "64f7f29e-9ee2-4060-b0bc-32a663eba215",
+      "kind": "paragraph",
+      "text": "作者：林遥",
+      "sourceText": "作者：林遥",
+      "source": {
+       "path": "source/original",
+       "start": 7,
+       "end": 12
+      }
+     },
+     {
+      "id": "30917fea-424c-415e-89ff-387bf0baf936",
+      "kind": "paragraph",
+      "text": "铁盒里的信。",
+      "sourceText": "铁盒里的信。",
+      "source": {
+       "path": "source/original",
+       "start": 13,
+       "end": 19
+      }
+     }
+    ]
+   },
+   {
+    "id": "7ebbf7bc-e33a-440f-8335-894f942f5e2c",
+    "title": "第一章 潮声",
+    "originalTitle": "第一章 潮声",
+    "volume": "第一卷 海边",
+    "blocks": [
+     {
+      "id": "4ae7a9a5-ce79-469a-a310-7dbfc67540b4",
+      "kind": "paragraph",
+      "text": "　　傍晚，林遥在旧码头捡到了一只铁盒。盒盖上的蓝漆已经剥落，边缘却擦得很干净。她把它放在膝上，听见里面有纸张轻轻滑动的声音。",
+      "sourceText": "　　傍晚，林遥在旧码头捡到了一只铁盒。盒盖上的蓝漆已经剥落，边缘却擦得很干净。她把它放在膝上，听见里面有纸张轻轻滑动的声音。",
+      "source": {
+       "path": "source/original",
+       "start": 34,
+       "end": 96
+      }
+     },
+     {
+      "id": "4ca32664-efba-4bf4-a4ba-d9de48a8bb3d",
+      "kind": "paragraph",
+      "text": "　　潮水正慢慢上涨。渔船一艘接一艘回到港口，船头的灯在水里拖出细长的影子。远处有人喊她的名字，她没有立刻回头。",
+      "sourceText": "　　潮水正慢慢上涨。渔船一艘接一艘回到港口，船头的灯在水里拖出细长的影子。远处有人喊她的名字，她没有立刻回头。",
+      "source": {
+       "path": "source/original",
+       "start": 97,
+       "end": 152
+      }
+     },
+     {
+      "id": "b31b3473-b999-41fe-b300-e45c4d617aa1",
+      "kind": "paragraph",
+      "text": "　　盒子里只有一封信。信封上写着她祖父的名字，字迹很淡，像是被雨水洗过。邮票旁盖着一个模糊的印章，日期停在二十年前的夏天。",
+      "sourceText": "　　盒子里只有一封信。信封上写着她祖父的名字，字迹很淡，像是被雨水洗过。邮票旁盖着一个模糊的印章，日期停在二十年前的夏天。",
+      "source": {
+       "path": "source/original",
+       "start": 153,
+       "end": 214
+      }
+     },
+     {
+      "id": "a86a09a3-7a5e-4d72-9e2a-a35cc59da4ab",
+      "kind": "paragraph",
+      "text": "　　她沿着堤岸回家。海风从袖口钻进去，带着盐和湿木头的气味。那只铁盒比想象中轻，却让她一路走得很慢。",
+      "sourceText": "　　她沿着堤岸回家。海风从袖口钻进去，带着盐和湿木头的气味。那只铁盒比想象中轻，却让她一路走得很慢。",
+      "source": {
+       "path": "source/original",
+       "start": 215,
+       "end": 265
+      }
+     },
+     {
+      "id": "933ba8ae-438d-4624-9823-504f77ed0b9d",
+      "kind": "scene-break",
+      "text": "* * *",
+      "sourceText": "* * *",
+      "source": {
+       "path": "source/original",
+       "start": 266,
+       "end": 271
+      }
+     },
+     {
+      "id": "f70312b5-9f30-484c-ab76-2d2447cc85cc",
+      "kind": "paragraph",
+      "text": "　　老屋的窗还亮着。祖母正在灯下缝一件旧外套，针脚排得整齐。林遥把铁盒放在桌上时，她的手停了一下。",
+      "sourceText": "　　老屋的窗还亮着。祖母正在灯下缝一件旧外套，针脚排得整齐。林遥把铁盒放在桌上时，她的手停了一下。",
+      "source": {
+       "path": "source/original",
+       "start": 272,
+       "end": 321
+      }
+     },
+     {
+      "id": "9d23857a-348f-49ec-bef6-b023e5f07ff3",
+      "kind": "paragraph",
+      "text": "　　“在哪里找到的？”祖母问。",
+      "sourceText": "　　“在哪里找到的？”祖母问。",
+      "source": {
+       "path": "source/original",
+       "start": 322,
+       "end": 337
+      }
+     },
+     {
+      "id": "2952fe40-a0c6-4534-8c3c-1b9cb6a3eedd",
+      "kind": "paragraph",
+      "text": "　　“旧码头。”",
+      "sourceText": "　　“旧码头。”",
+      "source": {
+       "path": "source/original",
+       "start": 338,
+       "end": 346
+      }
+     },
+     {
+      "id": "982102e3-0fba-4775-b298-b04a8cc9376a",
+      "kind": "paragraph",
+      "text": "　　祖母看了看窗外。潮声越过院墙，一阵近，一阵远。过了很久，她才把针放回木盒里。",
+      "sourceText": "　　祖母看了看窗外。潮声越过院墙，一阵近，一阵远。过了很久，她才把针放回木盒里。",
+      "source": {
+       "path": "source/original",
+       "start": 347,
+       "end": 387
+      }
+     }
+    ]
+   },
+   {
+    "id": "87e66b52-02d3-4878-9868-908c281cc154",
+    "title": "第二章 灯塔",
+    "originalTitle": "第二章 灯塔",
+    "volume": "第一卷 海边",
+    "blocks": [
+     {
+      "id": "b3fe8dbf-0823-44bc-968f-ceb8ba5d5f5f",
+      "kind": "paragraph",
+      "text": "　　第二天清早，林遥去了灯塔。通往山坡的小路长满细草，鞋面很快沾上露水。天还没完全亮，海面是一片安静的灰蓝。",
+      "sourceText": "　　第二天清早，林遥去了灯塔。通往山坡的小路长满细草，鞋面很快沾上露水。天还没完全亮，海面是一片安静的灰蓝。",
+      "source": {
+       "path": "source/original",
+       "start": 395,
+       "end": 449
+      }
+     },
+     {
+      "id": "a996d05b-2322-45bd-8560-f01987a090f0",
+      "kind": "paragraph",
+      "text": "　　守塔人周叔在门口给花浇水。他认得那只铁盒，说它以前总放在值班室的书架上，旁边是一台坏掉的收音机。",
+      "sourceText": "　　守塔人周叔在门口给花浇水。他认得那只铁盒，说它以前总放在值班室的书架上，旁边是一台坏掉的收音机。",
+      "source": {
+       "path": "source/original",
+       "start": 450,
+       "end": 500
+      }
+     },
+     {
+      "id": "3c931ecb-910d-4c3d-bb60-56e074dfb54f",
+      "kind": "paragraph",
+      "text": "　　“你祖父在这里值过夜班。”他把水壶放下，“那时候，来往的船比现在多。”",
+      "sourceText": "　　“你祖父在这里值过夜班。”他把水壶放下，“那时候，来往的船比现在多。”",
+      "source": {
+       "path": "source/original",
+       "start": 501,
+       "end": 538
+      }
+     },
+     {
+      "id": "ab2c044e-e8dc-449e-a8c7-375399f077c8",
+      "kind": "paragraph",
+      "text": "　　值班室里的桌子仍靠着北窗。窗台上留着浅浅的水痕，墙上的钟慢了几分钟。林遥坐在桌前，终于拆开了那封信。",
+      "sourceText": "　　值班室里的桌子仍靠着北窗。窗台上留着浅浅的水痕，墙上的钟慢了几分钟。林遥坐在桌前，终于拆开了那封信。",
+      "source": {
+       "path": "source/original",
+       "start": 539,
+       "end": 591
+      }
+     },
+     {
+      "id": "c87fff02-0cf3-4622-86af-aa3f6e7b1f9f",
+      "kind": "paragraph",
+      "text": "　　纸上的第一句话很短：“等天气晴了，我们一起去看海。”",
+      "sourceText": "　　纸上的第一句话很短：“等天气晴了，我们一起去看海。”",
+      "source": {
+       "path": "source/original",
+       "start": 592,
+       "end": 620
+      }
+     }
+    ]
+   },
+   {
+    "id": "068e0241-f2e3-43e6-95b5-030a18f65429",
+    "title": "第三章 晴日",
+    "originalTitle": "第三章 晴日",
+    "volume": "第一卷 海边",
+    "blocks": [
+     {
+      "id": "3fd19ba9-d962-4275-8908-d91e7dfc0b68",
+      "kind": "paragraph",
+      "text": "　　雨在午后停了。林遥和祖母沿着旧路走到海边，两个人都没有带伞。路旁的积水映着白云，风把树梢上的水珠吹下来。",
+      "sourceText": "　　雨在午后停了。林遥和祖母沿着旧路走到海边，两个人都没有带伞。路旁的积水映着白云，风把树梢上的水珠吹下来。",
+      "source": {
+       "path": "source/original",
+       "start": 628,
+       "end": 682
+      }
+     },
+     {
+      "id": "81a4e4ca-b72b-4f27-b2d7-c097c7d643af",
+      "kind": "paragraph",
+      "text": "　　祖母说起从前的码头，说起一艘漆着白色船舷的小船，也说起祖父总是忘记带钥匙。那些故事没有特别的开头，一个接一个，像脚下缓慢退去的浪。",
+      "sourceText": "　　祖母说起从前的码头，说起一艘漆着白色船舷的小船，也说起祖父总是忘记带钥匙。那些故事没有特别的开头，一个接一个，像脚下缓慢退去的浪。",
+      "source": {
+       "path": "source/original",
+       "start": 683,
+       "end": 750
+      }
+     },
+     {
+      "id": "9d134819-3c55-46cf-9342-b4b17afe0a49",
+      "kind": "paragraph",
+      "text": "　　林遥把信折好，重新装回铁盒。她决定把盒子放在书架上，等下一次天气晴了，再带它出来。",
+      "sourceText": "　　林遥把信折好，重新装回铁盒。她决定把盒子放在书架上，等下一次天气晴了，再带它出来。",
+      "source": {
+       "path": "source/original",
+       "start": 751,
+       "end": 794
+      }
+     },
+     {
+      "id": "7daad33c-9bc4-4598-ab51-79ac424b37c2",
+      "kind": "paragraph",
+      "text": "　　远处的灯塔还在。白色塔身映着夕阳，门前那几盆花正在风里轻轻摇动。",
+      "sourceText": "　　远处的灯塔还在。白色塔身映着夕阳，门前那几盆花正在风里轻轻摇动。",
+      "source": {
+       "path": "source/original",
+       "start": 795,
+       "end": 829
+      }
+     }
+    ]
+   }
+  ],
+  "sourceHistory": [],
+  "styleImports": [],
+  "templateId": "press",
+  "typography": {
+   "fontSize": 18,
+   "lineHeight": 1.9,
+   "paragraphGap": 0.6,
+   "indent": true
+  },
+  "assets": [],
+  "illustrations": [],
+  "spoilerMode": "position",
+  "diagrams": [],
+  "knowledge": {
+   "entities": [],
+   "visualStates": [],
+   "facts": [],
+   "artChoices": [],
+   "identityChanges": []
+  },
+  "production": {
+   "requestLimit": 60,
+   "tasks": [],
+   "imageTasks": [],
+   "plans": []
+  },
+  "chapters": [
+   {
+    "id": "29c30627-4bce-478b-ad67-9bdeec1a907d",
+    "title": "正文",
+    "originalTitle": "正文",
+    "volume": "",
+    "blocks": [
+     {
+      "id": "1025499a-a693-481e-9cab-1ead8db143b3",
+      "kind": "paragraph",
+      "text": "《潮汐来信》",
+      "sourceText": "《潮汐来信》",
+      "source": {
+       "path": "source/original",
+       "start": 0,
+       "end": 6
+      }
+     },
+     {
+      "id": "64f7f29e-9ee2-4060-b0bc-32a663eba215",
+      "kind": "paragraph",
+      "text": "作者：林遥",
+      "sourceText": "作者：林遥",
+      "source": {
+       "path": "source/original",
+       "start": 7,
+       "end": 12
+      }
+     },
+     {
+      "id": "30917fea-424c-415e-89ff-387bf0baf936",
+      "kind": "paragraph",
+      "text": "铁盒里的信。",
+      "sourceText": "铁盒里的信。",
+      "source": {
+       "path": "source/original",
+       "start": 13,
+       "end": 19
+      }
+     }
+    ]
+   },
+   {
+    "id": "7ebbf7bc-e33a-440f-8335-894f942f5e2c",
+    "title": "第一章 潮声",
+    "originalTitle": "第一章 潮声",
+    "volume": "第一卷 海边",
+    "blocks": [
+     {
+      "id": "4ae7a9a5-ce79-469a-a310-7dbfc67540b4",
+      "kind": "paragraph",
+      "text": "　　傍晚，林遥在旧码头捡到了一只铁盒。盒盖上的蓝漆已经剥落，边缘却擦得很干净。她把它放在膝上，听见里面有纸张轻轻滑动的声音。",
+      "sourceText": "　　傍晚，林遥在旧码头捡到了一只铁盒。盒盖上的蓝漆已经剥落，边缘却擦得很干净。她把它放在膝上，听见里面有纸张轻轻滑动的声音。",
+      "source": {
+       "path": "source/original",
+       "start": 34,
+       "end": 96
+      }
+     },
+     {
+      "id": "4ca32664-efba-4bf4-a4ba-d9de48a8bb3d",
+      "kind": "paragraph",
+      "text": "　　潮水正慢慢上涨。渔船一艘接一艘回到港口，船头的灯在水里拖出细长的影子。远处有人喊她的名字，她没有立刻回头。",
+      "sourceText": "　　潮水正慢慢上涨。渔船一艘接一艘回到港口，船头的灯在水里拖出细长的影子。远处有人喊她的名字，她没有立刻回头。",
+      "source": {
+       "path": "source/original",
+       "start": 97,
+       "end": 152
+      }
+     },
+     {
+      "id": "b31b3473-b999-41fe-b300-e45c4d617aa1",
+      "kind": "paragraph",
+      "text": "　　盒子里只有一封信。信封上写着她祖父的名字，字迹很淡，像是被雨水洗过。邮票旁盖着一个模糊的印章，日期停在二十年前的夏天。",
+      "sourceText": "　　盒子里只有一封信。信封上写着她祖父的名字，字迹很淡，像是被雨水洗过。邮票旁盖着一个模糊的印章，日期停在二十年前的夏天。",
+      "source": {
+       "path": "source/original",
+       "start": 153,
+       "end": 214
+      }
+     },
+     {
+      "id": "a86a09a3-7a5e-4d72-9e2a-a35cc59da4ab",
+      "kind": "paragraph",
+      "text": "　　她沿着堤岸回家。海风从袖口钻进去，带着盐和湿木头的气味。那只铁盒比想象中轻，却让她一路走得很慢。",
+      "sourceText": "　　她沿着堤岸回家。海风从袖口钻进去，带着盐和湿木头的气味。那只铁盒比想象中轻，却让她一路走得很慢。",
+      "source": {
+       "path": "source/original",
+       "start": 215,
+       "end": 265
+      }
+     },
+     {
+      "id": "933ba8ae-438d-4624-9823-504f77ed0b9d",
+      "kind": "scene-break",
+      "text": "* * *",
+      "sourceText": "* * *",
+      "source": {
+       "path": "source/original",
+       "start": 266,
+       "end": 271
+      }
+     },
+     {
+      "id": "f70312b5-9f30-484c-ab76-2d2447cc85cc",
+      "kind": "paragraph",
+      "text": "　　老屋的窗还亮着。祖母正在灯下缝一件旧外套，针脚排得整齐。林遥把铁盒放在桌上时，她的手停了一下。",
+      "sourceText": "　　老屋的窗还亮着。祖母正在灯下缝一件旧外套，针脚排得整齐。林遥把铁盒放在桌上时，她的手停了一下。",
+      "source": {
+       "path": "source/original",
+       "start": 272,
+       "end": 321
+      }
+     },
+     {
+      "id": "9d23857a-348f-49ec-bef6-b023e5f07ff3",
+      "kind": "paragraph",
+      "text": "　　“在哪里找到的？”祖母问。",
+      "sourceText": "　　“在哪里找到的？”祖母问。",
+      "source": {
+       "path": "source/original",
+       "start": 322,
+       "end": 337
+      }
+     },
+     {
+      "id": "2952fe40-a0c6-4534-8c3c-1b9cb6a3eedd",
+      "kind": "paragraph",
+      "text": "　　“旧码头。”",
+      "sourceText": "　　“旧码头。”",
+      "source": {
+       "path": "source/original",
+       "start": 338,
+       "end": 346
+      }
+     },
+     {
+      "id": "982102e3-0fba-4775-b298-b04a8cc9376a",
+      "kind": "paragraph",
+      "text": "　　祖母看了看窗外。潮声越过院墙，一阵近，一阵远。过了很久，她才把针放回木盒里。",
+      "sourceText": "　　祖母看了看窗外。潮声越过院墙，一阵近，一阵远。过了很久，她才把针放回木盒里。",
+      "source": {
+       "path": "source/original",
+       "start": 347,
+       "end": 387
+      }
+     }
+    ]
+   },
+   {
+    "id": "87e66b52-02d3-4878-9868-908c281cc154",
+    "title": "第二章 灯塔",
+    "originalTitle": "第二章 灯塔",
+    "volume": "第一卷 海边",
+    "blocks": [
+     {
+      "id": "b3fe8dbf-0823-44bc-968f-ceb8ba5d5f5f",
+      "kind": "paragraph",
+      "text": "　　第二天清早，林遥去了灯塔。通往山坡的小路长满细草，鞋面很快沾上露水。天还没完全亮，海面是一片安静的灰蓝。",
+      "sourceText": "　　第二天清早，林遥去了灯塔。通往山坡的小路长满细草，鞋面很快沾上露水。天还没完全亮，海面是一片安静的灰蓝。",
+      "source": {
+       "path": "source/original",
+       "start": 395,
+       "end": 449
+      }
+     },
+     {
+      "id": "a996d05b-2322-45bd-8560-f01987a090f0",
+      "kind": "paragraph",
+      "text": "　　守塔人周叔在门口给花浇水。他认得那只铁盒，说它以前总放在值班室的书架上，旁边是一台坏掉的收音机。",
+      "sourceText": "　　守塔人周叔在门口给花浇水。他认得那只铁盒，说它以前总放在值班室的书架上，旁边是一台坏掉的收音机。",
+      "source": {
+       "path": "source/original",
+       "start": 450,
+       "end": 500
+      }
+     },
+     {
+      "id": "3c931ecb-910d-4c3d-bb60-56e074dfb54f",
+      "kind": "paragraph",
+      "text": "　　“你祖父在这里值过夜班。”他把水壶放下，“那时候，来往的船比现在多。”",
+      "sourceText": "　　“你祖父在这里值过夜班。”他把水壶放下，“那时候，来往的船比现在多。”",
+      "source": {
+       "path": "source/original",
+       "start": 501,
+       "end": 538
+      }
+     },
+     {
+      "id": "ab2c044e-e8dc-449e-a8c7-375399f077c8",
+      "kind": "paragraph",
+      "text": "　　值班室里的桌子仍靠着北窗。窗台上留着浅浅的水痕，墙上的钟慢了几分钟。林遥坐在桌前，终于拆开了那封信。",
+      "sourceText": "　　值班室里的桌子仍靠着北窗。窗台上留着浅浅的水痕，墙上的钟慢了几分钟。林遥坐在桌前，终于拆开了那封信。",
+      "source": {
+       "path": "source/original",
+       "start": 539,
+       "end": 591
+      }
+     },
+     {
+      "id": "c87fff02-0cf3-4622-86af-aa3f6e7b1f9f",
+      "kind": "paragraph",
+      "text": "　　纸上的第一句话很短：“等天气晴了，我们一起去看海。”",
+      "sourceText": "　　纸上的第一句话很短：“等天气晴了，我们一起去看海。”",
+      "source": {
+       "path": "source/original",
+       "start": 592,
+       "end": 620
+      }
+     }
+    ]
+   },
+   {
+    "id": "068e0241-f2e3-43e6-95b5-030a18f65429",
+    "title": "第三章 晴日",
+    "originalTitle": "第三章 晴日",
+    "volume": "第一卷 海边",
+    "blocks": [
+     {
+      "id": "3fd19ba9-d962-4275-8908-d91e7dfc0b68",
+      "kind": "paragraph",
+      "text": "　　雨在午后停了。林遥和祖母沿着旧路走到海边，两个人都没有带伞。路旁的积水映着白云，风把树梢上的水珠吹下来。",
+      "sourceText": "　　雨在午后停了。林遥和祖母沿着旧路走到海边，两个人都没有带伞。路旁的积水映着白云，风把树梢上的水珠吹下来。",
+      "source": {
+       "path": "source/original",
+       "start": 628,
+       "end": 682
+      }
+     },
+     {
+      "id": "81a4e4ca-b72b-4f27-b2d7-c097c7d643af",
+      "kind": "paragraph",
+      "text": "　　祖母说起从前的码头，说起一艘漆着白色船舷的小船，也说起祖父总是忘记带钥匙。那些故事没有特别的开头，一个接一个，像脚下缓慢退去的浪。",
+      "sourceText": "　　祖母说起从前的码头，说起一艘漆着白色船舷的小船，也说起祖父总是忘记带钥匙。那些故事没有特别的开头，一个接一个，像脚下缓慢退去的浪。",
+      "source": {
+       "path": "source/original",
+       "start": 683,
+       "end": 750
+      }
+     },
+     {
+      "id": "9d134819-3c55-46cf-9342-b4b17afe0a49",
+      "kind": "paragraph",
+      "text": "　　林遥把信折好，重新装回铁盒。她决定把盒子放在书架上，等下一次天气晴了，再带它出来。",
+      "sourceText": "　　林遥把信折好，重新装回铁盒。她决定把盒子放在书架上，等下一次天气晴了，再带它出来。",
+      "source": {
+       "path": "source/original",
+       "start": 751,
+       "end": 794
+      }
+     },
+     {
+      "id": "7daad33c-9bc4-4598-ab51-79ac424b37c2",
+      "kind": "paragraph",
+      "text": "　　远处的灯塔还在。白色塔身映着夕阳，门前那几盆花正在风里轻轻摇动。",
+      "sourceText": "　　远处的灯塔还在。白色塔身映着夕阳，门前那几盆花正在风里轻轻摇动。",
+      "source": {
+       "path": "source/original",
+       "start": 795,
+       "end": 829
+      }
+     }
+    ]
+   }
+  ],
+  "importWarnings": [],
+  "revisions": [],
+  "exports": []
+ },
+ "stylePack": {
+  "formatVersion": 1,
+  "id": "ba188cc4-9df5-4c55-8bc9-de0722da1c50",
+  "name": "旧书",
+  "author": "",
+  "version": "1.0.0",
+  "description": "",
+  "license": "",
+  "baseTemplateId": "press",
+  "typography": {
+   "fontSize": 18,
+   "lineHeight": 1.9,
+   "paragraphGap": 0.6,
+   "indent": true
+  },
+  "design": {
+   "fontFamily": "serif",
+   "paper": "#fffefb",
+   "ink": "#2c3035",
+   "accent": "#52637a",
+   "headingSize": 1.5,
+   "headingSpace": 2,
+   "headingAlign": "center",
+   "ornament": "✦",
+   "imageWidth": 100
+  },
+  "visualDirection": "",
+  "prompts": {
+   "cover": "",
+   "character": "",
+   "scene": "",
+   "revision": ""
+  }
+ },
+ "templates": [
+  {
+   "id": "press",
+   "name": "经典书页",
+   "description": "宋体正文 · 克制的章节标题",
+   "font": "\"Songti SC\", \"Noto Serif CJK SC\", \"SimSun\", serif",
+   "paper": "#fffefb",
+   "ink": "#2c3035",
+   "accent": "#52637a"
+  },
+  {
+   "id": "modern",
+   "name": "清晰阅读",
+   "description": "黑体正文 · 舒展的段落",
+   "font": "-apple-system, \"Microsoft YaHei\", sans-serif",
+   "paper": "#ffffff",
+   "ink": "#283341",
+   "accent": "#3d665d"
+  },
+  {
+   "id": "night",
+   "name": "夜色书页",
+   "description": "深色底 · 柔和的文字对比",
+   "font": "\"Songti SC\", \"Noto Serif CJK SC\", \"SimSun\", serif",
+   "paper": "#222a33",
+   "ink": "#dddfe2",
+   "accent": "#a3b5c9"
+  }
+ ],
+ "defaultTypography": {
+  "fontSize": 18,
+  "lineHeight": 1.9,
+  "paragraphGap": 0.6,
+  "indent": true
+ }
+}

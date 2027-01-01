@@ -7,78 +7,62 @@ mod update;
 async fn codex_connect(
     state: tauri::State<'_, codex::CodexState>,
     path: Option<String>,
-) -> Result<codex::Connection, codex::BridgeError> {
+) -> Result<codex::WireConnection, codex::WireError> {
     codex::connect(&state, path).await
 }
 #[tauri::command]
 async fn codex_login(
     app: tauri::AppHandle,
     state: tauri::State<'_, codex::CodexState>,
-) -> Result<serde_json::Value, codex::BridgeError> {
+) -> Result<serde_json::Value, codex::WireError> {
     use tauri_plugin_opener::OpenerExt;
     let login = codex::login(&state).await?;
     app.opener()
-        .open_url(login["authUrl"].as_str().unwrap_or_default(), None::<&str>)
+        .open_url(&login.auth_url, None::<&str>)
         .map_err(|_| {
-            codex::BridgeError::new(
+            codex::WireError::new(
                 "browserFailed",
                 "无法打开浏览器，请检查默认浏览器后重新登录。",
             )
         })?;
-    Ok(serde_json::json!({"loginId": login["loginId"]}))
+    Ok(serde_json::json!({"loginId": login.login_id}))
 }
 #[tauri::command]
 async fn codex_logout(
     state: tauri::State<'_, codex::CodexState>,
-) -> Result<(), codex::BridgeError> {
+) -> Result<(), codex::WireError> {
     codex::logout(&state).await
 }
 #[tauri::command]
 async fn codex_cancel_login(
     state: tauri::State<'_, codex::CodexState>,
     login_id: String,
-) -> Result<(), codex::BridgeError> {
+) -> Result<(), codex::WireError> {
     codex::cancel_login(&state, login_id).await
 }
 #[tauri::command]
-async fn codex_analyse(
+async fn codex_run(
     state: tauri::State<'_, codex::CodexState>,
-    request_id: String,
-    model: String,
-    prompt: String,
-    schema: serde_json::Value,
-    references: Option<Vec<String>>,
-    effort: Option<String>,
-    book: Option<Vec<codex::BookBlock>>,
-) -> Result<codex::AnalysisResult, codex::BridgeError> {
-    codex::analyse_with_images(
-        &state,
-        request_id,
-        model,
-        prompt,
-        schema,
-        references.unwrap_or_default(),
-        effort,
-        book,
-    )
-    .await
+    turn: codex::WireTurn,
+    on_event: tauri::ipc::Channel<codex::WireEvent>,
+) -> Result<codex::WireResult, codex::WireError> {
+    codex::run(&state, turn, on_event).await
 }
 #[tauri::command]
-async fn codex_generate(
+async fn codex_answer(
     state: tauri::State<'_, codex::CodexState>,
-    request_id: String,
-    model: String,
-    prompt: String,
-    references: Vec<String>,
-) -> Result<codex::ImageResult, codex::BridgeError> {
-    codex::generate(&state, request_id, model, prompt, references).await
+    turn: String,
+    call: String,
+    answer: codex::WireAnswer,
+) -> Result<(), codex::WireError> {
+    codex::answer(&state, turn, call, answer).await
 }
 #[tauri::command]
-async fn codex_cancel_analysis(
+async fn codex_cancel(
     state: tauri::State<'_, codex::CodexState>,
-    request_id: String,
-) -> Result<(), codex::BridgeError> {
-    codex::cancel_analysis(&state, request_id).await
+    turn: String,
+) -> Result<(), codex::WireError> {
+    codex::cancel(&state, turn)
 }
 
 #[tauri::command]
@@ -157,9 +141,9 @@ pub fn run() {
             codex_login,
             codex_logout,
             codex_cancel_login,
-            codex_analyse,
-            codex_generate,
-            codex_cancel_analysis,
+            codex_run,
+            codex_answer,
+            codex_cancel,
             update_state,
             check_update,
             install_update,

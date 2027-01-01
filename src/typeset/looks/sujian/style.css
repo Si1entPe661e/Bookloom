@@ -1,0 +1,51 @@
+.chapter-head {
+  margin: 3.2em 0 3em;
+  text-align: center;
+}
+.chapter-label {
+  margin: 0 0 0.7em;
+  font-size: 0.85em;
+  text-align: center;
+  letter-spacing: 0.25em;
+  color: var(--muted);
+}
+.chapter-name {
+  font-size: 1.5em;
+}
+.page-front .chapter-name {
+  font-size: 1.15em;
+  letter-spacing: 0.3em;
+}
+.volume-head {
+  margin: 38% 0 2.5em;
+  text-align: center;
+}
+.volume-label {
+  margin: 0 0 1em;
+  text-align: center;
+  letter-spacing: 0.4em;
+  color: var(--muted);
+}
+.volume-name {
+  font-size: 1.9em;
+  letter-spacing: 0.08em;
+}
+.volume p {
+  text-align: center;
+  text-indent: 0;
+}
+.title {
+  margin-top: 36%;
+  text-align: center;
+}
+.book-name {
+  font-size: 2.1em;
+  letter-spacing: 0.08em;
+}
+.book-author {
+  margin-top: 2em;
+  text-indent: 0;
+  text-align: center;
+  letter-spacing: 0.2em;
+  color: var(--muted);
+}

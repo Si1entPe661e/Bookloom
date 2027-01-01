@@ -1,0 +1,1 @@
+{ "bodyFont": "hei", "titleFont": "yuan", "size": 0.96, "lineHeight": 1.9, "paragraphGap": 0.9, "indent": 0, "align": "left", "paper": "#fffdfa", "ink": "#3a3533", "accent": "#d9694a", "muted": "#a08f86", "extra": { "soft": "#fbe6dc" } }

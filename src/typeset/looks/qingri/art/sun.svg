@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 56">
+  <path d="M20 44a28 28 0 0 1 56 0Z" fill="var(--soft)"/>
+  <path d="M32 44a16 16 0 0 1 32 0Z" fill="var(--accent)"/>
+  <g fill="none" stroke="var(--accent)" stroke-width="2.200" stroke-linecap="round"><path d="M4 44h88M18 51.500h24M52 51.500h12"/></g>
+</svg>

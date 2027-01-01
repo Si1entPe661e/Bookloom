@@ -1,0 +1,64 @@
+.chapter-head {
+  margin: 2.2em 0 2.4em;
+  text-align: center;
+}
+.moon {
+  margin: 0 0 1.1em;
+  text-align: center;
+  text-indent: 0;
+  line-height: 1;
+}
+.moon img {
+  width: 7em;
+  height: auto;
+}
+.chapter-label {
+  margin: 0 0 0.5em;
+  font-size: 0.85em;
+  text-align: center;
+  letter-spacing: 0.3em;
+  color: var(--muted);
+}
+.chapter-name {
+  font-size: 1.6em;
+}
+.page-front .chapter-name {
+  font-size: 1.25em;
+}
+.volume-head {
+  margin: 32% 0 2.5em;
+  text-align: center;
+}
+.volume .moon img,
+.title .moon img {
+  width: 10em;
+}
+.volume-label {
+  margin: 0 0 0.8em;
+  text-align: center;
+  letter-spacing: 0.4em;
+  color: var(--muted);
+}
+.volume-name {
+  font-size: 2.1em;
+  letter-spacing: 0.08em;
+}
+.volume p {
+  text-align: center;
+  text-indent: 0;
+}
+.title {
+  margin-top: 32%;
+  text-align: center;
+}
+.book-name {
+  font-size: 2.4em;
+  letter-spacing: 0.1em;
+}
+.book-author {
+  margin-top: 1.8em;
+  text-align: center;
+  text-indent: 0;
+  letter-spacing: 0.25em;
+  color: var(--muted);
+}

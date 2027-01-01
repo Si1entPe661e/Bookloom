@@ -1,0 +1,70 @@
+.band {
+  padding: 1.1em 0 1.2em;
+  border-top: 2px solid var(--accent);
+  border-bottom: 1px solid var(--line);
+}
+.chapter-head {
+  margin: 1.4em 0 2em;
+  text-align: center;
+}
+.running {
+  margin: 0 0 0.7em;
+  font-size: 0.75em;
+  text-align: center;
+  letter-spacing: 0.3em;
+  color: var(--muted);
+}
+.tail {
+  margin: 0 0 0.7em;
+  text-align: center;
+  text-indent: 0;
+  line-height: 1;
+}
+.tail img {
+  width: 1.5em;
+  height: auto;
+}
+.chapter-label {
+  margin: 0 0 0.4em;
+  font-size: 0.9em;
+  text-align: center;
+  letter-spacing: 0.2em;
+  color: var(--muted);
+}
+.chapter-name {
+  font-size: 1.6em;
+  letter-spacing: 0.04em;
+}
+.page-front .chapter-name {
+  font-size: 1.25em;
+}
+.slip {
+  margin: 22% 22% 2.5em;
+  padding: 2.4em 0.8em;
+  border: 1px solid var(--accent);
+  outline: 3px solid var(--paper);
+  box-shadow: 0 0 0 4px var(--accent);
+  text-align: center;
+}
+.volume-label {
+  margin: 0 0 1em;
+  text-align: center;
+  letter-spacing: 0.3em;
+  color: var(--muted);
+}
+.volume-name {
+  font-size: 1.9em;
+}
+.volume p {
+  text-align: center;
+  text-indent: 0;
+}
+.book-name {
+  margin-bottom: 1.2em;
+  font-size: 2.2em;
+}
+.book-author {
+  text-align: center;
+  text-indent: 0;
+  letter-spacing: 0.2em;
+}

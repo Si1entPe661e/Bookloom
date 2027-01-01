@@ -1,119 +1,212 @@
-# Local protocol fixture, used only by Rust tests. It never calls a provider.
-import base64, json, pathlib, sys
-logged = False
-active = False
-calls = pathlib.Path(__file__).with_suffix('.calls')
-# Shared by every process of the fixture, like the system credential store.
-signed_out = pathlib.Path(__file__).with_suffix('.signedout')
-with calls.open('a') as log:
-    log.write(json.dumps({'argv': sys.argv[1:]}) + '\n')
-def emit(value):
-    try:
-        print(json.dumps(value), flush=True)
-    except BrokenPipeError:
-        pass  # Keep running like a CLI whose reader has gone away.
-def notification(method, params):
-    emit({'method': method, 'params': params})
-def completed(status='completed'):
-    global active
-    active = False
-    notification('turn/completed', {'threadId': 'fixture-thread', 'turn': {'id': 'fixture-turn', 'status': status, 'items': [{'type':'agentMessage','phase':'final_answer','text':'{"facts":[]}' }]}})
+# Stdio fixture for the desktop host. Each input text selects a scenario.
+import base64
+import json
+import os
+from pathlib import Path
+import sys
+import time
+
+log = Path(__file__).with_suffix(".calls")
+signed_in = MODE != "login"
+threads = {}
+pending = {}
+picture = base64.b64encode(b"\x89PNG\r\n\x1a\n" + bytes(24)).decode()
+private = "fixture-private"
+
+
+def record(data):
+    with log.open("a") as output:
+        output.write(json.dumps(data) + "\n")
+
+
+def emit(data):
+    print(json.dumps(data), flush=True)
+
+
+def notify(method, thread, **params):
+    emit({"method": method, "params": dict(params, threadId=thread, turnId="turn-" + thread)})
+
+
+def finish(thread, text="", status="completed", code=None, items=None):
+    if items is None:
+        items = [{"type": "agentMessage", "phase": "final_answer", "id": "final", "text": text},
+                 {"type": "agentMessage", "phase": "commentary", "text": private}]
+    error = {"message": private, "codexErrorInfo": code} if code else None
+    notify("turn/completed", thread, turn={"id": "turn-" + thread, "status": status,
+                                           "error": error, "items": items})
+
+
+def tool(thread, call, name="lookup", method="item/tool/call"):
+    rpc = thread + "/" + call
+    pending[rpc] = (thread, call)
+    emit({"method": method, "id": rpc, "params": {
+        "threadId": thread, "turnId": "turn-" + thread, "callId": call,
+        "tool": name, "arguments": {"key": threads[thread]}}})
+
+
+def response(request):
+    thread, call = pending.pop(request["id"])
+    scenario = threads[thread]
+    if scenario == "denied":
+        assert request["error"]["code"] == -32601
+        if call == "unknown":
+            tool(thread, "approval", method="item/commandExecution/requestApproval")
+        else:
+            finish(thread, "denied")
+    elif "result" in request:
+        items = request["result"]["contentItems"]
+        if scenario == "tools":
+            if call == "first":
+                tool(thread, "second", "picture")
+            else:
+                stream(thread)
+        elif scenario == "parallel":
+            assert items[0]["text"] == call
+            assert request["result"]["success"] == (call == "first")
+            if not pending:
+                finish(thread, "both")
+        elif scenario == "expire":
+            assert request["result"]["success"] is False
+            assert items[0]["type"] == "inputText" and items[0]["text"]
+            finish(thread, "expired")
+        else:
+            finish(thread, scenario + "-" + items[0]["text"])
+
+
+def stream(thread):
+    for phase in ("commentary", "partial_answer", "final_answer"):
+        item = {"type": "agentMessage", "phase": phase, "id": phase}
+        notify("item/started", thread, item=item)
+        notify("item/reasoning/textDelta", thread, itemId=phase, delta=private)
+        text = "done" if phase == "final_answer" else private
+        for delta in (text[:2], text[2:]):
+            notify("item/agentMessage/delta", thread, itemId=phase, delta=delta)
+        notify("item/completed", thread, item=dict(item, text=text))
+    for n in (1, 3):
+        notify("thread/tokenUsage/updated", thread, tokenUsage={
+            "total": {"inputTokens": n, "outputTokens": 2, "totalTokens": n+2, "other": private},
+            "last": {"totalTokens": 1}})
+    finish(thread, items=[])
+
+
+def start(thread, scenario):
+    if scenario == "die":
+        sys.exit(0)
+    elif scenario == "oversized":
+        emit({"padding": "x" * (33 * 1024 * 1024)})
+    elif scenario == "parallel":
+        tool(thread, "first")
+        tool(thread, "second")
+    elif scenario == "tools":
+        tool(thread, "first")
+    elif scenario == "denied":
+        tool(thread, "unknown", "shell")
+    elif scenario in ("left", "right", "third", "fourth", "expire", "stuck"):
+        tool(thread, "shared")
+        if scenario == "stuck":
+            time.sleep(600)
+    elif scenario == "pictures":
+        items = []
+        for i in range(5):
+            item = {"type": "imageGeneration", "id": str(i), "savedPath": private}
+            notify("item/started", thread, item=item)
+            item.update({"fileId": private} if i == 0 else {"result": picture})
+            items.append(item)
+            notify("item/completed", thread, item=item)
+        notify("item/completed", thread, item={"type": "agentMessage", "text": "after"})
+        finish(thread, items=items)
+    elif scenario in ("bad-image", "image-quota"):
+        item = {"type": "imageGeneration", "id": "pic", "result": private}
+        if scenario == "image-quota":
+            item["failure"] = {"type": "usageLimitExceeded"}
+        notify("item/completed", thread, item=item)
+        finish(thread)
+    elif scenario in ("usageLimitExceeded", "rateLimitExceeded", "other", "unauthorized"):
+        finish(thread, status="failed", code=scenario)
+    elif scenario not in ("wait", "slow"):
+        notify("thread/tokenUsage/updated", thread, tokenUsage={"last": {"outputTokens": 7}})
+        finish(thread, scenario)
+
+
 for line in sys.stdin:
     request = json.loads(line)
-    with calls.open('a') as log:
-        log.write(json.dumps(request) + '\n')
-    method = request.get('method')
-    params = request.get('params', {})
-    if method is None:
-        if MODE == 'agent':
-            # Each answer to a book tool call is followed by the next call.
-            following = {901: ('read_book', {'blockId': 'b2', 'after': 1}), 902: ('write_file', {'path': '/etc/hosts'})}
-            if request['id'] in following:
-                tool, arguments = following[request['id']]
-                emit({'id': request['id'] + 1, 'method': 'item/tool/call', 'params': {'threadId': 'fixture-thread', 'turnId': 'fixture-turn', 'callId': f"call-{request['id'] + 1}", 'tool': tool, 'arguments': arguments}})
-            else:
-                completed()
-            continue
-        assert request['error']['code'] == -32601
-        completed()
+    record(request)
+    method = request.get("method")
+    params = request.get("params", {})
+    if not method:
+        response(request)
         continue
-    if 'id' not in request:
+    if "id" not in request:
         continue
     result = {}
-    if method == 'initialize':
+    if method == "initialize":
+        assert not any(k.startswith("OPENAI_") or k == "CODEX_API_KEY" for k in os.environ)
         assert 'cli_auth_credentials_store="keyring"' in sys.argv
         assert 'model_provider="openai"' in sys.argv
-        for feature in ['shell_tool','unified_exec','plugins','apps','hooks','browser_use','multi_agent']:
-            assert feature in sys.argv
-    elif method == 'account/read':
-        account_type = None if signed_out.exists() else 'apiKey' if MODE == 'api' else 'chatgpt' if logged or MODE not in ['login','login-fail'] else None
-        account = {'type':'chatgpt','email':'reader@example.com','planType':'plus'} if account_type == 'chatgpt' else {'type':account_type}
-        result = {'account': account if account_type else None}
-    elif method == 'account/logout':
-        signed_out.touch()
-    elif method == 'model/list':
-        result = {'data':[{'model':'fixture-model','displayName':'Fixture','isDefault':True,'supportedReasoningEfforts':[]}]}
-    elif method == 'modelProvider/capabilities/read':
-        result = {'imageGeneration':True}
-    elif method == 'account/login/start':
-        logged = MODE != "login-fail"
-        if logged:
-            signed_out.unlink(missing_ok=True)
-        result = {'loginId':'fixture-login','authUrl':'https://auth.openai.com/fixture'}
-    elif method == 'config/read':
-        if MODE == 'oversized':
-            emit({'id':request['id'],'result':{'padding':'x' * (33 * 1024 * 1024)}})
+        assert 'analytics.enabled=false' in sys.argv
+        for flag in ("code_mode_host", "image_generation"):
+            assert sys.argv[sys.argv.index(flag)-1] == "--enable"
+        for flag in ("shell_tool", "unified_exec", "code_mode", "apps", "plugins", "hooks",
+                     "browser_use", "computer_use", "multi_agent", "view_image", "sleep_tool",
+                     "request_permissions_tool"):
+            assert sys.argv[sys.argv.index(flag)-1] == "--disable"
+    elif method == "account/read":
+        result = {"account": {"type": "apiKey" if MODE == "api" else "chatgpt",
+                              "accountId": private, "workspaceName": private} if signed_in else None}
+    elif method == "account/logout":
+        signed_in = False
+    elif method == "account/login/start":
+        signed_in = MODE != "fail"
+        url = "https://auth.openai.com.evil.invalid/" if MODE == "url" else "https://auth.openai.com/"
+        result = {"loginId": "login", "authUrl": url, "token": private}
+    elif method == "model/list":
+        if not params.get("cursor"):
+            result = {"data": [{"id": "external/a", "model": "a"}, {"model": "external/b"}],
+                      "nextCursor": "next"}
+        else:
+            result = {"data": [{"model": "local", "displayName": "Local", "isDefault": True,
+                                "supportedReasoningEfforts": [{"reasoningEffort": "low"}]}]}
+    elif method == "modelProvider/capabilities/read":
+        result = {"imageGeneration": True, "other": private}
+    elif method == "account/rateLimits/read":
+        result = {"rateLimitsByLimitId": {private: {"limitName": "main", "credits": private,
+                  "primary": {"usedPercent": 12, "accountId": private}}}}
+    elif method == "config/read":
+        result = {"config": {"mcp_servers": {"a": {}, "b": {"enabled": True}}}}
+    elif method == "thread/start":
+        assert params["approvalPolicy"] == "never" and params["ephemeral"]
+        assert params["modelProvider"] == "openai" and not params["allowProviderModelFallback"]
+        assert params["environments"] == [] and not list(Path.cwd().iterdir())
+        config = params["config"]
+        assert config["web_search"] == "disabled"
+        assert config["mcp_servers"] == {"a": {"enabled": False}, "b": {"enabled": False}}
+        profile = config["permissions"][params["permissions"]]
+        assert not profile["network"]["enabled"]
+        assert profile["filesystem"] == {":minimal": "read", params["cwd"]: "read"}
+        thread = str(len(threads) + 1)
+        threads[thread] = None
+        result = {"thread": {"id": thread}}
+    elif method == "turn/start":
+        assert "permissions" not in params and "sandboxPolicy" not in params
+        thread = params["threadId"]
+        scenario = threads[thread] = params["input"][0]["text"]
+        if scenario == "rejected":
+            emit({"id": request["id"], "error": {"code": -32602, "message": private}})
             continue
-        result = {'config':{'mcp_servers':{'fixture':{'command':'never-execute'}}}}
-    elif method == 'thread/start':
-        assert params['modelProvider'] == 'openai' and params['allowProviderModelFallback'] is False
-        assert params['approvalPolicy'] == 'never' and params['ephemeral'] is True
-        assert params['config']['mcp_servers']['fixture']['enabled'] is False
-        assert params['config']['web_search'] == 'disabled'
-        assert params['config']['features']['image_generation'] == MODE.startswith('image')
-        assert params['permissions'] == 'bookloom_analysis' and 'sandbox' not in params
-        assert params['config']['permissions']['bookloom_analysis']['filesystem'][':minimal'] == 'read'
-        tools = [t['name'] for t in params.get('dynamicTools') or []]
-        assert tools == (['search_book', 'read_book'] if MODE in ['agent', 'wedged'] else [])
-        result = {'thread':{'id':'fixture-thread'}}
-    elif method == 'turn/start':
-        assert 'permissions' not in params and 'sandboxPolicy' not in params
-        if MODE == 'rejected':
-            emit({'id':request['id'],'error':{'code':-32602,'message':'invalid sandbox access params private credential fixture'}})
-            continue
-        result = {'turn':{'id':'fixture-turn'}}
-        active = True
-    elif method == 'turn/interrupt':
-        # Like the app-server, an interrupt is answered when its turn stops;
-        # one sent to a finished turn is never answered.
-        if not active:
-            continue
-        completed('interrupted')
-    elif method == 'private/error':
-        emit({'id':request['id'],'error':{'code':-1,'message':'private-token-fixture'}})
+        if scenario == "slow":
+            time.sleep(0.3)
+        result = {"turn": {"id": "turn-" + thread}}
+    elif method == "thread/images/read":
+        assert params["index"] == 0 and params["itemId"] == "0"
+        assert params["turnId"] == "turn-" + params["threadId"]
+        result = {"url": "data:image/png;base64," + picture}
+    elif method == "turn/interrupt":
+        assert params["turnId"] == "turn-" + params["threadId"]
+        finish(params["threadId"], status="interrupted")
+    elif method == "unanswered":
         continue
-    emit({'id':request['id'],'result':result})
-    if method == 'account/login/start':
-        notification('account/login/completed', {'success':False, 'error':'private credential fixture'} if MODE == 'login-fail' else {'success':True})
-    if method == 'turn/start':
-        if MODE == 'die':
-            sys.exit(0)
-        if MODE == 'normal':
-            emit({'id':900,'method':'item/tool/call','params':{'threadId':'fixture-thread','tool':'shell'}})
-        if MODE == 'agent':
-            emit({'id':901,'method':'item/tool/call','params':{'threadId':'fixture-thread','turnId':'fixture-turn','callId':'call-901','tool':'search_book','arguments':{'query':'码头'}}})
-        if MODE == 'wedged':
-            # Asks for long passages, then stops reading its input, as a CLI
-            # stuck on a stalled connection may: the answers fill the pipe.
-            for i in range(3):
-                emit({'id':910 + i,'method':'item/tool/call','params':{'threadId':'fixture-thread','turnId':'fixture-turn','callId':f'call-{i}','tool':'read_book','arguments':{'blockId':'b0','after':20}}})
-            import time
-            time.sleep(600)
-        if MODE.startswith('image'):
-            assert params['outputSchema'] is None
-            notification('item/started', {'threadId':'fixture-thread','item':{'type':'imageGeneration','id':'image-1','status':'in_progress','result':''}})
-            if MODE == 'image-double':
-                notification('item/started', {'threadId':'fixture-thread','item':{'type':'imageGeneration','id':'image-2','status':'in_progress','result':''}})
-            elif MODE != "image-cancel":
-                data = base64.b64encode(b'\x89PNG\r\n\x1a\n' + b'\0' * 24).decode() if MODE == 'image' else base64.b64encode(b'private-token-fixture').decode()
-                notification('item/completed', {'threadId':'fixture-thread','item':{'type':'imageGeneration','id':'image-1','status':'completed','result':data,'savedPath':'/private/never-read-this-path'}})
+    emit({"id": request["id"], "result": result})
+    if method == "account/login/start":
+        emit({"method": "account/login/completed", "params": {"success": signed_in, "error": private}})
+    if method == "turn/start":
+        start(thread, scenario)

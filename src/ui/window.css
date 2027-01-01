@@ -1,0 +1,165 @@
+/* The bar at the top of every screen, and the panels that float beside a page. */
+.bar {
+  position: relative;
+  z-index: 20;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  flex: none;
+  height: var(--bar);
+  padding: 0 12px;
+}
+.bar-side {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+.bar-side.end {
+  grid-column: 3;
+  justify-content: flex-end;
+}
+:root[data-window-buttons] .bar {
+  padding-left: 86px;
+}
+.search {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 32px;
+  padding: 0 4px 0 10px;
+  border-radius: var(--radius-m);
+  background: var(--fill);
+  color: var(--text-2);
+  transition: box-shadow var(--quick);
+}
+.search:focus-within {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 60%, transparent);
+}
+.search > input {
+  flex: 1;
+  width: 170px;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: none;
+  color: var(--text);
+}
+
+.panel {
+  position: absolute;
+  z-index: 15;
+  top: calc(var(--bar) + 2px);
+  bottom: var(--inset);
+  display: flex;
+  flex-direction: column;
+  width: 328px;
+  border-radius: var(--radius-xl);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-2);
+  opacity: 0;
+  visibility: hidden;
+  overflow: hidden;
+  contain: layout paint;
+  transition:
+    transform var(--calm) var(--ease),
+    opacity var(--quick) ease-out,
+    visibility 0s var(--calm);
+}
+.panel.left {
+  left: var(--inset);
+  transform: translateX(-28px);
+}
+.panel.right {
+  right: var(--inset);
+  width: 348px;
+  transform: translateX(28px);
+}
+.panel[data-open] {
+  opacity: 1;
+  visibility: visible;
+  transform: none;
+  transition-delay: 0s;
+}
+.panel-head {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 6px;
+  min-height: 50px;
+  padding: 0 10px 0 18px;
+}
+.panel-head > h2 {
+  flex: 1;
+  font-size: var(--text-l);
+}
+
+.cover {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  aspect-ratio: 3 / 4;
+  border-radius: 5px;
+  overflow: hidden;
+  background: var(--fill);
+  box-shadow:
+    0 0 0 0.5px rgb(0 0 0 / 12%),
+    0 2px 5px rgb(0 0 0 / 10%),
+    0 10px 24px rgb(0 0 0 / 13%);
+}
+.cover::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(
+    90deg,
+    rgb(0 0 0 / 14%),
+    rgb(255 255 255 / 16%) 3%,
+    rgb(0 0 0 / 5%) 5%,
+    transparent 9%
+  );
+}
+.cover > img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.cover.cloth {
+  padding: 17% 12% 10% 16%;
+  color: #f4f0e6;
+  font-family: "Songti SC", "Noto Serif CJK SC", SimSun, serif;
+  text-align: left;
+}
+.tone-0 {
+  background: #4a5f73;
+}
+.tone-1 {
+  background: #7a4a43;
+}
+.tone-2 {
+  background: #55684f;
+}
+.tone-3 {
+  background: #7d6a48;
+}
+.tone-4 {
+  background: #565069;
+}
+.cover-name {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 5;
+  font-size: 19px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  line-height: 1.4;
+}
+.cover-author {
+  margin-top: auto;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  opacity: 0.8;
+}

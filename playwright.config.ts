@@ -6,10 +6,11 @@ const url = `http://127.0.0.1:${port}`;
 
 export default defineConfig({
   testDir: "./tests/browser",
-  fullyParallel: false,
-  workers: 1,
+  fullyParallel: true,
+  workers: process.env.CI ? 2 : 4,
   timeout: 30_000,
   use: {
+    actionTimeout: 6_000,
     baseURL: url,
     viewport: { width: 1440, height: 920 },
     trace: "retain-on-failure",
@@ -26,7 +27,9 @@ export default defineConfig({
   ],
   webServer: {
     command:
-      port === 1420 ? "npm run dev" : `npx vite --host 127.0.0.1 --port ${port}`,
+      port === 1420
+        ? "npm run dev"
+        : `npx vite --host 127.0.0.1 --port ${port}`,
     url,
     reuseExistingServer: !process.env.CI,
     timeout: 30_000,

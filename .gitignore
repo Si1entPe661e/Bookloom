@@ -6,20 +6,15 @@ src-tauri/gen/
 test-results/
 playwright-report/
 .playwright-cli/
-output/playwright/
-output/epub-check/
-output/real-books/
-output/codex-protocol/
 sample_projects/
 test_books/
+output/
 *.tsbuildinfo
 .DS_Store
 *.bookloom
 *.bookloom-style
 *.epub
 !tests/fixtures/*.epub
-output/diagrams/
 
 .playwright-mcp/
-output/layout-live/
 .claude/

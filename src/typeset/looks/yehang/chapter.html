@@ -1,0 +1,9 @@
+<section class="chapter">
+  <header class="chapter-head">
+    <p class="moon"><img src="art/moon.svg" alt=""/></p>
+    {{#label}}{{#name}}<p class="chapter-label">{{label}}</p>{{/name}}{{/label}}
+    <h1 class="chapter-name">{{name}}{{^name}}{{label}}{{/name}}</h1>
+  </header>
+  {{picture}}
+  {{content}}
+</section>

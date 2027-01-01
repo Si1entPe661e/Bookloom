@@ -1,0 +1,12 @@
+<section class="chapter">
+  <header class="chapter-head">
+    <div class="band">
+      {{#volume.name}}<p class="running">{{volume.name}}</p>{{/volume.name}}
+      <p class="tail"><img src="art/fishtail.svg" alt=""/></p>
+      {{#label}}{{#name}}<p class="chapter-label">{{label}}</p>{{/name}}{{/label}}
+      <h1 class="chapter-name">{{name}}{{^name}}{{label}}{{/name}}</h1>
+    </div>
+  </header>
+  {{picture}}
+  {{content}}
+</section>

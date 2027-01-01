@@ -1,0 +1,406 @@
+.book {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background: var(--bg);
+  transition: background-color var(--calm);
+}
+/* The page goes on behind the bar, which leaves while one reads. */
+.book > .bar {
+  position: absolute;
+  inset: 0 0 auto;
+  background: var(--bg);
+  transition: opacity var(--calm);
+}
+.book[data-chrome="hidden"] > .bar {
+  opacity: 0;
+}
+.book[data-chrome="hidden"] > .bar > :not(:focus-within) {
+  pointer-events: none;
+}
+.stage {
+  position: absolute;
+  inset: 0;
+  transition:
+    opacity var(--calm),
+    visibility 0s var(--calm);
+}
+.stage[data-hidden] {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+.stage:not([data-hidden]) {
+  transition-delay: 0s;
+}
+.stage foliate-view {
+  position: absolute;
+  inset: 0;
+  display: block;
+}
+.stage-message {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 14px;
+}
+.running-title {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  max-width: 50%;
+  line-height: 40px;
+  color: var(--text-3);
+  font-size: var(--text-s);
+  opacity: 0;
+  transform: translateX(-50%);
+  transition: opacity var(--calm);
+  pointer-events: none;
+}
+.book[data-chrome="hidden"] .running-title {
+  opacity: 1;
+}
+.progress {
+  position: absolute;
+  z-index: 5;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  display: grid;
+  place-items: center;
+  height: 44px;
+  color: var(--text-3);
+  font-size: var(--text-s);
+  font-variant-numeric: tabular-nums;
+}
+.book[data-chrome="shown"] .progress {
+  background: var(--bg);
+}
+.progress > * {
+  grid-area: 1 / 1;
+  transition: opacity var(--calm);
+}
+.progress-bar {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: min(560px, 70%);
+  color: var(--text-2);
+  opacity: 0;
+}
+.progress-bar > .slider {
+  flex: 1;
+}
+.book[data-chrome="shown"] .progress-bar,
+.progress-bar:focus-within {
+  opacity: 1;
+}
+.book[data-chrome="shown"] .progress-text,
+.progress:focus-within .progress-text {
+  opacity: 0;
+}
+.book[data-chrome="hidden"] .progress-bar:not(:focus-within) {
+  pointer-events: none;
+}
+
+/* Contents, notes and search */
+.toc {
+  flex: 1;
+  padding: 2px 8px 12px;
+}
+.toc-item {
+  content-visibility: auto;
+  contain-intrinsic-height: auto 34px;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 34px;
+  padding: 5px 10px 5px calc(10px + var(--depth) * 16px);
+  border-radius: var(--radius-m);
+  text-align: left;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 34px;
+}
+.toc-item > span {
+  flex: 1;
+  min-width: 0;
+}
+.toc-item:hover,
+.toc-item:has([data-popup-open]) {
+  background: var(--fill);
+}
+.toc-item[aria-current] {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+.toc-item.parent {
+  margin-top: 6px;
+  font-weight: 600;
+}
+.toc-item .icon-button {
+  margin: -4px -6px -4px 0;
+  opacity: 0;
+}
+.toc-item:hover .icon-button,
+.toc-item .icon-button:is(:focus-visible, [data-popup-open]) {
+  opacity: 1;
+}
+.toc-item > button:first-child {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+}
+.panel .segmented {
+  margin: 12px 14px 8px;
+}
+.panel .search {
+  margin: 0 14px 8px;
+}
+.note-item {
+  position: relative;
+  padding: 11px 12px;
+  border-radius: var(--radius-m);
+}
+.note-item:hover {
+  background: var(--fill);
+}
+.note-item > button:first-child {
+  display: block;
+  width: 100%;
+  text-align: left;
+}
+.note-item q {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  padding-left: 10px;
+  border-left: 3px solid var(--mark, var(--line));
+  quotes: none;
+  line-height: 1.6;
+}
+.note-item p {
+  margin-top: 6px;
+  white-space: pre-wrap;
+}
+.note-item small {
+  display: block;
+  margin-top: 5px;
+  color: var(--text-3);
+  font-size: var(--text-xs);
+}
+.note-item > .icon-button {
+  position: absolute;
+  top: 7px;
+  right: 6px;
+  background: var(--surface);
+  opacity: 0;
+}
+.note-item:hover > .icon-button,
+.note-item > .icon-button:focus-visible {
+  opacity: 1;
+}
+.found mark {
+  background: none;
+  color: var(--accent);
+  font-weight: 600;
+}
+.panel-empty {
+  padding: 40px 24px;
+  color: var(--text-3);
+  text-align: center;
+}
+
+/* The small bar beside marked words */
+.selection-bar {
+  position: fixed;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border-radius: 13px;
+  background: var(--raised);
+  color: var(--text);
+  box-shadow: var(--shadow-3);
+  animation: appear var(--quick) ease-out;
+}
+@keyframes appear {
+  from {
+    opacity: 0;
+    transform: scale(0.95);
+  }
+}
+.selection-bar > .button {
+  min-height: 30px;
+  padding: 0 11px;
+  background: none;
+}
+.selection-bar > .button:hover {
+  background: var(--fill);
+}
+.selection-bar > hr {
+  width: 1px;
+  height: 18px;
+  margin: 0 4px;
+  border: 0;
+  background: var(--line);
+}
+.pen {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 30px;
+}
+.pen::before {
+  content: "";
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--color);
+  box-shadow: inset 0 0 0 0.5px rgb(0 0 0 / 20%);
+  transition: transform var(--quick);
+}
+.pen:hover::before {
+  transform: scale(1.15);
+}
+.pen[aria-pressed="true"]::before {
+  box-shadow:
+    0 0 0 2px var(--raised),
+    0 0 0 3.5px var(--color);
+}
+.selection-note {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 300px;
+  padding: 10px;
+}
+.selection-note > div {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.footnote {
+  position: fixed;
+  z-index: 40;
+  width: 360px;
+  height: 180px;
+  padding: 14px 16px;
+  border-radius: var(--radius-l);
+  background: var(--raised);
+  box-shadow: var(--shadow-3);
+  visibility: hidden;
+  opacity: 0;
+  transition: opacity var(--quick);
+}
+.footnote[data-open] {
+  visibility: visible;
+  opacity: 1;
+}
+.stage .footnote > foliate-view {
+  position: static;
+  display: block;
+  height: 100%;
+}
+.themes {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.themes > button {
+  display: grid;
+  place-items: center;
+  height: 38px;
+  border-radius: 10px;
+  background: var(--paper);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 18%, transparent);
+  color: var(--ink);
+  font-size: var(--text-l);
+}
+.themes > button[aria-checked="true"] {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+.popover hr {
+  height: 1px;
+  margin: 8px 0;
+  border: 0;
+  background: var(--line);
+}
+.saving {
+  position: absolute;
+  z-index: 30;
+  bottom: 26px;
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 18px;
+  border-radius: var(--round);
+  background: var(--raised);
+  box-shadow: var(--shadow-2);
+  transform: translateX(-50%);
+  font-variant-numeric: tabular-nums;
+}
+.progress-control {
+  width: 100%;
+}
+.late {
+  animation: late 0.3s 0.6s backwards;
+}
+@keyframes late {
+  from {
+    opacity: 0;
+  }
+}
+.info {
+  display: grid;
+  grid-template-columns: 132px 1fr;
+  align-items: start;
+  gap: 24px;
+}
+.info > div {
+  display: grid;
+  gap: 12px;
+}
+.info label {
+  display: grid;
+  gap: 4px;
+  color: var(--text-2);
+  font-size: var(--text-s);
+}
+.info .field {
+  color: var(--text);
+  font-size: var(--text-m);
+}
+.info p {
+  font-size: var(--text-s);
+  line-height: 1.7;
+  word-break: break-all;
+}
+.settings h3 {
+  margin: 18px 0 4px;
+  color: var(--text-2);
+  font-size: var(--text-s);
+}
+.settings .row > :first-child {
+  display: grid;
+}
+.settings small {
+  color: var(--text-2);
+  font-size: var(--text-s);
+}
+.bookmark-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.bookmark-line > svg {
+  flex: none;
+  color: var(--accent);
+}
